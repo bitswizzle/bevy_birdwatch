@@ -1,0 +1,56 @@
+[workspace]
+members = [".", "demo"]
+resolver = "3"
+
+[package]
+name = "bevy_birdwatch"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.97.1"
+license = "MIT OR Apache-2.0"
+description = "PROTOTYPE: drive a Bevy app frame by frame, headless, for tests and agents"
+publish = false
+
+[features]
+av1 = ["dep:rav1e", "dep:muxide"]
+
+[dependencies]
+bevy = { version = "0.19.1", default-features = false, features = ["std", "bevy_render", "bevy_core_pipeline", "bevy_winit", "bevy_ui", "bevy_picking", "bevy_input_focus", "bevy_log", "multi_threaded"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
+png = "0.18"
+rav1e = { version = "0.8", default-features = false, features = ["threading"], optional = true }
+muxide = { version = "0.2", optional = true }
+
+# The encoder crawls unoptimised, and a test build is a dev build.
+[profile.dev.package.rav1e]
+opt-level = 3
+
+# Encoding a recording in an unoptimised test build took seconds per second of video.
+[profile.dev.package.png]
+opt-level = 3
+[profile.dev.package.fdeflate]
+opt-level = 3
+[profile.dev.package.miniz_oxide]
+opt-level = 3
+[profile.dev.package.crc32fast]
+opt-level = 3
+[profile.dev.package.image]
+opt-level = 3
+[profile.dev.package.v_frame]
+opt-level = 3
+[profile.dev.package.av-scenechange]
+opt-level = 3
+[profile.dev.package.bitstream-io]
+opt-level = 3
+[profile.dev.package.itertools]
+opt-level = 3
+[profile.dev.package.arrayvec]
+opt-level = 3
+[profile.dev.package.aligned-vec]
+opt-level = 3
+[profile.dev.package.muxide]
+opt-level = 3
+# PROTOTYPE: the RGB to YUV conversion lives here; the real crate would keep it in a
+# small module of its own and optimise only that.
+[profile.dev.package.bevy_birdwatch]
+opt-level = 3
