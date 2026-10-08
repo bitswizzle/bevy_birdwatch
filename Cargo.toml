@@ -16,7 +16,7 @@ categories = ["game-development", "development-tools::testing"]
 publish = false
 
 [features]
-default = ["winit", "ui", "picking", "gilrs"]
+default = ["winit", "ui", "picking", "gamepad", "gilrs"]
 # Lets `headless` keep the OS window out. winit needs a platform backend, such as Bevy's
 # `x11` or `wayland` feature, which a game that opens windows already enables.
 winit = ["bevy/bevy_winit"]
@@ -25,8 +25,10 @@ winit = ["bevy/bevy_winit"]
 ui = ["bevy/bevy_ui"]
 # Clicks, drags, and scrolls through Bevy's pointer input and picking.
 picking = ["bevy/bevy_picking"]
+# Virtual gamepads.
+gamepad = ["bevy/gamepad"]
 # Lets `headless` keep gamepads plugged into the machine out of driven runs.
-gilrs = ["bevy/bevy_gilrs"]
+gilrs = ["gamepad", "bevy/bevy_gilrs"]
 
 [dependencies]
 bevy = { version = "0.19.1", default-features = false, features = ["std", "bevy_render", "bevy_log"] }

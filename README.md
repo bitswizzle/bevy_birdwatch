@@ -115,6 +115,36 @@ both picking, as `Pointer<Scroll>`, and Bevy's mouse input, as a `MouseWheel` me
 Bevy's UI does not scroll on wheel input by itself, so the game's handling decides what
 moves.
 
+## Keyboard and gamepads
+
+Keys arrive as Bevy's own `KeyboardInput` messages, so `ButtonInput<KeyCode>`,
+`ButtonInput<Key>`, input focus, and text fields see them as they would from a keyboard.
+
+```rust
+bw.press(KeyCode::Escape)?.step(1)?.release(KeyCode::Escape)?;
+bw.hold(KeyCode::KeyD, 30)?;   // down for exactly 30 steps
+bw.type_text("Wren")?;         // one step per character, into the focused text field
+```
+
+`hold(key, n)` takes `n` steps, and the release reaches the game on the step after.
+`type_text` sends each character with its text, which Bevy's `EditableText` needs. Letters
+and digits carry their keys, a space the space bar, a newline Enter, and a tab Tab. An
+uppercase letter comes without a Shift press. Keys need no window, so a server app takes
+them too.
+
+Gamepads are virtual. Games see them as ordinary Bevy gamepads, while `headless` keeps
+gamepads plugged into the machine out:
+
+```rust
+let pad = bw.connect_gamepad()?;                       // takes one step
+bw.gamepad(pad).set_axis(GamepadAxis::LeftStickX, 1.0)?;
+bw.gamepad(pad).press(GamepadButton::South)?.step(1)?;
+bw.gamepad(pad).disconnect()?;
+```
+
+Button and axis changes reach the game on the next step, through the gamepad's dead
+zone settings.
+
 ## Files and the report
 
 Files go to `target/birdwatch/<test name>`, or `target/birdwatch/run` outside a test.
@@ -153,7 +183,8 @@ Bevy can set the global logger once per process. The first driven app keeps its
 | `winit` | yes | `headless` removes the OS window. winit needs a platform backend, such as Bevy's `x11` or `wayland` feature, which a windowed game already enables. |
 | `ui` | yes | Bevy's UI keeps drawing through the camera it would have used, and selectors find UI text and point at UI nodes. |
 | `picking` | yes | Clicks, drags, and scrolls. |
-| `gilrs` | yes | Gamepads plugged into the machine do not reach driven runs. |
+| `gamepad` | yes | Virtual gamepads. |
+| `gilrs` | yes | Gamepads plugged into the machine do not reach driven runs. Enables `gamepad`. |
 
 ## Run without a display
 

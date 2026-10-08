@@ -178,10 +178,16 @@ fn two_drivers_run_side_by_side() -> Result<(), DriveError> {
     Ok(())
 }
 
-/// This test binary again, running `args`, with its output.
+/// This test binary again, running `args`, with its output. The child writes into a
+/// target directory of its own, since it may run a test this process runs at the same
+/// time, and two drivers of one test name would write the same files.
 fn run_child(args: &[&str], env: &[(&str, &std::ffi::OsStr)]) -> std::process::Output {
+    let target = std::env::temp_dir().join(format!("birdwatch-child-{}-{}", std::process::id(), args.join("-").replace(['/', ' '], "_")));
+    std::fs::create_dir_all(&target).unwrap();
+    // The folder test checks for the tag Cargo writes into a target directory.
+    std::fs::write(target.join("CACHEDIR.TAG"), "Signature: 8a477f597d28d172789f06886806bc55").unwrap();
     let mut child = std::process::Command::new(std::env::current_exe().unwrap());
-    child.args(args);
+    child.args(args).env("CARGO_TARGET_DIR", &target);
     for (key, value) in env { child.env(key, value); }
     child.output().unwrap()
 }

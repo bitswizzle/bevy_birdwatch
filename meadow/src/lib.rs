@@ -187,6 +187,16 @@ fn spawn_journal(mut commands: Commands, mut journal: ResMut<Journal>) {
             if left { journal.left_oks += 1 } else { journal.right_oks += 1 }
         });
     }
+    // A name field, focused by a click, as Bevy's text input needs input focus to edit.
+    commands
+        .spawn((
+            TestId::new("journal-name"),
+            bevy::text::EditableText::new(""),
+            Node { width: px(260), height: px(40), ..default() },
+            BackgroundColor(Color::srgb(0.1, 0.15, 0.1)),
+            ChildOf(pages),
+        ))
+        .observe(|click: On<Pointer<Click>>, mut focus: ResMut<bevy::input_focus::InputFocus>| focus.set(click.entity, bevy::input_focus::FocusCause::Pressed));
     let desk = commands.spawn((Node { flex_direction: FlexDirection::Column, row_gap: px(80), align_items: AlignItems::Center, ..default() }, ChildOf(root))).id();
     // The feather follows the pointer while dragged. It lets hits through to what lies
     // below it, or it would always be the one hovered and the basket never see the drop.
@@ -212,13 +222,15 @@ fn spawn_journal(mut commands: Commands, mut journal: ResMut<Journal>) {
         });
 }
 
-fn move_player(keys: Res<ButtonInput<KeyCode>>, time: Res<Time>, mut player: Single<&mut Transform, With<Player>>) {
-    let mut dir = Vec2::ZERO;
+fn move_player(keys: Res<ButtonInput<KeyCode>>, gamepads: Query<&Gamepad>, time: Res<Time>, mut player: Single<&mut Transform, With<Player>>) {
+    let mut dir: Vec2 = gamepads.iter().map(Gamepad::left_stick).sum();
     if keys.pressed(KeyCode::KeyW) || keys.pressed(KeyCode::ArrowUp) { dir.y += 1.0; }
     if keys.pressed(KeyCode::KeyS) || keys.pressed(KeyCode::ArrowDown) { dir.y -= 1.0; }
     if keys.pressed(KeyCode::KeyD) || keys.pressed(KeyCode::ArrowRight) { dir.x += 1.0; }
     if keys.pressed(KeyCode::KeyA) || keys.pressed(KeyCode::ArrowLeft) { dir.x -= 1.0; }
-    player.translation += (dir.normalize_or_zero() * SPEED * time.delta_secs()).extend(0.0);
+    // A stick tilted part way moves the player part speed, and keys and stick together
+    // never move it faster than full speed.
+    player.translation += (dir.clamp_length_max(1.0) * SPEED * time.delta_secs()).extend(0.0);
 }
 
 fn collect_seeds(mut commands: Commands, player: Single<&Transform, With<Player>>, seeds: Query<(Entity, &Transform), With<Seed>>, mut score: ResMut<Score>) {

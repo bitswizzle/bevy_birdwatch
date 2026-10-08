@@ -8,7 +8,10 @@
 
 mod driver;
 mod error;
+#[cfg(feature = "gamepad")]
+mod gamepad;
 mod headless;
+mod input;
 mod out;
 #[cfg(feature = "picking")]
 mod pointer;
@@ -20,6 +23,8 @@ mod watchdog;
 pub use driver::{Driver, DriverBuilder};
 pub use error::DriveError;
 pub use headless::headless;
+#[cfg(feature = "gamepad")]
+pub use gamepad::{GamepadInput, VirtualGamepad};
 #[cfg(feature = "picking")]
 pub use pointer::Point;
 pub use select::{Candidate, Select, TestId};
