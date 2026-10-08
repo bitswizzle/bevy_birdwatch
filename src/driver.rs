@@ -35,6 +35,8 @@ pub struct Driver {
     pub(crate) frame_time: Duration,
     /// The recording running, if any.
     pub(crate) recording: Option<crate::record::Recording>,
+    /// Each probe's value as last read, to record only changes.
+    pub(crate) probe_readings: crate::probe::ProbeReadings,
 }
 
 /// Options for a [`Driver`], from [`Driver::builder`].
@@ -96,7 +98,9 @@ impl DriverBuilder {
             let startup = real.startup();
             real.update_with_instant(startup);
         }
-        Ok(Driver { app, frame: 0, out, report, depth: 0, watchdog, frame_time: self.frame_time, recording: None })
+        let mut driver = Driver { app, frame: 0, out, report, depth: 0, watchdog, frame_time: self.frame_time, recording: None, probe_readings: default() };
+        driver.read_probes();
+        Ok(driver)
     }
 }
 
@@ -249,6 +253,12 @@ impl Driver {
                 let mut report = self.report();
                 report.step_ms.push(started.elapsed().as_secs_f32() * 1000.0);
                 report.summary.frames = self.frame;
+            }
+            // Probes run game code, so the watchdog covers them, and they read before the
+            // exit check, so the report shows the state the game exited in.
+            {
+                let _watched = self.watchdog.guard();
+                self.read_probes();
             }
             if let Some(exit) = self.app.should_exit() {
                 let code = match exit { AppExit::Success => 0, AppExit::Error(code) => code.get() };

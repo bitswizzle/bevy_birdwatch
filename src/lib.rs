@@ -17,6 +17,7 @@ mod net;
 mod out;
 #[cfg(feature = "picking")]
 mod pointer;
+mod probe;
 mod record;
 mod report;
 mod select;
@@ -32,4 +33,5 @@ pub use net::free_udp_address;
 pub use gamepad::{GamepadInput, VirtualGamepad};
 #[cfg(feature = "picking")]
 pub use pointer::Point;
+pub use probe::AddProbe;
 pub use select::{Candidate, Select, TestId};

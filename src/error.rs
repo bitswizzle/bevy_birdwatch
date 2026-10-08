@@ -44,6 +44,13 @@ pub enum DriveError {
         /// The entities it matched. At most 50 are listed.
         matches: Vec<Candidate>,
     },
+    /// The app has no probe of this name.
+    UnknownProbe {
+        /// The name asked for.
+        name: String,
+        /// The names the app registered, in registration order.
+        known: Vec<String>,
+    },
     /// A recording was started while another was running.
     AlreadyRecording,
     /// A recording was stopped while none was running.
@@ -66,6 +73,7 @@ impl std::fmt::Display for DriveError {
             Self::Io(why) => write!(f, "{why}"),
             Self::NoMatch { selector, candidates } => write!(f, "nothing matches {selector}; candidates: {}", list(candidates)),
             Self::Ambiguous { selector, count, matches } => write!(f, "{count} entities match {selector}: {}", list(matches)),
+            Self::UnknownProbe { name, known } => write!(f, "no probe named {name:?}. The app has {known:?}"),
             Self::AlreadyRecording => write!(f, "a recording is already running"),
             Self::NotRecording => write!(f, "no recording is running"),
             Self::OffScreen { selector } => write!(f, "{selector} does not show on screen"),

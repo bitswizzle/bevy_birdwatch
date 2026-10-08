@@ -5,7 +5,7 @@
 //! same on every machine.
 
 use bevy::{app::PluginGroupBuilder, prelude::*};
-use bevy_birdwatch::TestId;
+use bevy_birdwatch::{AddProbe, TestId};
 
 /// The game built on `plugins`: `DefaultPlugins.build()` for a window, or
 /// `bevy_birdwatch::headless(DefaultPlugins.build())` for a driven run.
@@ -90,7 +90,10 @@ impl Plugin for MeadowPlugin {
             .add_systems(OnEnter(Screen::Menu), spawn_menu)
             .add_systems(OnEnter(Screen::Playing), spawn_meadow)
             .add_systems(OnEnter(Screen::Journal), spawn_journal)
-            .add_systems(Update, (move_player, collect_seeds, update_hud, back_to_menu).run_if(in_state(Screen::Playing)));
+            .add_systems(Update, (move_player, collect_seeds, update_hud, back_to_menu).run_if(in_state(Screen::Playing)))
+            // For driven runs, so reports show what the game was doing frame by frame.
+            .add_probe("screen", |world| world.get_resource::<State<Screen>>().map_or_else(String::new, |s| format!("{:?}", s.get())))
+            .add_probe("score", |world| world.get_resource::<Score>().map_or_else(String::new, |s| format!("{} seeds, {} birds", s.seeds, s.birds)));
     }
 }
 

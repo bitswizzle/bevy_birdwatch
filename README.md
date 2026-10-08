@@ -221,6 +221,25 @@ game[1].click(Select::id("ready"))?;
 returned. Each driver of a lockstep keeps its own folder and report, and records a
 lockstep step as one call, such as `lockstep step(60)`.
 
+## Probes
+
+A probe is a named reading of game state as text, which a game registers for the report:
+
+```rust
+use bevy_birdwatch::AddProbe;
+
+app.add_probe("screen", |world| {
+    world.get_resource::<State<Screen>>().map_or_else(String::new, |s| format!("{:?}", s.get()))
+});
+```
+
+The driver reads every probe when it is built and after every step, and the report records
+each change of a value with its frame. `Driver::probe(name)` reads a probe now, and an
+unknown name fails with the names the app registered. A probe runs every step, so it must
+be cheap. It can run before the resources it reads exist, so it must not panic then.
+Typed Rust tests read the world directly. Probes are for the report, and for agents reading
+it.
+
 ## Files and the report
 
 Files go to `target/birdwatch/<test name>`, or `target/birdwatch/run` outside a test.
@@ -236,7 +255,8 @@ Dropping the driver writes `report.json` into that folder. It opens with a `summ
 | `failed_call` | The last call that returned an error, with its frame and error |
 | `files` | Files the driver wrote |
 
-`calls` lists every driver call with the frame it started on, and in `resolved` what its
+`probes` lists every change of a probe's value with its frame. `calls` lists every driver
+call with the frame it started on, and in `resolved` what its
 selectors resolved to: the entity found, and for pointer actions the position. `step_ms`
 holds the wall time of every step in milliseconds, including keeping its frame while
 recording.

@@ -14,6 +14,9 @@ pub(crate) struct Report {
     pub(crate) summary: Summary,
     /// Every call made on the driver, in order.
     pub(crate) calls: Vec<Call>,
+    /// Every change of a probe's value, in order, starting with each probe's value when
+    /// the driver was built.
+    pub(crate) probes: Vec<ProbeChange>,
     /// The wall time of every step in milliseconds, in step order.
     pub(crate) step_ms: Vec<f32>,
     /// The call running now, for the watchdog to name.
@@ -59,6 +62,14 @@ pub(crate) struct Call {
     pub(crate) error: Option<String>,
 }
 
+/// A probe's new value and the frame it was read on.
+#[derive(Serialize, Debug)]
+pub(crate) struct ProbeChange {
+    pub(crate) frame: u64,
+    pub(crate) probe: String,
+    pub(crate) value: String,
+}
+
 impl Call {
     /// A call starting now, at `frame`.
     pub(crate) fn new(call: String, frame: u64) -> Self {
@@ -80,6 +91,11 @@ impl Report {
             self.summary.failed_call = Some(call.clone());
         }
         self.calls.push(call);
+    }
+
+    /// Records that `probe` reads `value` from `frame` on.
+    pub(crate) fn probe_changed(&mut self, frame: u64, probe: String, value: String) {
+        self.probes.push(ProbeChange { frame, probe, value });
     }
 
     /// Notes what the running call resolved a selector or position to.
