@@ -1,0 +1,19 @@
+//! Drive a Bevy game one frame at a time without a window, read its world with the
+//! game's own types, and take shots of what it shows.
+//!
+//! A game builds its app from a plugin group, and a test passes it
+//! [`headless`]`(DefaultPlugins.build())` before handing the app to [`Driver::new`].
+
+#![warn(missing_docs)]
+
+mod driver;
+mod error;
+mod headless;
+mod out;
+mod report;
+mod shot;
+mod watchdog;
+
+pub use driver::{Driver, DriverBuilder};
+pub use error::DriveError;
+pub use headless::headless;

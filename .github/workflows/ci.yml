@@ -1,0 +1,39 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install system packages
+        # mold is the linker .cargo/config.toml selects. The rest are Bevy's Linux
+        # dependencies and the lavapipe driver.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends mold pkg-config libudev-dev libasound2-dev libwayland-dev libxkbcommon-dev libx11-dev mesa-vulkan-drivers
+      - name: Select the lavapipe driver
+        # Driven runs need a GPU adapter but no display. Runners have no GPU, so Mesa's
+        # lavapipe software Vulkan driver renders. Debian-based packages name its file
+        # after the architecture, such as lvp_icd.x86_64.json.
+        run: |
+          icd=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -n 1)
+          echo "VK_DRIVER_FILES=$icd" >> "$GITHUB_ENV"
+          echo "VK_ICD_FILENAMES=$icd" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Clippy without default features
+        run: cargo clippy -p bevy_birdwatch --no-default-features -- -D warnings
+      - name: Test
+        run: cargo test --workspace

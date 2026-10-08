@@ -1,0 +1,271 @@
+//! The driver core, exercised on Meadow through the public API only.
+
+use std::time::Duration;
+
+use bevy::prelude::*;
+use bevy_birdwatch::{headless, DriveError, Driver};
+
+fn meadow() -> App {
+    meadow::app(headless(DefaultPlugins.build()))
+}
+
+fn game_time(bw: &Driver) -> Duration {
+    bw.world().resource::<Time>().elapsed()
+}
+
+/// Pins #2's time contract: from `Driver::new`, every step advances game time by exactly
+/// the frame time, 1/60 s unless the driver was built with another. Bevy's own first
+/// update adds no time, so the driver primes the clock.
+#[test]
+fn each_step_advances_game_time_by_the_frame_time() -> Result<(), DriveError> {
+    let mut bw = Driver::new(meadow())?;
+    bw.step(30)?;
+    assert_eq!(game_time(&bw), Duration::from_secs_f64(1.0 / 60.0) * 30);
+    assert_eq!(bw.frame(), 30);
+
+    let mut slow = Driver::builder(meadow()).frame_time(Duration::from_secs_f64(1.0 / 30.0)).build()?;
+    slow.step(30)?;
+    assert_eq!(game_time(&slow), Duration::from_secs_f64(1.0 / 30.0) * 30);
+    Ok(())
+}
+
+/// Pins the exit contract: a step on which the game asks to exit fails with the frame and
+/// the exit code.
+#[test]
+fn a_step_fails_when_the_game_exits() -> Result<(), DriveError> {
+    let mut bw = Driver::new(meadow())?;
+    bw.step(2)?;
+    bw.world_mut().write_message(AppExit::from_code(3));
+    assert_eq!(bw.step(5).unwrap_err(), DriveError::AppExited { frame: 3, code: 3 });
+    Ok(())
+}
+
+/// Pins `step_until`: it returns how many steps the condition took, checks before the
+/// first step, and gives up after `max_frames` with an error naming them.
+#[test]
+fn step_until_counts_the_frames_a_condition_took() -> Result<(), DriveError> {
+    use meadow::Screen;
+    let mut bw = Driver::new(meadow())?;
+    bw.step(3)?;
+    assert_eq!(bw.step_until(10, |_| true)?, 0);
+    bw.world_mut().resource_mut::<NextState<Screen>>().set(Screen::Playing);
+    // Bevy applies a state change in the next frame's StateTransition schedule.
+    assert_eq!(bw.step_until(10, |world| *world.resource::<State<Screen>>().get() == Screen::Playing)?, 1);
+    let before = bw.frame();
+    assert_eq!(bw.step_until(10, |_| false).unwrap_err(), DriveError::NeverHeld { max_frames: 10 });
+    assert_eq!(bw.frame() - before, 10);
+    Ok(())
+}
+
+/// The game's own screenshot, kept by its observer.
+#[derive(Resource, Default)]
+struct GameScreenshot(Option<Image>);
+
+/// Pins exact shots: a shot taken after a step equals the frame that step rendered, as
+/// the game's own screenshot of the primary window saw it, and taking it does not step.
+/// The game's screenshot also shows that primary-window screenshots reach the game.
+#[test]
+fn a_shot_shows_the_frame_the_last_step_rendered() -> Result<(), DriveError> {
+    use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
+    let mut bw = Driver::new(meadow())?;
+    bw.world_mut().resource_mut::<NextState<meadow::Screen>>().set(meadow::Screen::Playing);
+    bw.world_mut().init_resource::<GameScreenshot>();
+    bw.step(20)?;
+    // A frame rendered while a pipeline it needs still compiles is incomplete, and the
+    // driver's shot, which waits for them, would differ from it. Under parallel tests the
+    // final blit compiled after frame 21 in about one run in six. This shot settles them.
+    bw.shot()?;
+    bw.world_mut().spawn(Screenshot::primary_window()).observe(|captured: On<ScreenshotCaptured>, mut shot: ResMut<GameScreenshot>| shot.0 = Some(captured.image.clone()));
+    bw.step(1)?;
+    let frame = bw.frame();
+    let shot = bw.shot()?;
+    assert_eq!(bw.frame(), frame, "a shot must not step");
+    // The game's readback may come back after the driver's, and then reaches the game on
+    // the next step, still holding the frame it was taken of.
+    bw.step_until(5, |world| world.resource::<GameScreenshot>().0.is_some())?;
+    let game = bw.world_mut().resource_mut::<GameScreenshot>().0.take().unwrap();
+    let (game, shot) = (game.data.unwrap(), shot.data.unwrap());
+    let differing = game.chunks(4).zip(shot.chunks(4)).filter(|(a, b)| a != b).count();
+    assert_eq!(differing, 0, "{differing} pixels differ; game shot has {} zero bytes, driver shot {}", game.iter().filter(|b| **b == 0).count(), shot.iter().filter(|b| **b == 0).count());
+    Ok(())
+}
+
+/// The colour at window position `(x, y)` of `shot`.
+fn pixel(shot: &Image, x: u32, y: u32) -> [u8; 4] {
+    let at = ((y * shot.width() + x) * 4) as usize;
+    shot.data.as_ref().unwrap()[at..at + 4].try_into().unwrap()
+}
+
+fn near(color: [u8; 4], srgb: [f32; 3]) -> bool {
+    color.iter().zip(srgb).all(|(&c, s)| (c as f32 - s * 255.0).abs() <= 2.0)
+}
+
+/// Pins settling: Bevy compiles render pipelines on a task pool and draws without them
+/// meanwhile, and driven frames come in milliseconds, so a shot in the first frames must
+/// wait for them. The prototype lost every sprite at frame 18 in 2 of 25 runs without it.
+#[test]
+fn a_shot_in_the_first_frames_shows_every_sprite() -> Result<(), DriveError> {
+    let mut bw = Driver::new(meadow())?;
+    bw.world_mut().resource_mut::<NextState<meadow::Screen>>().set(meadow::Screen::Playing);
+    bw.step(2)?;
+    let shot = bw.shot()?;
+    // A 1280 by 720 window centred on the meadow: world (x, y) shows at (640 + x, 360 - y).
+    let at = |world: Vec2| ((640.0 + world.x) as u32, (360.0 - world.y) as u32);
+    let (px, py) = at(Vec2::ZERO);
+    assert!(near(pixel(&shot, px, py), [0.9, 0.5, 0.2]), "player missing: {:?}", pixel(&shot, px, py));
+    for (name, bird) in meadow::BIRDS {
+        let (x, y) = at(bird);
+        assert!(near(pixel(&shot, x, y), [0.3, 0.5, 0.9]), "{name} missing: {:?}", pixel(&shot, x, y));
+    }
+    for seed in meadow::SEEDS {
+        let (x, y) = at(seed);
+        assert!(near(pixel(&shot, x, y), [0.95, 0.9, 0.3]), "seed at {seed} missing: {:?}", pixel(&shot, x, y));
+    }
+    Ok(())
+}
+
+/// Pins the error for shots on an app without Bevy's renderer, such as a server.
+#[test]
+fn an_app_without_a_renderer_cannot_take_shots() -> Result<(), DriveError> {
+    let mut app = App::new();
+    app.add_plugins(MinimalPlugins);
+    let mut bw = Driver::new(app)?;
+    bw.step(3)?;
+    assert_eq!(bw.shot().unwrap_err(), DriveError::NoRenderer);
+    Ok(())
+}
+
+/// Pins where files go: `target/birdwatch/<test name>` by default, a second driver in the
+/// same test beside it, and the builder's folder when one is given.
+#[test]
+fn saved_shots_land_in_the_test_s_folder() -> Result<(), DriveError> {
+    let mut bw = Driver::new(meadow())?;
+    bw.step(3)?;
+    let path = bw.save_shot("menu")?;
+    assert_eq!(path.file_name().unwrap(), "menu.png");
+    let folder = path.parent().unwrap();
+    assert_eq!(folder.file_name().unwrap(), "saved_shots_land_in_the_test_s_folder");
+    assert_eq!(folder.parent().unwrap().file_name().unwrap(), "birdwatch");
+    // Cargo marks its target directory with this file.
+    assert!(folder.parent().unwrap().parent().unwrap().join("CACHEDIR.TAG").exists());
+    let png = image::open(&path).unwrap();
+    assert_eq!((png.width(), png.height()), (1280, 720));
+
+    let mut second = Driver::new(meadow())?;
+    assert_eq!(second.out().file_name().unwrap(), "saved_shots_land_in_the_test_s_folder-2");
+    second.step(1)?;
+
+    let chosen = std::env::temp_dir().join(format!("birdwatch-out-{}", std::process::id()));
+    let mut third = Driver::builder(meadow()).out(&chosen).build()?;
+    third.step(1)?;
+    assert_eq!(third.save_shot("x")?, chosen.join("x.png"));
+    // The driver writes its report into the folder when it drops.
+    drop(third);
+    std::fs::remove_dir_all(&chosen).ok();
+    Ok(())
+}
+
+/// Two drivers in one test step independently.
+#[test]
+fn two_drivers_run_side_by_side() -> Result<(), DriveError> {
+    let (mut a, mut b) = (Driver::new(meadow())?, Driver::new(meadow())?);
+    a.world_mut().resource_mut::<NextState<meadow::Screen>>().set(meadow::Screen::Playing);
+    a.step(3)?;
+    b.step(5)?;
+    assert_eq!(*a.world().resource::<State<meadow::Screen>>().get(), meadow::Screen::Playing);
+    assert_eq!(*b.world().resource::<State<meadow::Screen>>().get(), meadow::Screen::Menu);
+    assert_ne!(a.shot()?.data, b.shot()?.data);
+    Ok(())
+}
+
+/// This test binary again, running `args`, with its output.
+fn run_child(args: &[&str], env: &[(&str, &std::ffi::OsStr)]) -> std::process::Output {
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+    child.args(args);
+    for (key, value) in env { child.env(key, value); }
+    child.output().unwrap()
+}
+
+/// Pins #2's logger contract: only the first driven app in a process keeps Bevy's
+/// `LogPlugin`, so a second one does not log that the global logger is already set. Bevy
+/// writes that error to stderr, so the rest of this suite runs in a child process on
+/// parallel threads, where the claim races.
+#[test]
+fn the_suite_logs_no_logger_error() {
+    let output = run_child(&["--skip", "the_suite_logs_no_logger_error", "--skip", "watchdog", "--skip", "a_short_run_exits_cleanly"], &[]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "the suite failed in the child:\n{}", String::from_utf8_lossy(&output.stdout));
+    assert!(!stderr.contains("Could not set global logger"), "a logger error:\n{stderr}");
+}
+
+/// Pins the report: dropping the driver writes `report.json` whose first field is the
+/// `summary`, which agents read first, naming the failed call and its error and the files
+/// written. Every call follows with its frame, and every step with its wall time.
+#[test]
+fn dropping_the_driver_writes_its_report() -> Result<(), DriveError> {
+    let mut bw = Driver::new(meadow())?;
+    let out = bw.out().to_path_buf();
+    bw.step(3)?;
+    let shot = bw.save_shot("menu")?;
+    assert!(bw.step_until(2, |_| false).is_err());
+    drop(bw);
+
+    let text = std::fs::read_to_string(out.join("report.json")).unwrap();
+    // serde_json sorts keys when it parses, so the order shows only in the text.
+    assert!(text.trim_start_matches(|c: char| c == '{' || c.is_whitespace()).starts_with("\"summary\""), "summary is not first:\n{text}");
+    let report: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let summary = &report["summary"];
+    assert_eq!(summary["result"], "error");
+    assert_eq!(summary["frames"], 5);
+    assert_eq!(summary["failed_call"]["call"], "step_until(2)");
+    assert_eq!(summary["failed_call"]["frame"], 3);
+    assert_eq!(summary["failed_call"]["error"], DriveError::NeverHeld { max_frames: 2 }.to_string());
+    assert_eq!(summary["files"], serde_json::json!([shot.display().to_string()]));
+    let calls: Vec<(String, u64)> = report["calls"].as_array().unwrap().iter().map(|c| (c["call"].as_str().unwrap().to_string(), c["frame"].as_u64().unwrap())).collect();
+    assert_eq!(calls, [("step(3)".to_string(), 0), ("save_shot(\"menu\")".to_string(), 3), ("step_until(2)".to_string(), 3)]);
+    assert_eq!(report["step_ms"].as_array().unwrap().len(), 5);
+    Ok(())
+}
+
+/// The child half of `the_watchdog_aborts_a_hung_step`. It does nothing unless that test
+/// runs it: then a system blocks forever on the third frame, with a 2 s watchdog.
+#[test]
+fn watchdog_child() -> Result<(), DriveError> {
+    let Some(out) = std::env::var_os("BIRDWATCH_WATCHDOG_OUT") else { return Ok(()) };
+    let mut app = meadow();
+    app.add_systems(Update, |mut frames: Local<u32>| {
+        *frames += 1;
+        if *frames == 3 { loop { std::thread::sleep(Duration::from_secs(1)); } }
+    });
+    let mut bw = Driver::builder(app).out(out).watchdog(Duration::from_secs(2)).build()?;
+    bw.step(10)?;
+    unreachable!("the third step never finishes");
+}
+
+/// Pins the watchdog: a step that never finishes cannot be recovered in the process, so
+/// after the limit it writes the report, naming the hung call, and aborts.
+#[test]
+fn the_watchdog_aborts_a_hung_step() {
+    let out = std::env::temp_dir().join(format!("birdwatch-watchdog-{}", std::process::id()));
+    let started = std::time::Instant::now();
+    let output = run_child(&["--exact", "watchdog_child", "--nocapture"], &[("BIRDWATCH_WATCHDOG_OUT", out.as_os_str())]);
+    assert!(started.elapsed() < Duration::from_secs(30), "the watchdog took {:?}", started.elapsed());
+    // `std::process::abort` raises SIGABRT, which is 6 on every Unix.
+    #[cfg(unix)]
+    assert_eq!(std::os::unix::process::ExitStatusExt::signal(&output.status), Some(6), "not aborted: {:?}", output.status);
+    let report: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(out.join("report.json")).unwrap()).unwrap();
+    std::fs::remove_dir_all(&out).ok();
+    assert_eq!(report["summary"]["result"], "watchdog");
+    assert_eq!(report["summary"]["frames"], 2);
+    assert_eq!(report["summary"]["failed_call"]["call"], "step(10)");
+    assert_eq!(report["summary"]["failed_call"]["frame"], 0);
+}
+
+/// Pins clean teardown: a run that ends while Bevy still compiles render pipelines on its
+/// task pool crashed the process on exit with NVIDIA's driver (a segfault after every
+/// test had passed). It runs alone in a child process, since the crash comes at exit.
+#[test]
+fn a_short_run_exits_cleanly() {
+    let output = run_child(&["--exact", "a_step_fails_when_the_game_exits"], &[]);
+    assert!(output.status.success(), "the child ended with {:?}", output.status);
+}

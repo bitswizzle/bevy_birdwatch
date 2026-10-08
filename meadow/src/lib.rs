@@ -1,0 +1,148 @@
+//! Meadow, a small game that exercises every part of the birdwatch driver.
+//!
+//! A menu with buttons, a player moved by the keyboard that collects seeds, birds you
+//! spot by clicking them, and a HUD. Every position is fixed, so a driven run is the
+//! same on every machine.
+
+use bevy::{app::PluginGroupBuilder, prelude::*};
+
+/// The game built on `plugins`: `DefaultPlugins.build()` for a window, or
+/// `bevy_birdwatch::headless(DefaultPlugins.build())` for a driven run.
+pub fn app(plugins: PluginGroupBuilder) -> App {
+    let mut app = App::new();
+    app.add_plugins((plugins, MeadowPlugin));
+    app
+}
+
+/// Which screen the game shows.
+#[derive(States, Default, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Screen {
+    /// The title and its buttons.
+    #[default]
+    Menu,
+    /// A round in the meadow.
+    Playing,
+}
+
+/// Seeds collected and birds spotted in the current round.
+#[derive(Resource, Default, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Score {
+    /// Seeds the player has walked over.
+    pub seeds: u32,
+    /// Birds clicked at least once.
+    pub birds: u32,
+}
+
+/// The sprite the keyboard moves.
+#[derive(Component)]
+pub struct Player;
+
+/// A seed the player collects by touching it.
+#[derive(Component)]
+pub struct Seed;
+
+/// A bird, spotted once clicked.
+#[derive(Component, Default)]
+pub struct Bird {
+    /// Whether a click has spotted the bird this round.
+    pub spotted: bool,
+}
+
+#[derive(Component)]
+struct HudText;
+
+/// Player speed in world units per second.
+pub const SPEED: f32 = 240.0;
+
+/// Where each seed lies, in world units from the meadow's centre.
+pub const SEEDS: [Vec2; 5] = [Vec2::new(120.0, 0.0), Vec2::new(240.0, 0.0), Vec2::new(0.0, 160.0), Vec2::new(-200.0, -120.0), Vec2::new(300.0, 200.0)];
+
+/// Each bird's name and position, in world units from the meadow's centre.
+pub const BIRDS: [(&str, Vec2); 3] = [("Robin", Vec2::new(-300.0, 180.0)), ("Wren", Vec2::new(-80.0, -220.0)), ("Finch", Vec2::new(360.0, -160.0))];
+
+/// The whole game, on top of Bevy's default plugins.
+pub struct MeadowPlugin;
+
+impl Plugin for MeadowPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_state::<Screen>()
+            .init_resource::<Score>()
+            .insert_resource(ClearColor(Color::srgb(0.12, 0.2, 0.12)))
+            .add_systems(Startup, |mut commands: Commands| { commands.spawn(Camera2d); })
+            .add_systems(OnEnter(Screen::Menu), spawn_menu)
+            .add_systems(OnEnter(Screen::Playing), spawn_meadow)
+            .add_systems(Update, (move_player, collect_seeds, update_hud, back_to_menu).run_if(in_state(Screen::Playing)));
+    }
+}
+
+fn button(label: &str) -> impl Bundle {
+    (
+        Button,
+        Node { width: px(220), height: px(56), justify_content: JustifyContent::Center, align_items: AlignItems::Center, ..default() },
+        BackgroundColor(Color::srgb(0.25, 0.35, 0.25)),
+        children![(Text::new(label), TextFont { font_size: FontSize::Px(28.0), ..default() })],
+    )
+}
+
+fn spawn_menu(mut commands: Commands) {
+    commands
+        .spawn((
+            DespawnOnExit(Screen::Menu),
+            Node { width: percent(100), height: percent(100), flex_direction: FlexDirection::Column, justify_content: JustifyContent::Center, align_items: AlignItems::Center, row_gap: px(16), ..default() },
+        ))
+        .with_children(|root| {
+            root.spawn((Text::new("MEADOW"), TextFont { font_size: FontSize::Px(64.0), ..default() }));
+            root.spawn(button("PLAY")).observe(|_: On<Pointer<Click>>, mut next: ResMut<NextState<Screen>>, mut score: ResMut<Score>| {
+                *score = Score::default();
+                next.set(Screen::Playing);
+            });
+            root.spawn(button("QUIT")).observe(|_: On<Pointer<Click>>, mut exit: MessageWriter<AppExit>| { exit.write(AppExit::Success); });
+        });
+}
+
+fn spawn_meadow(mut commands: Commands) {
+    commands.spawn((DespawnOnExit(Screen::Playing), Player, Name::new("Player"), Sprite::from_color(Color::srgb(0.9, 0.5, 0.2), Vec2::splat(32.0)), Transform::default()));
+    for at in SEEDS {
+        commands.spawn((DespawnOnExit(Screen::Playing), Seed, Sprite::from_color(Color::srgb(0.95, 0.9, 0.3), Vec2::splat(12.0)), Transform::from_translation(at.extend(0.0))));
+    }
+    for (name, at) in BIRDS {
+        // Sprite picking only hits sprites that carry `Pickable`.
+        commands
+            .spawn((DespawnOnExit(Screen::Playing), Bird::default(), Name::new(name), Pickable::default(), Sprite::from_color(Color::srgb(0.3, 0.5, 0.9), Vec2::splat(40.0)), Transform::from_translation(at.extend(1.0))))
+            .observe(|click: On<Pointer<Click>>, mut birds: Query<(&mut Bird, &mut Sprite)>, mut score: ResMut<Score>| {
+                let Ok((mut bird, mut sprite)) = birds.get_mut(click.entity) else { return };
+                if !bird.spotted {
+                    bird.spotted = true;
+                    sprite.color = Color::srgb(0.95, 0.3, 0.6);
+                    score.birds += 1;
+                }
+            });
+    }
+    commands.spawn((DespawnOnExit(Screen::Playing), HudText, Text::new(""), Node { position_type: PositionType::Absolute, left: px(16), top: px(12), ..default() }));
+}
+
+fn move_player(keys: Res<ButtonInput<KeyCode>>, time: Res<Time>, mut player: Single<&mut Transform, With<Player>>) {
+    let mut dir = Vec2::ZERO;
+    if keys.pressed(KeyCode::KeyW) || keys.pressed(KeyCode::ArrowUp) { dir.y += 1.0; }
+    if keys.pressed(KeyCode::KeyS) || keys.pressed(KeyCode::ArrowDown) { dir.y -= 1.0; }
+    if keys.pressed(KeyCode::KeyD) || keys.pressed(KeyCode::ArrowRight) { dir.x += 1.0; }
+    if keys.pressed(KeyCode::KeyA) || keys.pressed(KeyCode::ArrowLeft) { dir.x -= 1.0; }
+    player.translation += (dir.normalize_or_zero() * SPEED * time.delta_secs()).extend(0.0);
+}
+
+fn collect_seeds(mut commands: Commands, player: Single<&Transform, With<Player>>, seeds: Query<(Entity, &Transform), With<Seed>>, mut score: ResMut<Score>) {
+    for (seed, at) in &seeds {
+        if at.translation.truncate().distance(player.translation.truncate()) < 22.0 {
+            commands.entity(seed).despawn();
+            score.seeds += 1;
+        }
+    }
+}
+
+fn update_hud(score: Res<Score>, mut hud: Single<&mut Text, With<HudText>>) {
+    hud.0 = format!("Seeds {}/{}   Birds {}/{}", score.seeds, SEEDS.len(), score.birds, BIRDS.len());
+}
+
+fn back_to_menu(keys: Res<ButtonInput<KeyCode>>, mut next: ResMut<NextState<Screen>>) {
+    if keys.just_pressed(KeyCode::Escape) { next.set(Screen::Menu); }
+}

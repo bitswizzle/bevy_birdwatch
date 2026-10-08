@@ -1,0 +1,37 @@
+[workspace]
+members = [".", "meadow"]
+resolver = "3"
+
+[package]
+name = "bevy_birdwatch"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97.1"
+license = "MIT OR Apache-2.0"
+description = "Drive a Bevy game frame by frame without a window, for tests and agents"
+repository = "https://github.com/bitswizzle/bevy_birdwatch"
+keywords = ["bevy", "testing", "gamedev", "headless", "screenshot"]
+categories = ["game-development", "development-tools::testing"]
+# Private until the API settles.
+publish = false
+
+[features]
+default = ["winit", "ui", "gilrs"]
+# Lets `headless` keep the OS window out. winit needs a platform backend, such as Bevy's
+# `x11` or `wayland` feature, which a game that opens windows already enables.
+winit = ["bevy/bevy_winit"]
+# Marks the camera Bevy's UI draws through once it no longer targets the window.
+ui = ["bevy/bevy_ui"]
+# Lets `headless` keep gamepads plugged into the machine out of driven runs.
+gilrs = ["bevy/bevy_gilrs"]
+
+[dependencies]
+bevy = { version = "0.19.1", default-features = false, features = ["std", "bevy_render", "bevy_log"] }
+# Shots save as PNG through `image`, the version Bevy uses.
+image = { version = "0.25", default-features = false, features = ["png"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[package.metadata.docs.rs]
+# winit needs a platform backend to build.
+features = ["bevy/x11"]

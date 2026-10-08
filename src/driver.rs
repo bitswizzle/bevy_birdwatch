@@ -1,0 +1,232 @@
+use std::{
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, MutexGuard},
+    time::{Duration, Instant},
+};
+
+use bevy::{app::PluginsState, prelude::*, time::TimeUpdateStrategy};
+
+use crate::{
+    report::{lock, Report},
+    watchdog::Watchdog,
+    DriveError,
+};
+
+/// Drives a game's app one frame at a time. Nothing in the game advances unless the
+/// driver steps it, and each step advances game time by exactly the frame time.
+///
+/// Dropping the driver writes `report.json` into [`Driver::out`]: every call made on the
+/// driver with the frame it started on, the wall time of every step, and the files
+/// written, behind a summary of the run.
+pub struct Driver {
+    app: App,
+    frame: u64,
+    out: PathBuf,
+    /// Shared with the watchdog, which writes it when a step hangs.
+    report: Arc<Mutex<Report>>,
+    /// How many driver calls are running, so a call made by another, such as the steps
+    /// of `step_until`, is not recorded as a call of its own.
+    depth: u32,
+    watchdog: Watchdog,
+}
+
+/// Options for a [`Driver`], from [`Driver::builder`].
+pub struct DriverBuilder {
+    app: App,
+    frame_time: Duration,
+    out: Option<PathBuf>,
+    watchdog: Duration,
+}
+
+impl DriverBuilder {
+    /// Sets the game time each step advances. It is 1/60 s unless set.
+    pub fn frame_time(mut self, frame_time: Duration) -> Self {
+        self.frame_time = frame_time;
+        self
+    }
+
+    /// Sets the folder shots, recordings, and the report go to, used as given. Unless
+    /// set, it is `target/birdwatch/<test name>` in Cargo's target directory, or
+    /// `target/birdwatch/run` outside a test. A further default folder for the same name
+    /// in one process gets `-2`, `-3` and so on, so drivers never share one.
+    pub fn out(mut self, folder: impl Into<PathBuf>) -> Self {
+        self.out = Some(folder.into());
+        self
+    }
+
+    /// Sets how long one step may run before the watchdog writes the report and aborts
+    /// the process. It is 60 s unless set, and it also bounds the wait for the renderer
+    /// in [`DriverBuilder::build`].
+    pub fn watchdog(mut self, limit: Duration) -> Self {
+        self.watchdog = limit;
+        self
+    }
+
+    /// Readies the app to step and returns its driver. Fails when the output folder
+    /// cannot be created.
+    pub fn build(self) -> Result<Driver, DriveError> {
+        let mut app = self.app;
+        let out = self.out.unwrap_or_else(crate::out::default_folder);
+        std::fs::create_dir_all(&out).map_err(|e| DriveError::Io(format!("cannot create {}: {e}", out.display())))?;
+        let report = Arc::new(Mutex::new(Report::new()));
+        let watchdog = Watchdog::start(self.watchdog, report.clone(), out.clone());
+        lock(&report).running = Some(("new()".into(), 0));
+        // `App::run` does this before its runner takes over, and a driver replaces the
+        // runner: a renderer becomes ready only once its device is created, which can hang.
+        watchdog.watch(|| {
+            while app.plugins_state() == PluginsState::Adding {
+                bevy::tasks::tick_global_task_pools_on_main_thread();
+            }
+        });
+        lock(&report).running = None;
+        app.finish();
+        app.cleanup();
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(self.frame_time));
+        // Bevy's first update only notes the time it ran and advances nothing, so the
+        // first step would add no game time. Noting the clock's start here instead makes
+        // every step, the first included, advance one frame time.
+        if let Some(mut real) = app.world_mut().get_resource_mut::<Time<Real>>() {
+            let startup = real.startup();
+            real.update_with_instant(startup);
+        }
+        Ok(Driver { app, frame: 0, out, report, depth: 0, watchdog })
+    }
+}
+
+impl Driver {
+    /// Drives `app` with the default options. The app must be built, with its plugins
+    /// added, and must not have run.
+    pub fn new(app: App) -> Result<Self, DriveError> {
+        Self::builder(app).build()
+    }
+
+    /// Options for driving `app`. See [`Driver::new`] for what the app must be.
+    pub fn builder(app: App) -> DriverBuilder {
+        DriverBuilder { app, frame_time: Duration::from_secs_f64(1.0 / 60.0), out: None, watchdog: Duration::from_secs(60) }
+    }
+
+    /// Steps taken so far.
+    pub fn frame(&self) -> u64 {
+        self.frame
+    }
+
+    /// The folder this driver writes its files to.
+    pub fn out(&self) -> &Path {
+        &self.out
+    }
+
+    /// The game's world, to read its state with the game's own types.
+    pub fn world(&self) -> &World {
+        self.app.world()
+    }
+
+    /// The game's world, to change its state between steps. The report notes the access
+    /// at the current frame, since the test may change the game through it.
+    pub fn world_mut(&mut self) -> &mut World {
+        self.call(|| "world_mut()".into(), |_| Ok(())).ok();
+        self.app.world_mut()
+    }
+
+    /// Advances the game `n` frames. Fails when the app asks to exit, at the step it did.
+    pub fn step(&mut self, n: u32) -> Result<&mut Self, DriveError> {
+        self.call(|| format!("step({n})"), |driver| driver.step_frames(n))?;
+        Ok(self)
+    }
+
+    /// Steps until `condition` holds and returns how many steps that took, 0 when it
+    /// already holds. Fails after `max_frames` steps without it holding.
+    pub fn step_until(&mut self, max_frames: u32, mut condition: impl FnMut(&mut World) -> bool) -> Result<u32, DriveError> {
+        self.call(
+            || format!("step_until({max_frames})"),
+            |driver| {
+                for taken in 0..=max_frames {
+                    if condition(driver.app.world_mut()) { return Ok(taken); }
+                    if taken < max_frames { driver.step_frames(1)?; }
+                }
+                Err(DriveError::NeverHeld { max_frames })
+            },
+        )
+    }
+
+    /// An image of the frame the last step rendered, taken without advancing the game. It
+    /// waits until the render pipelines the frame needs have compiled, so it shows what a
+    /// step that started with them ready would have drawn. Fails on an app without
+    /// Bevy's renderer, or one not built with [`crate::headless`].
+    pub fn shot(&mut self) -> Result<Image, DriveError> {
+        self.call(|| "shot()".into(), |driver| driver.take_shot())
+    }
+
+    /// Saves a shot of the current frame as `<name>.png` in [`Driver::out`] and returns its
+    /// path. A `name` with an extension keeps it.
+    pub fn save_shot(&mut self, name: &str) -> Result<PathBuf, DriveError> {
+        self.call(
+            || format!("save_shot({name:?})"),
+            |driver| {
+                let shot = driver.take_shot()?;
+                let path = driver.out.join(name);
+                let path = if path.extension().is_some() { path } else { path.with_extension("png") };
+                let rgba = shot.try_into_dynamic().map_err(|e| DriveError::Io(format!("cannot convert the shot to save it: {e}")))?.to_rgba8();
+                rgba.save(&path).map_err(|e| DriveError::Io(format!("cannot write {}: {e}", path.display())))?;
+                driver.report().summary.files.push(path.display().to_string());
+                Ok(path)
+            },
+        )
+    }
+
+    /// A shot, watched like a step, since it renders.
+    fn take_shot(&mut self) -> Result<Image, DriveError> {
+        let app = &mut self.app;
+        self.watchdog.watch(|| crate::shot::take(app))
+    }
+
+    fn report(&self) -> MutexGuard<'_, Report> {
+        lock(&self.report)
+    }
+
+    /// Runs `body` as the driver call `name` describes, and records it in the report
+    /// unless another call is running it.
+    fn call<T>(&mut self, name: impl FnOnce() -> String, body: impl FnOnce(&mut Self) -> Result<T, DriveError>) -> Result<T, DriveError> {
+        let outermost = self.depth == 0;
+        if outermost { self.report().running = Some((name(), self.frame)); }
+        self.depth += 1;
+        let result = body(self);
+        self.depth -= 1;
+        if outermost { self.report().finish_running(result.as_ref().err().map(ToString::to_string)); }
+        result
+    }
+
+    fn step_frames(&mut self, n: u32) -> Result<(), DriveError> {
+        for _ in 0..n {
+            let started = Instant::now();
+            let app = &mut self.app;
+            self.watchdog.watch(|| app.update());
+            self.frame += 1;
+            {
+                let mut report = self.report();
+                report.step_ms.push(started.elapsed().as_secs_f32() * 1000.0);
+                report.summary.frames = self.frame;
+            }
+            if let Some(exit) = self.app.should_exit() {
+                let code = match exit { AppExit::Success => 0, AppExit::Error(code) => code.get() };
+                return Err(DriveError::AppExited { frame: self.frame, code });
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Driver {
+    fn drop(&mut self) {
+        let app = &mut self.app;
+        self.watchdog.watch(|| crate::shot::finish_compiling(app));
+        let mut report = self.report();
+        if std::thread::panicking() { report.mark_panicked(); }
+        report.write(&self.out);
+    }
+}
+
+impl std::fmt::Debug for Driver {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Driver").field("frame", &self.frame).field("out", &self.out).finish_non_exhaustive()
+    }
+}
