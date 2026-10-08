@@ -1,0 +1,49 @@
+# Birdwatch
+
+Birdwatch lets tests and agents drive a Bevy game one frame at a time without an OS window, read its world, and keep images of what it shows.
+
+## Language
+
+**Driver**:
+The owner of a game's app during a driven run. Nothing in the game advances unless the driver steps it.
+_Avoid_: runner, harness, controller
+
+**Driven run**:
+A game running under a driver, rendered offscreen instead of to a window.
+_Avoid_: capture, headless run, scripted run
+
+**Step**:
+One advance of the game by exactly one frame, with game time moving by the frame time.
+_Avoid_: tick, update
+
+**Frame time**:
+The game time one step advances, fixed for the whole driven run.
+_Avoid_: delta, timestep
+
+**Shot**:
+An image of the current frame, taken without advancing the game.
+_Avoid_: capture, screenshot, snapshot
+
+**Recording**:
+The shots of every step between a start and a stop, kept as one animation.
+_Avoid_: video, clip, burst
+
+**Test id**:
+A label a game puts on an entity so drivers can find it, without the label having to be visible or unique.
+_Avoid_: tag, ring, marker
+
+**Selector**:
+A description of which entities an action targets, by test id, name, visible text, component, or position in a subtree.
+_Avoid_: query, target, locator
+
+**Lockstep**:
+Several drivers stepped together in a fixed order, such as a server and its clients.
+_Avoid_: flock, group, cluster
+
+**Probe**:
+A named reading of game state as text, registered by the game, that the report follows over a driven run.
+_Avoid_: watch, metric, observer
+
+**Report**:
+The record of a driven run: every driver call with its frame, every probe change, step timings, and the files written.
+_Avoid_: log, summary, trace
