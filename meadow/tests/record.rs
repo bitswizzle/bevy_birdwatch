@@ -4,6 +4,8 @@ use std::{fs::File, io::BufReader, path::Path};
 
 use bevy::prelude::*;
 use bevy_birdwatch::{headless, DriveError, Driver};
+
+mod common;
 use meadow::Screen;
 
 fn playing() -> Result<Driver, DriveError> {
@@ -43,6 +45,7 @@ fn probe(path: &Path) -> String {
 #[test]
 fn a_recording_keeps_every_step_s_frame() -> Result<(), DriveError> {
     let mut bw = playing()?;
+    common::step_until_drawn(&mut bw)?;
     bw.start_recording("walk")?;
     bw.press(KeyCode::KeyD)?;
     bw.step(10)?;
