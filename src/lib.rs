@@ -12,6 +12,8 @@ mod error;
 mod gamepad;
 mod headless;
 mod input;
+mod lockstep;
+mod net;
 mod out;
 #[cfg(feature = "picking")]
 mod pointer;
@@ -24,6 +26,8 @@ mod watchdog;
 pub use driver::{Driver, DriverBuilder};
 pub use error::DriveError;
 pub use headless::headless;
+pub use lockstep::Lockstep;
+pub use net::free_udp_address;
 #[cfg(feature = "gamepad")]
 pub use gamepad::{GamepadInput, VirtualGamepad};
 #[cfg(feature = "picking")]

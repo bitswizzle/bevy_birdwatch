@@ -200,6 +200,27 @@ opt-level = 3
 An agent cannot watch a video. For agents, single shots and the report carry what a run
 showed. Recordings are for people reviewing a run.
 
+## Networked games
+
+A driver also takes an app without Bevy's renderer, such as a server built on
+`MinimalPlugins`. It steps, reads its world, and writes its report as any driver does, and
+its shots fail with `DriveError::NoRenderer`.
+
+`Lockstep` steps several drivers together. Each step advances every driver one frame, in
+the order given, so a server given first runs each frame before its clients:
+
+```rust
+let address = free_udp_address()?;
+let mut game = Lockstep::new([server(address)?, client(address)?, client(address)?]);
+game.step(60)?;
+game.step_until(600, |drivers| drivers[1].world().resource::<Session>().joined)?;
+game[1].click(Select::id("ready"))?;
+```
+
+`free_udp_address()` returns a loopback address with a port no socket held when it
+returned. Each driver of a lockstep keeps its own folder and report, and records a
+lockstep step as one call, such as `lockstep step(60)`.
+
 ## Files and the report
 
 Files go to `target/birdwatch/<test name>`, or `target/birdwatch/run` outside a test.

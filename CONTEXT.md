@@ -9,7 +9,7 @@ The owner of a game's app during a driven run. Nothing in the game advances unle
 _Avoid_: runner, harness, controller
 
 **Driven run**:
-A game running under a driver, rendered offscreen instead of to a window.
+A game running under a driver, without a window, rendered offscreen if it renders at all.
 _Avoid_: capture, headless run, scripted run
 
 **Step**:

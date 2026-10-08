@@ -146,16 +146,7 @@ impl Driver {
     /// already holds. Fails after `max_frames` steps without it holding, and when a step
     /// fails as [`Driver::step`] can.
     pub fn step_until(&mut self, max_frames: u32, mut condition: impl FnMut(&mut World) -> bool) -> Result<u32, DriveError> {
-        self.call(
-            || format!("step_until({max_frames})"),
-            |driver| {
-                for taken in 0..=max_frames {
-                    if condition(driver.app.world_mut()) { return Ok(taken); }
-                    if taken < max_frames { driver.step_frames(1)?; }
-                }
-                Err(DriveError::NeverHeld { max_frames })
-            },
-        )
+        self.call(|| format!("step_until({max_frames})"), |driver| step_until(driver, max_frames, |driver| condition(driver.app.world_mut()), |driver| driver.step_frames(1)))
     }
 
     /// An image of the frame the last step rendered, taken without advancing the game. It
@@ -219,13 +210,24 @@ impl Driver {
     /// Runs `body` as the driver call `name` describes, and records it in the report
     /// unless another call is running it.
     pub(crate) fn call<T>(&mut self, name: impl FnOnce() -> String, body: impl FnOnce(&mut Self) -> Result<T, DriveError>) -> Result<T, DriveError> {
-        let outermost = self.depth == 0;
-        if outermost { self.report().running = Some(Call::new(name(), self.frame)); }
-        self.depth += 1;
+        self.begin_call(name);
         let result = body(self);
-        self.depth -= 1;
-        if outermost { self.report().finish_running(result.as_ref().err().map(ToString::to_string)); }
+        self.end_call(result.as_ref().err());
         result
+    }
+
+    /// Starts the driver call `name` describes, recorded in the report unless another call
+    /// is running. A lockstep spans one call over steps it interleaves with other drivers,
+    /// so it begins and ends calls itself, in pairs.
+    pub(crate) fn begin_call(&mut self, name: impl FnOnce() -> String) {
+        if self.depth == 0 { self.report().running = Some(Call::new(name(), self.frame)); }
+        self.depth += 1;
+    }
+
+    /// Ends the call [`Driver::begin_call`] started, failed with `error` when it has one.
+    pub(crate) fn end_call(&mut self, error: Option<&DriveError>) {
+        self.depth -= 1;
+        if self.depth == 0 { self.report().finish_running(error.map(ToString::to_string)); }
     }
 
     pub(crate) fn step_frames(&mut self, n: u32) -> Result<(), DriveError> {
@@ -255,6 +257,16 @@ impl Driver {
         }
         Ok(())
     }
+}
+
+/// Steps `state` with `step` until `holds` does, and returns how many steps that took,
+/// checking before the first. Fails after `max_frames` steps without it holding.
+pub(crate) fn step_until<S: ?Sized>(state: &mut S, max_frames: u32, mut holds: impl FnMut(&mut S) -> bool, mut step: impl FnMut(&mut S) -> Result<(), DriveError>) -> Result<u32, DriveError> {
+    for taken in 0..=max_frames {
+        if holds(state) { return Ok(taken); }
+        if taken < max_frames { step(state)?; }
+    }
+    Err(DriveError::NeverHeld { max_frames })
 }
 
 impl Drop for Driver {
