@@ -11,8 +11,9 @@ dev = ["bevy/dynamic_linking"]
 
 [dependencies]
 bevy = { version = "0.19.1", default-features = false, features = ["2d", "ui", "sprite_picking", "ui_picking"] }
+# The game labels entities with test ids for driven runs.
+bevy_birdwatch = { path = ".." }
 
 [dev-dependencies]
-bevy_birdwatch = { path = ".." }
 image = { version = "0.25", default-features = false, features = ["png"] }
 serde_json = "1"

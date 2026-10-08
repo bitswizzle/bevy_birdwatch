@@ -71,6 +71,50 @@ what they draw.
 Screenshots the game takes of its primary window read the offscreen image and reach the
 game as usual.
 
+## Find entities
+
+A game labels entities a test should find with a `TestId`:
+
+```rust
+commands.spawn((Button, TestId::new("play"), children![Text::new("PLAY")]));
+```
+
+A `Select` describes which entities an action targets:
+
+| Selector | Matches |
+|---|---|
+| `Select::id("play")` | Entities whose `TestId` reads `play` |
+| `Select::name("Robin")` | Entities whose Bevy `Name` reads `Robin` |
+| `Select::text("OK")` | Visible UI text nodes reading exactly `OK`. Text clipped or scrolled out of its node still counts as visible. |
+| `Select::with::<Bird>()` | Entities with the `Bird` component |
+| `.within(Select::id("dialog"))` | Only matches inside that one entity's subtree |
+| `.nth(2)` | Only the third match, in entity order, which repeats on every run of a game that spawns the same entities |
+
+An `Entity` converts into a selector too. `find(selector)` returns the one matching entity,
+and `find_all(selector)` returns every match. A selector that matches nothing, or several
+entities where one is needed, fails with an error listing the candidates: their test id,
+name, text (a button's label), and where they show.
+
+## Point and click
+
+Pointer actions go through Bevy's pointer input and picking, so hover, press, click,
+drag, and drop observers fire as they would under a mouse.
+
+```rust
+bw.click(Select::id("play"))?;
+bw.click(Select::text("OK").within(Select::id("quit-dialog")))?;
+bw.drag(Select::id("feather"), Select::id("basket"))?;
+bw.scroll(Select::id("journal-list"), Vec2::new(0.0, -120.0))?;
+bw.click_at(Vec2::new(640.0, 360.0))?;
+```
+
+A click takes three steps: move, press, and release. A drag takes seven and a scroll two.
+A UI node is clicked at its centre, and a world entity where the camera that draws it
+shows it. Sprites receive clicks only with Bevy's `Pickable` component. A scroll reaches
+both picking, as `Pointer<Scroll>`, and Bevy's mouse input, as a `MouseWheel` message.
+Bevy's UI does not scroll on wheel input by itself, so the game's handling decides what
+moves.
+
 ## Files and the report
 
 Files go to `target/birdwatch/<test name>`, or `target/birdwatch/run` outside a test.
@@ -86,8 +130,9 @@ Dropping the driver writes `report.json` into that folder. It opens with a `summ
 | `failed_call` | The last call that returned an error, with its frame and error |
 | `files` | Files the driver wrote |
 
-`calls` lists every driver call with the frame it started on, and `step_ms` holds the
-wall time of every step in milliseconds.
+`calls` lists every driver call with the frame it started on, and in `resolved` what its
+selectors resolved to: the entity found, and for pointer actions the position. `step_ms` holds the wall time of every step
+in milliseconds.
 
 ## The watchdog
 
@@ -106,7 +151,8 @@ Bevy can set the global logger once per process. The first driven app keeps its
 | Feature | Default | Effect |
 |---|---|---|
 | `winit` | yes | `headless` removes the OS window. winit needs a platform backend, such as Bevy's `x11` or `wayland` feature, which a windowed game already enables. |
-| `ui` | yes | Bevy's UI keeps drawing through the camera it would have used. |
+| `ui` | yes | Bevy's UI keeps drawing through the camera it would have used, and selectors find UI text and point at UI nodes. |
+| `picking` | yes | Clicks, drags, and scrolls. |
 | `gilrs` | yes | Gamepads plugged into the machine do not reach driven runs. |
 
 ## Run without a display

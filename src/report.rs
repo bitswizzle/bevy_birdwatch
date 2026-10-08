@@ -16,9 +16,9 @@ pub(crate) struct Report {
     pub(crate) calls: Vec<Call>,
     /// The wall time of every step in milliseconds, in step order.
     pub(crate) step_ms: Vec<f32>,
-    /// The call running now and the frame it started on, for the watchdog to name.
+    /// The call running now, for the watchdog to name.
     #[serde(skip)]
-    pub(crate) running: Option<(String, u64)>,
+    pub(crate) running: Option<Call>,
 }
 
 #[derive(Serialize, Default, Debug)]
@@ -52,7 +52,18 @@ pub(crate) struct Call {
     pub(crate) call: String,
     /// The frame the call started on.
     pub(crate) frame: u64,
+    /// What the call's selectors resolved to: each entity, and for pointer actions the
+    /// position pointed at, in the order the call resolved them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) resolved: Vec<String>,
     pub(crate) error: Option<String>,
+}
+
+impl Call {
+    /// A call starting now, at `frame`.
+    pub(crate) fn new(call: String, frame: u64) -> Self {
+        Self { call, frame, resolved: Vec::new(), error: None }
+    }
 }
 
 impl Report {
@@ -62,13 +73,18 @@ impl Report {
 
     /// Records the running call as finished, failed with `error` when it has one.
     pub(crate) fn finish_running(&mut self, error: Option<String>) {
-        let Some((call, frame)) = self.running.take() else { return };
-        let call = Call { call, frame, error };
+        let Some(mut call) = self.running.take() else { return };
+        call.error = error;
         if call.error.is_some() {
             if self.summary.result == Outcome::Ok { self.summary.result = Outcome::Error; }
             self.summary.failed_call = Some(call.clone());
         }
         self.calls.push(call);
+    }
+
+    /// Notes what the running call resolved a selector or position to.
+    pub(crate) fn resolved(&mut self, what: String) {
+        if let Some(call) = self.running.as_mut() { call.resolved.push(what); }
     }
 
     /// Marks the run as ended by a hung step: the running call fails with `why`, and the

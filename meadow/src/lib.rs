@@ -5,6 +5,7 @@
 //! same on every machine.
 
 use bevy::{app::PluginGroupBuilder, prelude::*};
+use bevy_birdwatch::TestId;
 
 /// The game built on `plugins`: `DefaultPlugins.build()` for a window, or
 /// `bevy_birdwatch::headless(DefaultPlugins.build())` for a driven run.
@@ -22,7 +23,23 @@ pub enum Screen {
     Menu,
     /// A round in the meadow.
     Playing,
+    /// A journal of birds, with panels and a feather to drop in a basket.
+    Journal,
 }
+
+/// What the journal screen recorded.
+#[derive(Resource, Default, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Journal {
+    /// Clicks on the left panel's OK button.
+    pub left_oks: u32,
+    /// Clicks on the right panel's OK button.
+    pub right_oks: u32,
+    /// Whether the feather was dropped on the basket.
+    pub feather_in_basket: bool,
+}
+
+/// How many entries the journal's list holds, more than fit, so it scrolls.
+pub const JOURNAL_ENTRIES: usize = 30;
 
 /// Seeds collected and birds spotted in the current round.
 #[derive(Resource, Default, Debug, Clone, Copy, PartialEq, Eq)]
@@ -67,10 +84,12 @@ impl Plugin for MeadowPlugin {
     fn build(&self, app: &mut App) {
         app.init_state::<Screen>()
             .init_resource::<Score>()
+            .init_resource::<Journal>()
             .insert_resource(ClearColor(Color::srgb(0.12, 0.2, 0.12)))
             .add_systems(Startup, |mut commands: Commands| { commands.spawn(Camera2d); })
             .add_systems(OnEnter(Screen::Menu), spawn_menu)
             .add_systems(OnEnter(Screen::Playing), spawn_meadow)
+            .add_systems(OnEnter(Screen::Journal), spawn_journal)
             .add_systems(Update, (move_player, collect_seeds, update_hud, back_to_menu).run_if(in_state(Screen::Playing)));
     }
 }
@@ -78,6 +97,7 @@ impl Plugin for MeadowPlugin {
 fn button(label: &str) -> impl Bundle {
     (
         Button,
+        TestId::new(label.to_lowercase()),
         Node { width: px(220), height: px(56), justify_content: JustifyContent::Center, align_items: AlignItems::Center, ..default() },
         BackgroundColor(Color::srgb(0.25, 0.35, 0.25)),
         children![(Text::new(label), TextFont { font_size: FontSize::Px(28.0), ..default() })],
@@ -96,6 +116,7 @@ fn spawn_menu(mut commands: Commands) {
                 *score = Score::default();
                 next.set(Screen::Playing);
             });
+            root.spawn(button("JOURNAL")).observe(|_: On<Pointer<Click>>, mut next: ResMut<NextState<Screen>>| next.set(Screen::Journal));
             root.spawn(button("QUIT")).observe(|_: On<Pointer<Click>>, mut exit: MessageWriter<AppExit>| { exit.write(AppExit::Success); });
         });
 }
@@ -119,6 +140,76 @@ fn spawn_meadow(mut commands: Commands) {
             });
     }
     commands.spawn((DespawnOnExit(Screen::Playing), HudText, Text::new(""), Node { position_type: PositionType::Absolute, left: px(16), top: px(12), ..default() }));
+}
+
+fn panel(id: &'static str, left: bool) -> impl Bundle {
+    (
+        TestId::new(id),
+        Node { width: px(260), height: px(140), flex_direction: FlexDirection::Column, align_items: AlignItems::Center, justify_content: JustifyContent::SpaceAround, ..default() },
+        BackgroundColor(Color::srgb(0.18, 0.26, 0.18)),
+        children![Text::new(if left { "Left page" } else { "Right page" })],
+    )
+}
+
+/// How far the feather has been dragged from where the layout put it.
+#[derive(Component, Default)]
+struct Dragged(Vec2);
+
+fn spawn_journal(mut commands: Commands, mut journal: ResMut<Journal>) {
+    *journal = Journal::default();
+    let root = commands
+        .spawn((
+            DespawnOnExit(Screen::Journal),
+            Node { width: percent(100), height: percent(100), flex_direction: FlexDirection::Row, justify_content: JustifyContent::SpaceEvenly, align_items: AlignItems::Center, ..default() },
+        ))
+        .id();
+    // A list taller than its box. Bevy's UI does not scroll on wheel input by itself, so
+    // the list handles it, as a game would.
+    let list = commands
+        .spawn((
+            TestId::new("journal-list"),
+            Node { width: px(260), height: px(400), flex_direction: FlexDirection::Column, overflow: Overflow::scroll_y(), ..default() },
+            ScrollPosition::default(),
+            BackgroundColor(Color::srgb(0.15, 0.22, 0.15)),
+            ChildOf(root),
+        ))
+        .observe(|scroll: On<Pointer<Scroll>>, mut lists: Query<&mut ScrollPosition>| {
+            if let Ok(mut position) = lists.get_mut(scroll.entity) { position.y = (position.y - scroll.y).max(0.0); }
+        })
+        .id();
+    for n in 1..=JOURNAL_ENTRIES {
+        commands.spawn((Text::new(format!("Entry {n}")), Node { height: px(40), flex_shrink: 0.0, ..default() }, ChildOf(list)));
+    }
+    let pages = commands.spawn((Node { flex_direction: FlexDirection::Column, row_gap: px(24), ..default() }, ChildOf(root))).id();
+    for (id, left) in [("left-panel", true), ("right-panel", false)] {
+        let page = commands.spawn((panel(id, left), ChildOf(pages))).id();
+        commands.spawn((button("OK"), ChildOf(page))).observe(move |_: On<Pointer<Click>>, mut journal: ResMut<Journal>| {
+            if left { journal.left_oks += 1 } else { journal.right_oks += 1 }
+        });
+    }
+    let desk = commands.spawn((Node { flex_direction: FlexDirection::Column, row_gap: px(80), align_items: AlignItems::Center, ..default() }, ChildOf(root))).id();
+    // The feather follows the pointer while dragged. It lets hits through to what lies
+    // below it, or it would always be the one hovered and the basket never see the drop.
+    commands
+        .spawn((
+            TestId::new("feather"),
+            Dragged::default(),
+            Pickable { should_block_lower: false, is_hoverable: true },
+            Node { width: px(60), height: px(60), ..default() },
+            BackgroundColor(Color::srgb(0.9, 0.9, 0.95)),
+            ChildOf(desk),
+        ))
+        .observe(|drag: On<Pointer<Drag>>, mut feathers: Query<(&mut Dragged, &mut Node)>| {
+            let Ok((mut dragged, mut node)) = feathers.get_mut(drag.entity) else { return };
+            dragged.0 += drag.delta;
+            node.left = px(dragged.0.x);
+            node.top = px(dragged.0.y);
+        });
+    commands
+        .spawn((TestId::new("basket"), Node { width: px(120), height: px(80), ..default() }, BackgroundColor(Color::srgb(0.55, 0.4, 0.25)), ChildOf(desk)))
+        .observe(|drop: On<Pointer<DragDrop>>, ids: Query<&TestId>, mut journal: ResMut<Journal>| {
+            if ids.get(drop.dropped).is_ok_and(|id| id.as_str() == "feather") { journal.feather_in_basket = true; }
+        });
 }
 
 fn move_player(keys: Res<ButtonInput<KeyCode>>, time: Res<Time>, mut player: Single<&mut Transform, With<Player>>) {

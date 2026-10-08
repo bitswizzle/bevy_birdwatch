@@ -10,10 +10,16 @@ mod driver;
 mod error;
 mod headless;
 mod out;
+#[cfg(feature = "picking")]
+mod pointer;
 mod report;
+mod select;
 mod shot;
 mod watchdog;
 
 pub use driver::{Driver, DriverBuilder};
 pub use error::DriveError;
 pub use headless::headless;
+#[cfg(feature = "picking")]
+pub use pointer::Point;
+pub use select::{Candidate, Select, TestId};

@@ -1,5 +1,7 @@
 use std::time::Duration;
 
+use crate::Candidate;
+
 /// Why a driver call could not do what it was asked.
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
@@ -25,6 +27,28 @@ pub enum DriveError {
     ShotTimeout(Duration),
     /// Reading or writing a file failed.
     Io(String),
+    /// No entity matched the selector.
+    NoMatch {
+        /// The selector, as text.
+        selector: String,
+        /// Entities of the kind the selector looks for, with any value, so a reader sees
+        /// what it could have matched. At most 50 are listed.
+        candidates: Vec<Candidate>,
+    },
+    /// Several entities matched a selector an action needs one match for.
+    Ambiguous {
+        /// The selector, as text.
+        selector: String,
+        /// How many entities it matched.
+        count: usize,
+        /// The entities it matched. At most 50 are listed.
+        matches: Vec<Candidate>,
+    },
+    /// The selected entity has no position on screen to point at.
+    OffScreen {
+        /// The selector, as text.
+        selector: String,
+    },
 }
 
 impl std::fmt::Display for DriveError {
@@ -36,8 +60,25 @@ impl std::fmt::Display for DriveError {
             Self::NotHeadless => write!(f, "the app was not built with headless(), so it has no offscreen image to take shots of"),
             Self::ShotTimeout(after) => write!(f, "the GPU returned no shot within {after:?}"),
             Self::Io(why) => write!(f, "{why}"),
+            Self::NoMatch { selector, candidates } => write!(f, "nothing matches {selector}; candidates: {}", list(candidates)),
+            Self::Ambiguous { selector, count, matches } => write!(f, "{count} entities match {selector}: {}", list(matches)),
+            Self::OffScreen { selector } => write!(f, "{selector} does not show on screen"),
         }
     }
 }
 
 impl std::error::Error for DriveError {}
+
+/// `candidates` as one line, each with what identifies it and where it shows.
+fn list(candidates: &[Candidate]) -> String {
+    if candidates.is_empty() { return "none".into(); }
+    let one = |c: &Candidate| {
+        let mut parts = vec![format!("{}", c.entity)];
+        if let Some(id) = &c.test_id { parts.push(format!("id:{id:?}")); }
+        if let Some(name) = &c.name { parts.push(format!("name:{name:?}")); }
+        if let Some(text) = &c.text { parts.push(format!("text:{text:?}")); }
+        if let Some(at) = c.position { parts.push(format!("at ({:.0}, {:.0})", at.x, at.y)); }
+        parts.join(" ")
+    };
+    candidates.iter().map(one).collect::<Vec<_>>().join(", ")
+}

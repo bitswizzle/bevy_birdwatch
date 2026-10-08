@@ -7,7 +7,8 @@ use std::{
 use bevy::{app::PluginsState, prelude::*, time::TimeUpdateStrategy};
 
 use crate::{
-    report::{lock, Report},
+    report::{lock, Call, Report},
+    select::{self, Select},
     watchdog::Watchdog,
     DriveError,
 };
@@ -18,8 +19,10 @@ use crate::{
 /// Dropping the driver writes `report.json` into [`Driver::out`]: every call made on the
 /// driver with the frame it started on, the wall time of every step, and the files
 /// written, behind a summary of the run.
+// `pointer.rs` adds the pointer actions as a second `impl Driver` block, so the fields and
+// helpers it needs are visible to the crate.
 pub struct Driver {
-    app: App,
+    pub(crate) app: App,
     frame: u64,
     out: PathBuf,
     /// Shared with the watchdog, which writes it when a step hangs.
@@ -70,7 +73,7 @@ impl DriverBuilder {
         std::fs::create_dir_all(&out).map_err(|e| DriveError::Io(format!("cannot create {}: {e}", out.display())))?;
         let report = Arc::new(Mutex::new(Report::new()));
         let watchdog = Watchdog::start(self.watchdog, report.clone(), out.clone());
-        lock(&report).running = Some(("new()".into(), 0));
+        lock(&report).running = Some(Call::new("new()".into(), 0));
         // `App::run` does this before its runner takes over, and a driver replaces the
         // runner: a renderer becomes ready only once its device is created, which can hang.
         watchdog.watch(|| {
@@ -179,15 +182,33 @@ impl Driver {
         self.watchdog.watch(|| crate::shot::take(app))
     }
 
-    fn report(&self) -> MutexGuard<'_, Report> {
+    /// The one entity `selector` matches. Fails listing the candidates when it matches
+    /// none, or several without [`Select::nth`].
+    pub fn find(&mut self, selector: impl Into<Select>) -> Result<Entity, DriveError> {
+        let selector = selector.into();
+        self.call(|| format!("find({selector})"), |driver| {
+            let entity = select::find(driver.app.world_mut(), &selector)?;
+            driver.report().resolved(entity.to_string());
+            Ok(entity)
+        })
+    }
+
+    /// Every entity `selector` matches, in entity order. Fails only when its
+    /// [`Select::within`] ancestor is not one entity.
+    pub fn find_all(&mut self, selector: impl Into<Select>) -> Result<Vec<Entity>, DriveError> {
+        let selector = selector.into();
+        self.call(|| format!("find_all({selector})"), |driver| select::find_all(driver.app.world_mut(), &selector))
+    }
+
+    pub(crate) fn report(&self) -> MutexGuard<'_, Report> {
         lock(&self.report)
     }
 
     /// Runs `body` as the driver call `name` describes, and records it in the report
     /// unless another call is running it.
-    fn call<T>(&mut self, name: impl FnOnce() -> String, body: impl FnOnce(&mut Self) -> Result<T, DriveError>) -> Result<T, DriveError> {
+    pub(crate) fn call<T>(&mut self, name: impl FnOnce() -> String, body: impl FnOnce(&mut Self) -> Result<T, DriveError>) -> Result<T, DriveError> {
         let outermost = self.depth == 0;
-        if outermost { self.report().running = Some((name(), self.frame)); }
+        if outermost { self.report().running = Some(Call::new(name(), self.frame)); }
         self.depth += 1;
         let result = body(self);
         self.depth -= 1;
@@ -195,7 +216,7 @@ impl Driver {
         result
     }
 
-    fn step_frames(&mut self, n: u32) -> Result<(), DriveError> {
+    pub(crate) fn step_frames(&mut self, n: u32) -> Result<(), DriveError> {
         for _ in 0..n {
             let started = Instant::now();
             let app = &mut self.app;
