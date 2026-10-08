@@ -9,7 +9,7 @@ It targets Bevy 0.19 and follows the latest Bevy release only.
 ## Set up a game for driven runs
 
 A driven run needs the game's default plugins changed: no OS window, no pipelined
-rendering, and cameras that draw into an offscreen image instead of the window. Build the
+rendering, no sound, and cameras that draw into an offscreen image instead of the window. Build the
 game's app from a plugin group, so a test can hand it changed plugins:
 
 ```rust
@@ -282,6 +282,7 @@ Bevy can set the global logger once per process. The first driven app keeps its
 | `picking` | yes | Clicks, drags, and scrolls. |
 | `gamepad` | yes | Virtual gamepads. |
 | `gilrs` | yes | Gamepads plugged into the machine do not reach driven runs. Enables `gamepad`. |
+| `audio` | yes | Driven runs are silent: Bevy's global volume stays at zero, while the game's audio code keeps running. |
 | `av1` | no | Recordings also as AV1 video in an MP4. |
 
 ## Run without a display

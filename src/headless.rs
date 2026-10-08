@@ -17,8 +17,8 @@ static LOGGER_CLAIMED: AtomicBool = AtomicBool::new(false);
 /// Prepares a game's default plugins for a driven run, and returns them for the game to
 /// build its app with.
 ///
-/// The run gets no OS window, no pipelined rendering, and no gamepads plugged into the
-/// machine (with the `gilrs` feature). Every camera that would draw to the primary
+/// The run gets no OS window, no pipelined rendering, no gamepads plugged into the machine
+/// (with the `gilrs` feature), and no sound (with the `audio` feature). Every camera that would draw to the primary
 /// window draws into an offscreen image of the window's size instead, and screenshots
 /// of the primary window read that image. A plugin the game left out is skipped.
 ///
@@ -68,6 +68,11 @@ impl Plugin for OffscreenPlugin {
             .add_observer(redirect_screenshot);
         #[cfg(feature = "ui")]
         app.add_systems(PostUpdate, mark_ui_camera.after(retarget_cameras).before(bevy::camera::CameraUpdateSystems));
+        // Bevy starts queued sounds in its private `AudioPlaybackSystems` set, which
+        // bevy_audio 0.19 orders after transform propagation, so muting before propagation
+        // mutes before the frame's sounds start.
+        #[cfg(feature = "audio")]
+        app.add_systems(PostUpdate, silence.before(bevy::transform::TransformSystems::Propagate));
     }
 
     /// Creates the image once every plugin is built, before the first step, so a driver
@@ -75,6 +80,8 @@ impl Plugin for OffscreenPlugin {
     /// builds, so the window's size is known here.
     fn finish(&self, app: &mut App) {
         let world = app.world_mut();
+        #[cfg(feature = "audio")]
+        if let Some(mut volume) = world.get_resource_mut::<bevy::audio::GlobalVolume>() { volume.volume = bevy::audio::Volume::SILENT; }
         let Some(window) = world.query_filtered::<&Window, With<PrimaryWindow>>().iter(world).next() else { return };
         let (width, height) = (window.physical_width().max(1), window.physical_height().max(1));
         let mut image = Image::new_target_texture(width, height, TextureFormat::Rgba8UnormSrgb, None);
@@ -84,6 +91,17 @@ impl Plugin for OffscreenPlugin {
         let image = images.add(image);
         world.insert_resource(OffscreenTarget { image });
     }
+}
+
+/// Keeps a driven run silent: it plays beside other work and shows no window, so nothing
+/// it plays should reach the speakers. Muting through the global volume keeps Bevy's
+/// audio running, so the game's own audio code works, and a game that sets the volume,
+/// such as from its settings, is muted again before Bevy starts the frame's sounds. Replacing
+/// `AudioPlugin` in the group instead would drop the game's own audio settings.
+#[cfg(feature = "audio")]
+fn silence(volume: Option<ResMut<bevy::audio::GlobalVolume>>) {
+    let Some(mut volume) = volume else { return };
+    if volume.is_changed() && volume.volume != bevy::audio::Volume::SILENT { volume.volume = bevy::audio::Volume::SILENT; }
 }
 
 /// Whether `target` is the primary window.

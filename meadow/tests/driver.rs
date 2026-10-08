@@ -279,3 +279,17 @@ fn a_short_run_exits_cleanly() {
     let output = run_child(&["--exact", "a_step_fails_when_the_game_exits"], &[]);
     assert!(output.status.success(), "the child ended with {:?}", output.status);
 }
+
+/// Pins silence: a driven run plays beside other work and shows no window, so nothing it
+/// plays reaches the speakers. The global volume is silent from the start, and stays so
+/// when game code changes it, while the game's audio code keeps running.
+#[test]
+fn a_driven_run_is_silent() -> Result<(), DriveError> {
+    use bevy::audio::{GlobalVolume, Volume};
+    let mut bw = Driver::new(meadow())?;
+    assert_eq!(bw.world().resource::<GlobalVolume>().volume, Volume::SILENT);
+    bw.world_mut().insert_resource(GlobalVolume::new(Volume::Linear(1.0)));
+    bw.step(1)?;
+    assert_eq!(bw.world().resource::<GlobalVolume>().volume, Volume::SILENT);
+    Ok(())
+}

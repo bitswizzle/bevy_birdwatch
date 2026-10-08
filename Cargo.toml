@@ -16,7 +16,7 @@ categories = ["game-development", "development-tools::testing"]
 publish = false
 
 [features]
-default = ["winit", "ui", "picking", "gamepad", "gilrs"]
+default = ["winit", "ui", "picking", "gamepad", "gilrs", "audio"]
 # Lets `headless` keep the OS window out. winit needs a platform backend, such as Bevy's
 # `x11` or `wayland` feature, which a game that opens windows already enables.
 winit = ["bevy/bevy_winit"]
@@ -29,6 +29,8 @@ picking = ["bevy/bevy_picking"]
 gamepad = ["bevy/gamepad"]
 # Lets `headless` keep gamepads plugged into the machine out of driven runs.
 gilrs = ["gamepad", "bevy/bevy_gilrs"]
+# Keeps driven runs silent, through Bevy's global volume.
+audio = ["bevy/bevy_audio"]
 # Recordings also as AV1 video in an MP4, encoded and muxed in pure Rust.
 av1 = ["dep:rav1e", "dep:muxide"]
 
