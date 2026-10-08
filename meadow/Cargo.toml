@@ -8,6 +8,8 @@ publish = false
 [features]
 # Links Bevy dynamically for fast local rebuilds. CI builds without it.
 dev = ["bevy/dynamic_linking"]
+# Also checks AV1 video in recordings.
+av1 = ["bevy_birdwatch/av1"]
 
 [dependencies]
 bevy = { version = "0.19.1", default-features = false, features = ["2d", "ui", "sprite_picking", "ui_picking"] }
@@ -17,3 +19,4 @@ bevy_birdwatch = { path = ".." }
 [dev-dependencies]
 image = { version = "0.25", default-features = false, features = ["png"] }
 serde_json = "1"
+png = "0.18"

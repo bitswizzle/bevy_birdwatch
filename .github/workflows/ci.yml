@@ -18,7 +18,7 @@ jobs:
         # dependencies and the lavapipe driver.
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends mold pkg-config libudev-dev libasound2-dev libwayland-dev libxkbcommon-dev libx11-dev mesa-vulkan-drivers
+          sudo apt-get install -y --no-install-recommends mold pkg-config libudev-dev libasound2-dev libwayland-dev libxkbcommon-dev libx11-dev mesa-vulkan-drivers ffmpeg
       - name: Select the lavapipe driver
         # Driven runs need a GPU adapter but no display. Runners have no GPU, so Mesa's
         # lavapipe software Vulkan driver renders. Debian-based packages name its file
@@ -37,3 +37,12 @@ jobs:
         run: cargo clippy -p bevy_birdwatch --no-default-features -- -D warnings
       - name: Test
         run: cargo test --workspace
+      - name: Test AV1 recordings
+        # ffprobe, from ffmpeg, checks the video.
+        run: cargo test -p meadow --features av1 --test record
+      - name: Keep the AV1 encoder optional
+        run: |
+          if cargo tree -p bevy_birdwatch -e normal | grep -qE "rav1e|muxide"; then
+            echo "bevy_birdwatch depends on the AV1 encoder without the av1 feature"
+            exit 1
+          fi

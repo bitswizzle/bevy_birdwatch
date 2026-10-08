@@ -15,6 +15,7 @@ mod input;
 mod out;
 #[cfg(feature = "picking")]
 mod pointer;
+mod record;
 mod report;
 mod select;
 mod shot;

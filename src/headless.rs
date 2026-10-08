@@ -64,20 +64,26 @@ struct OffscreenPlugin;
 
 impl Plugin for OffscreenPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(PreStartup, create_target)
-            .add_systems(PostUpdate, retarget_cameras.before(bevy::camera::CameraUpdateSystems))
+        app.add_systems(PostUpdate, retarget_cameras.before(bevy::camera::CameraUpdateSystems))
             .add_observer(redirect_screenshot);
         #[cfg(feature = "ui")]
         app.add_systems(PostUpdate, mark_ui_camera.after(retarget_cameras).before(bevy::camera::CameraUpdateSystems));
     }
-}
 
-fn create_target(mut commands: Commands, mut images: ResMut<Assets<Image>>, window: Single<&Window, With<PrimaryWindow>>) {
-    let (width, height) = (window.physical_width().max(1), window.physical_height().max(1));
-    let mut image = Image::new_target_texture(width, height, TextureFormat::Rgba8UnormSrgb, None);
-    // A screenshot copies out of the texture, which Bevy's render-target defaults leave out.
-    image.texture_descriptor.usage |= TextureUsages::COPY_SRC;
-    commands.insert_resource(OffscreenTarget { image: images.add(image) });
+    /// Creates the image once every plugin is built, before the first step, so a driver
+    /// can shoot or record from frame 0. `WindowPlugin` spawns the primary window while it
+    /// builds, so the window's size is known here.
+    fn finish(&self, app: &mut App) {
+        let world = app.world_mut();
+        let Some(window) = world.query_filtered::<&Window, With<PrimaryWindow>>().iter(world).next() else { return };
+        let (width, height) = (window.physical_width().max(1), window.physical_height().max(1));
+        let mut image = Image::new_target_texture(width, height, TextureFormat::Rgba8UnormSrgb, None);
+        // A screenshot copies out of the texture, which Bevy's render-target defaults leave out.
+        image.texture_descriptor.usage |= TextureUsages::COPY_SRC;
+        let Some(mut images) = world.get_resource_mut::<Assets<Image>>() else { return };
+        let image = images.add(image);
+        world.insert_resource(OffscreenTarget { image });
+    }
 }
 
 /// Whether `target` is the primary window.

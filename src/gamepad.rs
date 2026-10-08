@@ -34,8 +34,8 @@ pub struct GamepadInput<'a> {
 
 impl Driver {
     /// Connects a new virtual gamepad and takes one step, after which the game sees it as
-    /// connected, with every button released and every axis at rest. Fails when the game
-    /// exits during that step.
+    /// connected, with every button released and every axis at rest. Fails when that step
+    /// fails as [`Driver::step`] can.
     pub fn connect_gamepad(&mut self) -> Result<VirtualGamepad, DriveError> {
         self.call(|| "connect_gamepad()".into(), |driver| {
             let world = driver.app.world_mut();

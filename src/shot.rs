@@ -23,18 +23,47 @@ const READBACK_LIMIT: Duration = Duration::from_secs(10);
 /// How long a shot waits for render pipelines to compile before it is taken anyway.
 const SETTLE_LIMIT: Duration = Duration::from_secs(10);
 
+/// How long a shot waits while no render pipeline changes state. Compiles were seen to
+/// stall for the full limit until the game stepped again, which a shot cannot do.
+const SETTLE_PATIENCE: Duration = Duration::from_millis(500);
+
 /// Takes a shot of the frame `app` last rendered.
 pub(crate) fn take(app: &mut App) -> Result<Image, DriveError> {
-    if app.get_sub_app(RenderApp).is_none() { return Err(DriveError::NoRenderer); }
+    check_renderer(app)?;
     settle(app);
-    let target = app.world().get_resource::<OffscreenTarget>().ok_or(DriveError::NotHeadless)?.render_target();
-    let entity = app.world_mut().spawn(Screenshot(target)).id();
+    let entity = request(app)?;
     render_again(app);
+    receive(app, entity)
+}
+
+/// Fails unless `app` renders into an offscreen image a shot can read.
+pub(crate) fn check_renderer(app: &App) -> Result<(), DriveError> {
+    if app.get_sub_app(RenderApp).is_none() { return Err(DriveError::NoRenderer); }
+    app.world().get_resource::<OffscreenTarget>().map(|_| ()).ok_or(DriveError::NotHeadless)
+}
+
+/// Asks for a shot of the next frame `app` renders, and returns the entity to receive it
+/// with.
+pub(crate) fn request(app: &mut App) -> Result<Entity, DriveError> {
+    let target = app.world().get_resource::<OffscreenTarget>().ok_or(DriveError::NotHeadless)?.render_target();
+    Ok(app.world_mut().spawn(Screenshot(target)).id())
+}
+
+/// The shot `entity` asked for, once rendered.
+pub(crate) fn receive(app: &mut App, entity: Entity) -> Result<Image, DriveError> {
     let image = collect(app, entity);
     // Also after a timeout, so a late readback finds no entity and never reaches the game
     // as one of its own screenshots.
     app.world_mut().despawn(entity);
     image
+}
+
+/// Whether the frame `app` last rendered may lack something that a shot taken now, once
+/// the pipelines compiling meanwhile are ready, would show. Pipelines waiting for shaders
+/// do not count: their shaders arrive only with a step, so the game shows that frame
+/// without them too.
+pub(crate) fn frame_incomplete(app: &App) -> bool {
+    waiting_pipelines(app).iter().any(|(_, compiling)| *compiling)
 }
 
 /// The state of every render pipeline not compiled yet, by id: `true` for one compiling
@@ -66,9 +95,10 @@ fn waiting_pipelines_in(render: &World) -> Vec<(usize, bool)> {
 fn settle(app: &mut App) {
     let started = Instant::now();
     let mut waiting = waiting_pipelines(app);
+    let mut changed = Instant::now();
     while !waiting.is_empty() {
-        if started.elapsed() > SETTLE_LIMIT {
-            warn!("{} render pipelines still compile after {SETTLE_LIMIT:?}; the shot may miss what they draw", waiting.len());
+        if started.elapsed() > SETTLE_LIMIT || changed.elapsed() > SETTLE_PATIENCE {
+            warn!("{} render pipelines did not finish compiling; the shot may miss what they draw", waiting.len());
             return;
         }
         if waiting.iter().any(|(_, compiling)| *compiling) { std::thread::sleep(Duration::from_millis(1)); }
@@ -78,6 +108,7 @@ fn settle(app: &mut App) {
             warn!("{} render pipelines wait for shaders that load only when the game steps; the shot may miss what they draw", now.len());
             return;
         }
+        if now != waiting { changed = Instant::now(); }
         waiting = now;
     }
 }

@@ -29,13 +29,51 @@ picking = ["bevy/bevy_picking"]
 gamepad = ["bevy/gamepad"]
 # Lets `headless` keep gamepads plugged into the machine out of driven runs.
 gilrs = ["gamepad", "bevy/bevy_gilrs"]
+# Recordings also as AV1 video in an MP4, encoded and muxed in pure Rust.
+av1 = ["dep:rav1e", "dep:muxide"]
 
 [dependencies]
 bevy = { version = "0.19.1", default-features = false, features = ["std", "bevy_render", "bevy_log"] }
 # Shots save as PNG through `image`, the version Bevy uses.
 image = { version = "0.25", default-features = false, features = ["png"] }
+# Recordings write animated PNGs through `png` directly, since `image` does not encode
+# animation.
+png = "0.18"
+rav1e = { version = "0.8", default-features = false, features = ["threading"], optional = true }
+muxide = { version = "0.2", optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+
+# Encoding a recording in an unoptimised build took over 4 s per frame of 720p AV1 and
+# about 80 ms per frame of animated PNG. These settings apply to this workspace only. A
+# game that records in its own tests needs the same in its root manifest.
+[profile.dev.package.png]
+opt-level = 3
+[profile.dev.package.fdeflate]
+opt-level = 3
+[profile.dev.package.miniz_oxide]
+opt-level = 3
+[profile.dev.package.crc32fast]
+opt-level = 3
+[profile.dev.package.rav1e]
+opt-level = 3
+[profile.dev.package.v_frame]
+opt-level = 3
+[profile.dev.package.av-scenechange]
+opt-level = 3
+[profile.dev.package.bitstream-io]
+opt-level = 3
+[profile.dev.package.itertools]
+opt-level = 3
+[profile.dev.package.arrayvec]
+opt-level = 3
+[profile.dev.package.aligned-vec]
+opt-level = 3
+[profile.dev.package.muxide]
+opt-level = 3
+# The crate converts every recorded frame from RGB to YUV for AV1, a loop over each pixel.
+[profile.dev.package.bevy_birdwatch]
+opt-level = 3
 
 [package.metadata.docs.rs]
 # winit needs a platform backend to build.

@@ -58,11 +58,25 @@ impl Watchdog {
 
     /// Runs `step` under watch: if it runs longer than the limit, the process ends.
     pub(crate) fn watch<T>(&self, step: impl FnOnce() -> T) -> T {
+        let _watched = self.guard();
+        step()
+    }
+
+    /// Watches from now until the returned guard drops. The guard holds its own handle on
+    /// the watchdog's state, so the driver stays free to borrow while it is watched.
+    pub(crate) fn guard(&self) -> WatchGuard {
         let ms = self.state.started.elapsed().as_millis() as u64 + 1;
         self.state.busy_since.store(ms, Ordering::Relaxed);
-        let result = step();
-        self.state.busy_since.store(0, Ordering::Relaxed);
-        result
+        WatchGuard(self.state.clone())
+    }
+}
+
+/// Marks the watched step as finished when it drops.
+pub(crate) struct WatchGuard(Arc<State>);
+
+impl Drop for WatchGuard {
+    fn drop(&mut self) {
+        self.0.busy_since.store(0, Ordering::Relaxed);
     }
 }
 

@@ -44,7 +44,8 @@ impl Driver {
 
     /// Holds `key` down for exactly `steps` steps and takes them. The release reaches the
     /// game on the step after, so a key held for 30 steps moves a game that reads it 30
-    /// frames' worth. Fails, with the key still down, when the game exits during a step.
+    /// frames' worth. Fails, with the key still down, when a step fails as [`Driver::step`]
+    /// can.
     pub fn hold(&mut self, key: KeyCode, steps: u32) -> Result<&mut Self, DriveError> {
         self.call(|| format!("hold({key:?}, {steps})"), |driver| {
             let stroke = stroke_of(key);
@@ -60,8 +61,8 @@ impl Driver {
     /// character as its text, which a focused text field such as Bevy's `EditableText`
     /// inserts. Letters and digits carry their keys, a space the space bar, a newline
     /// Enter, and a tab Tab. An uppercase letter comes without a Shift press, so a game
-    /// that reads Shift from `ButtonInput<KeyCode>` does not see it. Fails when the game
-    /// exits during a step.
+    /// that reads Shift from `ButtonInput<KeyCode>` does not see it. Fails when a step
+    /// fails as [`Driver::step`] can.
     pub fn type_text(&mut self, text: &str) -> Result<&mut Self, DriveError> {
         self.call(|| format!("type_text({text:?})"), |driver| {
             for c in text.chars() {

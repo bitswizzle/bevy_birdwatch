@@ -44,6 +44,10 @@ pub enum DriveError {
         /// The entities it matched. At most 50 are listed.
         matches: Vec<Candidate>,
     },
+    /// A recording was started while another was running.
+    AlreadyRecording,
+    /// A recording was stopped while none was running.
+    NotRecording,
     /// The selected entity has no position on screen to point at.
     OffScreen {
         /// The selector, as text.
@@ -62,6 +66,8 @@ impl std::fmt::Display for DriveError {
             Self::Io(why) => write!(f, "{why}"),
             Self::NoMatch { selector, candidates } => write!(f, "nothing matches {selector}; candidates: {}", list(candidates)),
             Self::Ambiguous { selector, count, matches } => write!(f, "{count} entities match {selector}: {}", list(matches)),
+            Self::AlreadyRecording => write!(f, "a recording is already running"),
+            Self::NotRecording => write!(f, "no recording is running"),
             Self::OffScreen { selector } => write!(f, "{selector} does not show on screen"),
         }
     }
@@ -81,4 +87,9 @@ fn list(candidates: &[Candidate]) -> String {
         parts.join(" ")
     };
     candidates.iter().map(one).collect::<Vec<_>>().join(", ")
+}
+
+/// The error for a file at `path` that could not be written.
+pub(crate) fn cannot_write(path: &std::path::Path, e: impl std::fmt::Display) -> DriveError {
+    DriveError::Io(format!("cannot write {}: {e}", path.display()))
 }

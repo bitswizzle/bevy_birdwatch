@@ -145,6 +145,61 @@ bw.gamepad(pad).disconnect()?;
 Button and axis changes reach the game on the next step, through the gamepad's dead
 zone settings.
 
+## Record
+
+```rust
+bw.start_recording("walk")?;
+bw.hold(KeyCode::KeyD, 60)?;
+let files = bw.stop_recording()?;   // walk.png, and walk.mp4 with the `av1` feature
+```
+
+Every step between the start and the stop keeps a shot of the frame it rendered, so a
+recording has one frame per step and plays at the rate the frame time gives, 60 frames a
+second by default. A frame that rendered while a render pipeline it needed was compiling
+is shot again once the pipelines are ready. Frames stream to a scratch file, so long
+recordings do not grow memory. A driver that drops mid-recording still writes it.
+
+The recording is an animated PNG, which keeps every pixel exact and opens in browsers.
+The `av1` feature adds AV1 video in an MP4, encoded with `rav1e` and muxed with `muxide`,
+both pure Rust. Recording costs about 2.5 ms per 720p frame, and encoding about a second
+per second of video for each format, once the encoders are optimised.
+
+Unoptimised, AV1 encoding takes seconds per frame. A game that records in its tests sets
+these in its workspace's root `Cargo.toml`:
+
+```toml
+[profile.dev.package.bevy_birdwatch]
+opt-level = 3
+[profile.dev.package.png]
+opt-level = 3
+[profile.dev.package.fdeflate]
+opt-level = 3
+[profile.dev.package.miniz_oxide]
+opt-level = 3
+[profile.dev.package.crc32fast]
+opt-level = 3
+# With the av1 feature:
+[profile.dev.package.rav1e]
+opt-level = 3
+[profile.dev.package.v_frame]
+opt-level = 3
+[profile.dev.package.av-scenechange]
+opt-level = 3
+[profile.dev.package.bitstream-io]
+opt-level = 3
+[profile.dev.package.itertools]
+opt-level = 3
+[profile.dev.package.arrayvec]
+opt-level = 3
+[profile.dev.package.aligned-vec]
+opt-level = 3
+[profile.dev.package.muxide]
+opt-level = 3
+```
+
+An agent cannot watch a video. For agents, single shots and the report carry what a run
+showed. Recordings are for people reviewing a run.
+
 ## Files and the report
 
 Files go to `target/birdwatch/<test name>`, or `target/birdwatch/run` outside a test.
@@ -161,8 +216,9 @@ Dropping the driver writes `report.json` into that folder. It opens with a `summ
 | `files` | Files the driver wrote |
 
 `calls` lists every driver call with the frame it started on, and in `resolved` what its
-selectors resolved to: the entity found, and for pointer actions the position. `step_ms` holds the wall time of every step
-in milliseconds.
+selectors resolved to: the entity found, and for pointer actions the position. `step_ms`
+holds the wall time of every step in milliseconds, including keeping its frame while
+recording.
 
 ## The watchdog
 
@@ -185,6 +241,7 @@ Bevy can set the global logger once per process. The first driven app keeps its
 | `picking` | yes | Clicks, drags, and scrolls. |
 | `gamepad` | yes | Virtual gamepads. |
 | `gilrs` | yes | Gamepads plugged into the machine do not reach driven runs. Enables `gamepad`. |
+| `av1` | no | Recordings also as AV1 video in an MP4. |
 
 ## Run without a display
 

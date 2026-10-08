@@ -1,0 +1,132 @@
+//! Recordings, exercised on Meadow through the public API only.
+
+use std::{fs::File, io::BufReader, path::Path};
+
+use bevy::prelude::*;
+use bevy_birdwatch::{headless, DriveError, Driver};
+use meadow::Screen;
+
+fn playing() -> Result<Driver, DriveError> {
+    let mut bw = Driver::new(meadow::app(headless(DefaultPlugins.build())))?;
+    bw.world_mut().resource_mut::<NextState<Screen>>().set(Screen::Playing);
+    bw.step(2)?;
+    Ok(bw)
+}
+
+/// Every frame of an animated PNG, with its delay as a fraction of a second.
+fn apng_frames(path: &Path) -> (Vec<Vec<u8>>, Vec<(u16, u16)>) {
+    let mut reader = png::Decoder::new(BufReader::new(File::open(path).unwrap())).read_info().unwrap();
+    let count = reader.info().animation_control().expect("an animated PNG").num_frames;
+    let (mut frames, mut delays) = (Vec::new(), Vec::new());
+    for _ in 0..count {
+        let mut buf = vec![0; reader.output_buffer_size().unwrap()];
+        reader.next_frame(&mut buf).unwrap();
+        let control = reader.info().frame_control().unwrap();
+        delays.push((control.delay_num, control.delay_den));
+        frames.push(buf);
+    }
+    (frames, delays)
+}
+
+/// What `ffprobe`, from FFmpeg, reads in `path`: codec, frames, and frame rate.
+fn probe(path: &Path) -> String {
+    let probe = std::process::Command::new("ffprobe")
+        .args(["-v", "error", "-count_frames", "-show_entries", "stream=codec_name,nb_read_frames,avg_frame_rate", "-of", "default=nw=1"])
+        .arg(path)
+        .output()
+        .expect("ffprobe, from FFmpeg, to check the recording");
+    String::from_utf8_lossy(&probe.stdout).into_owned()
+}
+
+/// Pins recordings: 60 steps make an animated PNG of 60 frames, each shown for one
+/// frame time, which ffprobe reads, and frame `k` is what a shot after step `k` shows.
+#[test]
+fn a_recording_keeps_every_step_s_frame() -> Result<(), DriveError> {
+    let mut bw = playing()?;
+    bw.start_recording("walk")?;
+    bw.press(KeyCode::KeyD)?;
+    bw.step(10)?;
+    let tenth = bw.shot()?;
+    bw.step(50)?;
+    let files = bw.stop_recording()?;
+    assert_eq!(files[0], bw.out().join("walk.png"));
+    let (frames, delays) = apng_frames(&files[0]);
+    assert_eq!(frames.len(), 60);
+    assert!(delays.iter().all(|delay| *delay == (1, 60)), "delays: {:?}", &delays[..3]);
+    assert!(frames[9] == *tenth.data.as_ref().unwrap(), "frame 10 differs from the shot after step 10");
+    assert!(frames[0] != frames[59], "the player moved, so the frames differ");
+    let probed = probe(&files[0]);
+    assert!(probed.contains("codec_name=apng") && probed.contains("nb_read_frames=60") && probed.contains("avg_frame_rate=60/1"), "ffprobe: {probed}");
+    Ok(())
+}
+
+/// Pins the re-shot of incomplete frames: a frame that rendered while a render pipeline
+/// it needed still compiled misses what that pipeline draws, so the recording shoots it
+/// again once the pipeline is ready. Recorded from the first step, every frame then equals
+/// a shot taken after the same step, which waits for compiling pipelines the same way.
+#[test]
+fn recorded_frames_are_as_complete_as_shots() -> Result<(), DriveError> {
+    let mut bw = Driver::new(meadow::app(headless(DefaultPlugins.build())))?;
+    bw.world_mut().resource_mut::<NextState<Screen>>().set(Screen::Playing);
+    bw.start_recording("start")?;
+    let mut shots = Vec::new();
+    for _ in 0..10 {
+        bw.step(1)?;
+        shots.push(bw.shot()?.data.unwrap());
+    }
+    let files = bw.stop_recording()?;
+    let (frames, _) = apng_frames(&files[0]);
+    for (k, (frame, shot)) in frames.iter().zip(&shots).enumerate() {
+        assert!(frame == shot, "frame {} differs from the shot after step {}", k + 1, k + 1);
+    }
+    Ok(())
+}
+
+/// Pins the frame rate a frame time gives: one over a whole number of seconds exactly,
+/// anything else to the millisecond, since animated PNG delays are 16-bit fractions.
+#[test]
+fn a_recording_plays_at_the_frame_rate() -> Result<(), DriveError> {
+    for (frame_time, delay) in [(1.0 / 30.0, (1, 30)), (1.0 / 7.5, (133, 1000))] {
+        let mut bw = Driver::builder(meadow::app(headless(DefaultPlugins.build()))).frame_time(std::time::Duration::from_secs_f64(frame_time)).build()?;
+        bw.step(2)?;
+        bw.start_recording("rate")?;
+        bw.step(3)?;
+        let files = bw.stop_recording()?;
+        let (frames, delays) = apng_frames(&files[0]);
+        assert_eq!((frames.len(), delays[0]), (3, delay));
+    }
+    Ok(())
+}
+
+/// Pins misuse: a second start and a stop without a start are errors, and a driver that
+/// drops mid-recording still writes it.
+#[test]
+fn recording_misuse_and_drops() -> Result<(), DriveError> {
+    let mut bw = playing()?;
+    assert_eq!(bw.stop_recording().unwrap_err(), DriveError::NotRecording);
+    bw.start_recording("dropped")?;
+    assert_eq!(bw.start_recording("again").unwrap_err(), DriveError::AlreadyRecording);
+    bw.step(4)?;
+    let out = bw.out().to_path_buf();
+    drop(bw);
+    assert_eq!(apng_frames(&out.join("dropped.png")).0.len(), 4);
+    let report: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(out.join("report.json")).unwrap()).unwrap();
+    let files: Vec<&str> = report["summary"]["files"].as_array().unwrap().iter().map(|f| f.as_str().unwrap()).collect();
+    assert!(files.iter().any(|f| f.ends_with("dropped.png")), "{files:?}");
+    Ok(())
+}
+
+/// Pins the `av1` feature: the recording also comes as AV1 video in an MP4 that
+/// `ffprobe` reads.
+#[cfg(feature = "av1")]
+#[test]
+fn a_recording_also_writes_av1_video() -> Result<(), DriveError> {
+    let mut bw = playing()?;
+    bw.start_recording("flight")?;
+    bw.hold(KeyCode::KeyW, 60)?;
+    let files = bw.stop_recording()?;
+    let mp4 = files.iter().find(|f| f.extension().is_some_and(|e| e == "mp4")).expect("an MP4");
+    let probed = probe(mp4);
+    assert!(probed.contains("codec_name=av1") && probed.contains("nb_read_frames=60") && probed.contains("avg_frame_rate=60/1"), "ffprobe: {probed}");
+    Ok(())
+}

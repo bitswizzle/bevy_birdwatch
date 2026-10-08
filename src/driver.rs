@@ -31,6 +31,10 @@ pub struct Driver {
     /// of `step_until`, is not recorded as a call of its own.
     depth: u32,
     watchdog: Watchdog,
+    /// The game time each step advances.
+    pub(crate) frame_time: Duration,
+    /// The recording running, if any.
+    pub(crate) recording: Option<crate::record::Recording>,
 }
 
 /// Options for a [`Driver`], from [`Driver::builder`].
@@ -92,7 +96,7 @@ impl DriverBuilder {
             let startup = real.startup();
             real.update_with_instant(startup);
         }
-        Ok(Driver { app, frame: 0, out, report, depth: 0, watchdog })
+        Ok(Driver { app, frame: 0, out, report, depth: 0, watchdog, frame_time: self.frame_time, recording: None })
     }
 }
 
@@ -130,14 +134,17 @@ impl Driver {
         self.app.world_mut()
     }
 
-    /// Advances the game `n` frames. Fails when the app asks to exit, at the step it did.
+    /// Advances the game `n` frames. Fails when the app asks to exit, at the step it did,
+    /// and while recording, when keeping a step's frame fails as [`Driver::shot`] can, or
+    /// its scratch file cannot be written.
     pub fn step(&mut self, n: u32) -> Result<&mut Self, DriveError> {
         self.call(|| format!("step({n})"), |driver| driver.step_frames(n))?;
         Ok(self)
     }
 
     /// Steps until `condition` holds and returns how many steps that took, 0 when it
-    /// already holds. Fails after `max_frames` steps without it holding.
+    /// already holds. Fails after `max_frames` steps without it holding, and when a step
+    /// fails as [`Driver::step`] can.
     pub fn step_until(&mut self, max_frames: u32, mut condition: impl FnMut(&mut World) -> bool) -> Result<u32, DriveError> {
         self.call(
             || format!("step_until({max_frames})"),
@@ -169,8 +176,8 @@ impl Driver {
                 let path = driver.out.join(name);
                 let path = if path.extension().is_some() { path } else { path.with_extension("png") };
                 let rgba = shot.try_into_dynamic().map_err(|e| DriveError::Io(format!("cannot convert the shot to save it: {e}")))?.to_rgba8();
-                rgba.save(&path).map_err(|e| DriveError::Io(format!("cannot write {}: {e}", path.display())))?;
-                driver.report().summary.files.push(path.display().to_string());
+                rgba.save(&path).map_err(|e| crate::error::cannot_write(&path, e))?;
+                driver.note_files(std::slice::from_ref(&path));
                 Ok(path)
             },
         )
@@ -200,6 +207,11 @@ impl Driver {
         self.call(|| format!("find_all({selector})"), |driver| select::find_all(driver.app.world_mut(), &selector))
     }
 
+    /// Lists `files` in the report as written by this run.
+    pub(crate) fn note_files(&self, files: &[PathBuf]) {
+        self.report().summary.files.extend(files.iter().map(|f| f.display().to_string()));
+    }
+
     pub(crate) fn report(&self) -> MutexGuard<'_, Report> {
         lock(&self.report)
     }
@@ -219,9 +231,18 @@ impl Driver {
     pub(crate) fn step_frames(&mut self, n: u32) -> Result<(), DriveError> {
         for _ in 0..n {
             let started = Instant::now();
+            // A recording asks for its shot before the update, so the frame it keeps is
+            // the one this step renders.
+            let requested = if self.recording.is_some() { Some(crate::shot::request(&mut self.app)?) } else { None };
             let app = &mut self.app;
             self.watchdog.watch(|| app.update());
             self.frame += 1;
+            // Keeping the frame waits for its readback from the GPU, which can hang like a
+            // step, so the watchdog covers it.
+            if let Some(requested) = requested {
+                let _watched = self.watchdog.guard();
+                self.keep_frame(requested)?;
+            }
             {
                 let mut report = self.report();
                 report.step_ms.push(started.elapsed().as_secs_f32() * 1000.0);
@@ -240,6 +261,7 @@ impl Drop for Driver {
     fn drop(&mut self) {
         let app = &mut self.app;
         self.watchdog.watch(|| crate::shot::finish_compiling(app));
+        self.finish_recording_on_drop();
         let mut report = self.report();
         if std::thread::panicking() { report.mark_panicked(); }
         report.write(&self.out);
