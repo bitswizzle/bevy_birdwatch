@@ -27,10 +27,28 @@ const SETTLE_LIMIT: Duration = Duration::from_secs(10);
 /// stall for the full limit until the game stepped again, which a shot cannot do.
 const SETTLE_PATIENCE: Duration = Duration::from_millis(500);
 
-/// Takes a shot of the frame `app` last rendered.
+/// Takes a shot of the frame `app` last rendered, warning when it may miss what render
+/// pipelines that are not ready draw.
 pub(crate) fn take(app: &mut App) -> Result<Image, DriveError> {
     check_renderer(app)?;
+    match settle(app) {
+        Settled::Complete => {}
+        Settled::WaitsForShaders(n) => warn!("{n} render pipelines wait for shaders that load only when the game steps; the shot may miss what they draw"),
+        Settled::GaveUp(n) => warn!("{n} render pipelines did not finish compiling; the shot may miss what they draw"),
+    }
+    shoot(app)
+}
+
+/// Takes a shot of the frame `app` last rendered again, once its render pipelines have
+/// settled, without warning: a recording re-shoots early frames this way, and every one
+/// of them would warn while shaders load.
+pub(crate) fn retake(app: &mut App) -> Result<Image, DriveError> {
     settle(app);
+    shoot(app)
+}
+
+/// Renders the frame once more with a screenshot attached and returns the image.
+fn shoot(app: &mut App) -> Result<Image, DriveError> {
     let entity = request(app)?;
     render_again(app);
     receive(app, entity)
@@ -58,12 +76,13 @@ pub(crate) fn receive(app: &mut App, entity: Entity) -> Result<Image, DriveError
     image
 }
 
-/// Whether the frame `app` last rendered may lack something that a shot taken now, once
-/// the pipelines compiling meanwhile are ready, would show. Pipelines waiting for shaders
-/// do not count: their shaders arrive only with a step, so the game shows that frame
-/// without them too.
+/// Whether the frame `app` last rendered may lack something a shot taken now would show:
+/// some render pipeline it needed was not ready. A pipeline that failed for a shader the
+/// same render then received is still waiting, and starts on the next render, so any
+/// waiting pipeline counts. A recording on a slow CI runner lost exactly such a pipeline
+/// when only compiling ones counted.
 pub(crate) fn frame_incomplete(app: &App) -> bool {
-    waiting_pipelines(app).iter().any(|(_, compiling)| *compiling)
+    !waiting_pipelines(app).is_empty()
 }
 
 /// The state of every render pipeline not compiled yet, by id: `true` for one compiling
@@ -84,6 +103,16 @@ fn waiting_pipelines_in(render: &World) -> Vec<(usize, bool)> {
     waiting
 }
 
+/// How settling ended.
+enum Settled {
+    /// No render pipeline waits.
+    Complete,
+    /// This many pipelines wait for shaders that load only when the game steps.
+    WaitsForShaders(usize),
+    /// This many pipelines were still compiling at the limit, or made no progress.
+    GaveUp(usize),
+}
+
 /// Re-renders the current frame until no render pipeline it needs is still compiling,
 /// so a shot shows everything the frame draws. Bevy compiles pipelines on a task pool and
 /// draws without them meanwhile, and a driven frame takes milliseconds rather than 1/60 s,
@@ -91,26 +120,26 @@ fn waiting_pipelines_in(render: &World) -> Vec<(usize, bool)> {
 ///
 /// A pipeline whose shaders have not loaded cannot progress here: shaders reach the
 /// render world through the main world's asset systems, which run only when the game
-/// steps. Settling stops once only such pipelines are left and a re-render changes none.
-fn settle(app: &mut App) {
+/// steps. Settling stops once only such pipelines are left through two re-renders in a
+/// row. One is not enough: a pipeline that failed for a shader the last render received
+/// goes back to the queue on the next render and starts compiling on the one after.
+fn settle(app: &mut App) -> Settled {
     let started = Instant::now();
     let mut waiting = waiting_pipelines(app);
     let mut changed = Instant::now();
+    let mut idle_renders = 0;
     while !waiting.is_empty() {
-        if started.elapsed() > SETTLE_LIMIT || changed.elapsed() > SETTLE_PATIENCE {
-            warn!("{} render pipelines did not finish compiling; the shot may miss what they draw", waiting.len());
-            return;
-        }
+        if started.elapsed() > SETTLE_LIMIT || changed.elapsed() > SETTLE_PATIENCE { return Settled::GaveUp(waiting.len()); }
         if waiting.iter().any(|(_, compiling)| *compiling) { std::thread::sleep(Duration::from_millis(1)); }
         render_again(app);
         let now = waiting_pipelines(app);
-        if now == waiting && !now.iter().any(|(_, compiling)| *compiling) {
-            warn!("{} render pipelines wait for shaders that load only when the game steps; the shot may miss what they draw", now.len());
-            return;
-        }
+        let compiling = now.iter().any(|(_, compiling)| *compiling);
+        idle_renders = if now == waiting && !compiling { idle_renders + 1 } else { 0 };
+        if idle_renders == 2 { return Settled::WaitsForShaders(now.len()); }
         if now != waiting { changed = Instant::now(); }
         waiting = now;
     }
+    Settled::Complete
 }
 
 /// How long a driver being dropped waits for its render pipelines to finish compiling.
