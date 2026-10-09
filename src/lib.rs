@@ -37,4 +37,5 @@ pub use gamepad::{GamepadInput, VirtualGamepad};
 #[cfg(feature = "picking")]
 pub use pointer::Point;
 pub use probe::AddProbe;
+pub use record::RecordingFormat;
 pub use select::{Candidate, Select, TestId};
