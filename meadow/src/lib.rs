@@ -63,6 +63,8 @@ pub struct Seed;
 pub struct Bird {
     /// Whether a click has spotted the bird this round.
     pub spotted: bool,
+    /// Whether the pointer is over the bird now.
+    pub hovered: bool,
 }
 
 #[derive(Component)]
@@ -140,6 +142,12 @@ fn spawn_meadow(mut commands: Commands) {
                     sprite.color = Color::srgb(0.95, 0.3, 0.6);
                     score.birds += 1;
                 }
+            })
+            .observe(|over: On<Pointer<Over>>, mut birds: Query<&mut Bird>| {
+                if let Ok(mut bird) = birds.get_mut(over.entity) { bird.hovered = true; }
+            })
+            .observe(|out: On<Pointer<Out>>, mut birds: Query<&mut Bird>| {
+                if let Ok(mut bird) = birds.get_mut(out.entity) { bird.hovered = false; }
             });
     }
     commands.spawn((DespawnOnExit(Screen::Playing), HudText, Text::new(""), Node { position_type: PositionType::Absolute, left: px(16), top: px(12), ..default() }));
