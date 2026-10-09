@@ -3,7 +3,9 @@
 
 use std::ops::{Deref, DerefMut, Index};
 
-use crate::{driver::step_until, DriveError, Driver, Link};
+use std::path::PathBuf;
+
+use crate::{driver::step_until, record, shot, DriveError, Driver, Link};
 
 /// Several drivers stepped together: each step advances every driver one frame, in the
 /// order they were given, so a server given first runs each frame before its clients do.
@@ -21,12 +23,19 @@ use crate::{driver::step_until, DriveError, Driver, Link};
 pub struct Lockstep {
     drivers: Vec<Driver>,
     links: Vec<Link>,
+    recording: Option<LockstepRecording>,
+}
+
+/// A stitched recording in progress: its name, and the drivers it records, by index.
+struct LockstepRecording {
+    name: String,
+    views: Vec<usize>,
 }
 
 impl Lockstep {
     /// Groups `drivers` to step together, in the order given. Nothing steps yet.
     pub fn new(drivers: impl IntoIterator<Item = Driver>) -> Self {
-        Self { drivers: drivers.into_iter().collect(), links: Vec::new() }
+        Self { drivers: drivers.into_iter().collect(), links: Vec::new(), recording: None }
     }
 
     /// Adds `link` for the lockstep to pump with every frame. Clients reach the server
@@ -82,6 +91,61 @@ impl Lockstep {
         for peer in peers.iter_mut() { peer.begin_call(|| format!("lockstep driver({index})")); }
         driver.peers = Some(peers);
         LockstepDriver { lockstep: self, driver: Some(driver) }
+    }
+
+    /// Starts recording as `name` on every driver with a renderer, from the same frame, for
+    /// [`Lockstep::stop_recording`] to stitch into one video. Drivers without one, such
+    /// as a dedicated server, are left out.
+    ///
+    /// Fails while a lockstep recording runs, when no driver has a renderer, and when a
+    /// driver's recording cannot start, as [`Driver::start_recording`] fails, in which
+    /// case none starts.
+    pub fn start_recording(&mut self, name: &str) -> Result<&mut Self, DriveError> {
+        self.as_one_call(|| format!("lockstep start_recording({name:?})"), |lockstep| {
+            if lockstep.recording.is_some() { return Err(DriveError::AlreadyRecording); }
+            let views: Vec<usize> = (0..lockstep.drivers.len()).filter(|&i| shot::check_renderer(&lockstep.drivers[i].app) != Err(DriveError::NoRenderer)).collect();
+            if views.is_empty() { return Err(DriveError::NoRenderer); }
+            for (started, &view) in views.iter().enumerate() {
+                if let Err(error) = lockstep.drivers[view].start_recording(name) {
+                    for &earlier in &views[..started] {
+                        if let Some(recording) = lockstep.drivers[earlier].recording.take() { recording.discard(); }
+                    }
+                    return Err(error);
+                }
+            }
+            lockstep.recording = Some(LockstepRecording { name: name.to_string(), views });
+            Ok(())
+        })?;
+        Ok(self)
+    }
+
+    /// Stops the lockstep recording and writes it as one video into the first driver's
+    /// folder, as `<name>` in the formats of the first driver recorded, and returns the
+    /// paths written. The views sit in lockstep order in a grid as near square as fits
+    /// them, side by side for two, each centred in a cell the size of the largest, with a
+    /// 2-pixel line between cells. The video ends with the shortest view, which only
+    /// differs after a failed step. No driver writes a file of its own.
+    ///
+    /// Fails when no lockstep recording runs, when a driver's recording was stopped on its
+    /// own, or when a file cannot be written. The recording ends either way.
+    pub fn stop_recording(&mut self) -> Result<Vec<PathBuf>, DriveError> {
+        self.as_one_call(|| "lockstep stop_recording()".into(), Lockstep::finish_recording)
+    }
+
+    /// Ends the lockstep recording and writes its stitched video.
+    fn finish_recording(&mut self) -> Result<Vec<PathBuf>, DriveError> {
+        let LockstepRecording { name, views } = self.recording.take().ok_or(DriveError::NotRecording)?;
+        let mut parts = Vec::new();
+        for &view in &views {
+            let recording = self.drivers[view].recording.take().ok_or(DriveError::NotRecording);
+            parts.push(recording.and_then(record::Recording::into_frames));
+        }
+        let parts = parts.into_iter().collect::<Result<Vec<_>, _>>()?;
+        let first = &self.drivers[views[0]];
+        let (frame_time, formats) = (first.frame_time, first.recording_formats.clone());
+        let files = record::write_stitched(&name, parts, self.drivers[0].out(), frame_time, &formats)?;
+        self.drivers[0].note_files(&files);
+        Ok(files)
     }
 
     /// One frame of every driver, in order, with the links pumped around them.
@@ -185,6 +249,15 @@ fn begin_frame(links: &mut [Link]) {
 /// Relays what every link has due.
 fn pump(links: &mut [Link]) {
     links.iter_mut().for_each(Link::pump);
+}
+
+/// Writes a lockstep recording still running, so its frames are not lost, before the
+/// drivers drop and would each write their own.
+impl Drop for Lockstep {
+    fn drop(&mut self) {
+        if self.recording.is_none() { return; }
+        if let Err(e) = self.finish_recording() { bevy::log::warn!("cannot write the lockstep recording: {e}"); }
+    }
 }
 
 impl Index<usize> for Lockstep {
