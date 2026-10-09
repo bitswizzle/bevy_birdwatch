@@ -57,6 +57,14 @@ const DIVIDER: usize = 2;
 /// The colour of that line, a grey that stands apart from black letterboxing.
 const DIVIDER_RGBA: [u8; 4] = [96, 96, 96, 255];
 
+/// How many pixels square each font pixel of a view's label is, so its 8-pixel glyphs
+/// read at 16.
+const LABEL_SCALE: usize = 2;
+
+/// The space around a label inside its bar, in pixels: once above and below, twice to
+/// the left.
+const LABEL_PADDING: usize = 4;
+
 /// A recording in progress.
 pub(crate) struct Recording {
     name: String,
@@ -199,12 +207,13 @@ fn write_formats(frames: &Frames, name: &str, out: &Path, frame_time: Duration, 
 /// Writes `parts`, recordings of the same steps, as one video named `name` in `out`, in
 /// `formats`, and removes their scratch files. The views sit in a grid in the order
 /// given, as near square as fits them, row by row, each centred in a cell the size of
-/// the largest view, with a [`DIVIDER`]-pixel line between cells. The video ends with the
+/// the largest view, with a [`DIVIDER`]-pixel line between cells. With `labels`, one per
+/// part, each cell gets a bar above its view with its label. The video ends with the
 /// shortest part. `parts` must not be empty.
-pub(crate) fn write_stitched(name: &str, parts: Vec<Frames>, out: &Path, frame_time: Duration, formats: &[RecordingFormat]) -> Result<Vec<PathBuf>, DriveError> {
+pub(crate) fn write_stitched(name: &str, parts: Vec<Frames>, labels: Option<&[String]>, out: &Path, frame_time: Duration, formats: &[RecordingFormat]) -> Result<Vec<PathBuf>, DriveError> {
     // The first part's own scratch file can sit in `out` under the recording's name.
     let path = out.join(format!(".{name}.stitched.frames"));
-    let result = stitch(&parts, &path).map_err(|e| cannot_write(&path, e)).and_then(|stitched| write_formats(&stitched, name, out, frame_time, formats));
+    let result = stitch(&parts, labels, &path).map_err(|e| cannot_write(&path, e)).and_then(|stitched| write_formats(&stitched, name, out, frame_time, formats));
     for part in &parts { std::fs::remove_file(&part.path).ok(); }
     // As with one recording, a failed write leaves the scratch file for inspection.
     if result.is_ok() { std::fs::remove_file(&path).ok(); }
@@ -213,12 +222,13 @@ pub(crate) fn write_stitched(name: &str, parts: Vec<Frames>, out: &Path, frame_t
 
 /// Composes `parts` frame by frame into a scratch file at `path`, as [`write_stitched`]
 /// lays them out.
-fn stitch(parts: &[Frames], path: &Path) -> std::io::Result<Frames> {
+fn stitch(parts: &[Frames], labels: Option<&[String]>, path: &Path) -> std::io::Result<Frames> {
     let count = parts.iter().map(|part| part.count).min().unwrap_or(0);
     if count == 0 { return Ok(Frames { path: path.to_path_buf(), size: None, count: 0 }); }
     let sizes: Vec<(usize, usize)> = parts.iter().map(|part| { let (w, h) = part.size(); (w as usize, h as usize) }).collect();
     let cell_width = sizes.iter().map(|size| size.0).max().unwrap_or(0);
-    let cell_height = sizes.iter().map(|size| size.1).max().unwrap_or(0);
+    let bar = if labels.is_some() { crate::font::line_height(LABEL_SCALE) + 2 * LABEL_PADDING } else { 0 };
+    let cell_height = bar + sizes.iter().map(|size| size.1).max().unwrap_or(0);
     let columns = (parts.len() as f64).sqrt().ceil() as usize;
     let rows = parts.len().div_ceil(columns);
     let width = columns * cell_width + (columns - 1) * DIVIDER;
@@ -231,6 +241,12 @@ fn stitch(parts: &[Frames], path: &Path) -> std::io::Result<Frames> {
             if between_columns || between_rows { background[(y * width + x) * 4..][..4].copy_from_slice(&DIVIDER_RGBA); }
         }
     }
+    // The bars are part of the background, black like it, so each label draws once.
+    for (index, label) in labels.unwrap_or_default().iter().enumerate() {
+        let left = (index % columns) * (cell_width + DIVIDER);
+        let top = (index / columns) * (cell_height + DIVIDER);
+        crate::font::draw(&mut background, width, (left + 2 * LABEL_PADDING, top + LABEL_PADDING), left + cell_width, label, LABEL_SCALE, [255, 255, 255, 255]);
+    }
     let mut readers = parts.iter().map(Frames::read).collect::<std::io::Result<Vec<_>>>()?;
     let mut writer = BufWriter::new(File::create(path)?);
     for _ in 0..count {
@@ -239,7 +255,7 @@ fn stitch(parts: &[Frames], path: &Path) -> std::io::Result<Frames> {
             let frame = reader.next().ok_or_else(|| std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "a recording ended before its count"))?;
             let (w, h) = sizes[index];
             let left = (index % columns) * (cell_width + DIVIDER) + (cell_width - w) / 2;
-            let top = (index / columns) * (cell_height + DIVIDER) + (cell_height - h) / 2;
+            let top = (index / columns) * (cell_height + DIVIDER) + bar + (cell_height - bar - h) / 2;
             for y in 0..h {
                 canvas[((top + y) * width + left) * 4..][..w * 4].copy_from_slice(&frame[y * w * 4..][..w * 4]);
             }
