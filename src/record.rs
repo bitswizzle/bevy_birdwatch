@@ -51,6 +51,12 @@ impl RecordingFormat {
     }
 }
 
+/// The width, in pixels, of the line between the views of a stitched recording.
+const DIVIDER: usize = 2;
+
+/// The colour of that line, a grey that stands apart from black letterboxing.
+const DIVIDER_RGBA: [u8; 4] = [96, 96, 96, 255];
+
 /// A recording in progress.
 pub(crate) struct Recording {
     name: String,
@@ -60,7 +66,7 @@ pub(crate) struct Recording {
 
 /// The frames a recording has kept: RGBA pixels of one size, one frame after another, in
 /// a scratch file.
-struct Frames {
+pub(crate) struct Frames {
     path: PathBuf,
     /// The frame size, set by the first frame. The offscreen image keeps the size the
     /// window had at startup, so every frame has it.
@@ -149,27 +155,99 @@ impl Recording {
     /// Writes the recording's files into `out` in `formats`, removes the scratch file, and
     /// returns the paths written.
     fn finish(self, out: &Path, frame_time: Duration, formats: &[RecordingFormat]) -> Result<Vec<PathBuf>, DriveError> {
-        let Self { name, writer, frames } = self;
-        drop(writer.into_inner().map_err(|e| cannot_write(&frames.path, e))?);
-        let mut files = Vec::new();
-        if frames.count > 0 {
-            let rate = FrameRate::of(frame_time);
-            for &format in formats {
-                let file = out.join(format!("{name}.{}", format.extension()));
-                let written = match format {
-                    RecordingFormat::AnimatedPng => write_apng(&frames, rate, &file),
-                    #[cfg(feature = "av1")]
-                    RecordingFormat::Mp4 => av1::write_mp4(&frames, rate, &file),
-                };
-                written.map_err(|e| cannot_write(&file, e))?;
-                files.push(file);
-            }
-        }
+        let name = self.name.clone();
+        let frames = self.into_frames()?;
+        let files = write_formats(&frames, &name, out, frame_time, formats)?;
         // A scratch file left behind costs disk space in the target directory only, and
         // the recording's own files are already written, so its removal may fail.
         std::fs::remove_file(&frames.path).ok();
         Ok(files)
     }
+
+    /// Ends the recording and returns its frames, still in their scratch file, for a
+    /// lockstep to stitch.
+    pub(crate) fn into_frames(self) -> Result<Frames, DriveError> {
+        let Self { writer, frames, .. } = self;
+        drop(writer.into_inner().map_err(|e| cannot_write(&frames.path, e))?);
+        Ok(frames)
+    }
+
+    /// Ends the recording without writing it, removing its scratch file.
+    pub(crate) fn discard(self) {
+        if let Ok(frames) = self.into_frames() { std::fs::remove_file(frames.path).ok(); }
+    }
+}
+
+/// Writes `frames` into `out` as `name` in each of `formats`, none when there is no frame.
+fn write_formats(frames: &Frames, name: &str, out: &Path, frame_time: Duration, formats: &[RecordingFormat]) -> Result<Vec<PathBuf>, DriveError> {
+    let mut files = Vec::new();
+    if frames.count == 0 { return Ok(files); }
+    let rate = FrameRate::of(frame_time);
+    for &format in formats {
+        let file = out.join(format!("{name}.{}", format.extension()));
+        let written = match format {
+            RecordingFormat::AnimatedPng => write_apng(frames, rate, &file),
+            #[cfg(feature = "av1")]
+            RecordingFormat::Mp4 => av1::write_mp4(frames, rate, &file),
+        };
+        written.map_err(|e| cannot_write(&file, e))?;
+        files.push(file);
+    }
+    Ok(files)
+}
+
+/// Writes `parts`, recordings of the same steps, as one video named `name` in `out`, in
+/// `formats`, and removes their scratch files. The views sit in a grid in the order
+/// given, as near square as fits them, row by row, each centred in a cell the size of
+/// the largest view, with a [`DIVIDER`]-pixel line between cells. The video ends with the
+/// shortest part. `parts` must not be empty.
+pub(crate) fn write_stitched(name: &str, parts: Vec<Frames>, out: &Path, frame_time: Duration, formats: &[RecordingFormat]) -> Result<Vec<PathBuf>, DriveError> {
+    // The first part's own scratch file can sit in `out` under the recording's name.
+    let path = out.join(format!(".{name}.stitched.frames"));
+    let result = stitch(&parts, &path).map_err(|e| cannot_write(&path, e)).and_then(|stitched| write_formats(&stitched, name, out, frame_time, formats));
+    for part in &parts { std::fs::remove_file(&part.path).ok(); }
+    // As with one recording, a failed write leaves the scratch file for inspection.
+    if result.is_ok() { std::fs::remove_file(&path).ok(); }
+    result
+}
+
+/// Composes `parts` frame by frame into a scratch file at `path`, as [`write_stitched`]
+/// lays them out.
+fn stitch(parts: &[Frames], path: &Path) -> std::io::Result<Frames> {
+    let count = parts.iter().map(|part| part.count).min().unwrap_or(0);
+    if count == 0 { return Ok(Frames { path: path.to_path_buf(), size: None, count: 0 }); }
+    let sizes: Vec<(usize, usize)> = parts.iter().map(|part| { let (w, h) = part.size(); (w as usize, h as usize) }).collect();
+    let cell_width = sizes.iter().map(|size| size.0).max().unwrap_or(0);
+    let cell_height = sizes.iter().map(|size| size.1).max().unwrap_or(0);
+    let columns = (parts.len() as f64).sqrt().ceil() as usize;
+    let rows = parts.len().div_ceil(columns);
+    let width = columns * cell_width + (columns - 1) * DIVIDER;
+    let height = rows * cell_height + (rows - 1) * DIVIDER;
+    let mut background = [0, 0, 0, 255].repeat(width * height);
+    for y in 0..height {
+        for x in 0..width {
+            let between_columns = x % (cell_width + DIVIDER) >= cell_width;
+            let between_rows = y % (cell_height + DIVIDER) >= cell_height;
+            if between_columns || between_rows { background[(y * width + x) * 4..][..4].copy_from_slice(&DIVIDER_RGBA); }
+        }
+    }
+    let mut readers = parts.iter().map(Frames::read).collect::<std::io::Result<Vec<_>>>()?;
+    let mut writer = BufWriter::new(File::create(path)?);
+    for _ in 0..count {
+        let mut canvas = background.clone();
+        for (index, reader) in readers.iter_mut().enumerate() {
+            let frame = reader.next().ok_or_else(|| std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "a recording ended before its count"))?;
+            let (w, h) = sizes[index];
+            let left = (index % columns) * (cell_width + DIVIDER) + (cell_width - w) / 2;
+            let top = (index / columns) * (cell_height + DIVIDER) + (cell_height - h) / 2;
+            for y in 0..h {
+                canvas[((top + y) * width + left) * 4..][..w * 4].copy_from_slice(&frame[y * w * 4..][..w * 4]);
+            }
+        }
+        writer.write_all(&canvas)?;
+    }
+    writer.flush()?;
+    Ok(Frames { path: path.to_path_buf(), size: Some((width as u32, height as u32)), count })
 }
 
 impl Frames {

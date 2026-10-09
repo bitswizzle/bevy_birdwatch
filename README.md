@@ -243,6 +243,11 @@ input, shots, and any call that steps, and every frame it steps advances every d
 order. The three steps of that click step the server and the other client too, so no
 player falls behind.
 
+`game.start_recording(name)` records every driver with a renderer from the same frame,
+and `game.stop_recording()` stitches them into one video in the first driver's folder: the
+views side by side for two, in a grid for more, with a thin line between them. A driver
+without a renderer, such as a dedicated server, is left out.
+
 `free_udp_address()` returns a loopback address with a port no socket held when it
 returned. Each driver of a lockstep keeps its own folder and report, and records a
 lockstep step as one call, such as `lockstep step(60)`. A loan is one call,
