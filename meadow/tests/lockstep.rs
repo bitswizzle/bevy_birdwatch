@@ -3,6 +3,7 @@
 
 use std::{
     net::{SocketAddr, UdpSocket},
+    time::Duration,
     sync::{Arc, Mutex},
 };
 
@@ -227,5 +228,19 @@ fn a_failed_step_fails_the_loan_in_every_report() -> Result<(), DriveError> {
         let report: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(folder.join("report.json")).unwrap()).unwrap();
         assert_eq!(report["calls"][0]["error"], error.to_string());
     }
+    Ok(())
+}
+
+/// Pins #19 in a lockstep: one paced driver paces every driver, since each lockstep frame
+/// steps them all.
+#[test]
+fn one_paced_driver_paces_the_lockstep() -> Result<(), DriveError> {
+    let address = free_udp_address()?;
+    let order = RunOrder::default();
+    let paced = Driver::builder(render_less("server", order.clone())).paced().build()?;
+    let mut game = Lockstep::new([paced, client("a", address, order)?]);
+    let started = std::time::Instant::now();
+    game.step(30)?;
+    assert!(started.elapsed() >= Duration::from_millis(490), "the lockstep took {:?}", started.elapsed());
     Ok(())
 }

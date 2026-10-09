@@ -293,3 +293,40 @@ fn a_driven_run_is_silent() -> Result<(), DriveError> {
     assert_eq!(bw.world().resource::<GlobalVolume>().volume, Volume::SILENT);
     Ok(())
 }
+
+/// A driver of an app without a renderer, which steps in well under a millisecond.
+fn render_less(paced: bool) -> Result<Driver, DriveError> {
+    let mut app = App::new();
+    app.add_plugins(MinimalPlugins);
+    let builder = Driver::builder(app);
+    if paced { builder.paced() } else { builder }.build()
+}
+
+/// Pins #19's pacing: 30 paced steps of 1/60 s take at least the 0.5 s of game time they
+/// advance, while the same steps unpaced finish far sooner.
+#[test]
+fn a_paced_driver_steps_no_faster_than_real_time() -> Result<(), DriveError> {
+    let mut free = render_less(false)?;
+    let started = std::time::Instant::now();
+    free.step(30)?;
+    assert!(started.elapsed() < Duration::from_millis(250), "unpaced steps took {:?}", started.elapsed());
+    let mut paced = render_less(true)?;
+    let started = std::time::Instant::now();
+    paced.step(30)?;
+    assert!(started.elapsed() >= Duration::from_millis(490), "paced steps took {:?}", started.elapsed());
+    assert_eq!(game_time(&paced), Duration::from_secs_f64(1.0 / 60.0) * 30);
+    Ok(())
+}
+
+/// Pins #19's catch-up: wall time spent between steps counts, so steps after a pause run
+/// unpaced until game time catches up, and the average stays at real time.
+#[test]
+fn a_paced_driver_catches_up_after_a_pause() -> Result<(), DriveError> {
+    let mut paced = render_less(true)?;
+    paced.step(1)?;
+    std::thread::sleep(Duration::from_millis(300));
+    let started = std::time::Instant::now();
+    paced.step(12)?;
+    assert!(started.elapsed() < Duration::from_millis(100), "steps after a pause took {:?}", started.elapsed());
+    Ok(())
+}
