@@ -248,6 +248,18 @@ returned. Each driver of a lockstep keeps its own folder and report, and records
 lockstep step as one call, such as `lockstep step(60)`. A loan is one call,
 `lockstep driver(1)`, in the other drivers' reports.
 
+A driver steps as fast as the machine allows, so game time and wall time drift apart.
+Game code that reads the wall clock, such as a network library's simulated latency or
+its round-trip measurement, then sees a different game in every run. A paced driver
+sleeps after each step until wall time catches up with the game time it has stepped:
+
+```rust
+let server = Driver::builder(server_app).paced().build()?;
+```
+
+One paced driver paces a whole lockstep. Pacing cannot speed up a machine that steps
+slower than real time, such as while recording on a software renderer.
+
 ## Probes
 
 A probe is a named reading of game state as text, which a game registers for the report:

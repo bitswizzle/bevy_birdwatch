@@ -45,6 +45,31 @@ pub struct Driver {
     pub(crate) probe_readings: crate::probe::ProbeReadings,
     /// The other drivers of the lockstep that lent this one out, if one did.
     pub(crate) peers: Option<crate::lockstep::Peers>,
+    /// The wall-clock pace a driver built with [`DriverBuilder::paced`] keeps.
+    pace: Option<Pace>,
+}
+
+/// Holds a paced driver's game time to wall time: when the driver's first step started,
+/// and how much game time it has stepped since.
+#[derive(Default)]
+struct Pace {
+    started: Option<Instant>,
+    stepped: Duration,
+}
+
+impl Pace {
+    /// Notes the start of a step, the first one starting the clock.
+    fn start_step(&mut self) {
+        self.started.get_or_insert_with(Instant::now);
+    }
+
+    /// Counts a finished step of `frame_time` and sleeps until wall time reaches the game
+    /// time stepped. A late step sleeps not at all, so the steps after it catch up.
+    fn finish_step(&mut self, frame_time: Duration) {
+        self.stepped += frame_time;
+        let due = self.started.expect("a step started the clock") + self.stepped;
+        if let Some(wait) = due.checked_duration_since(Instant::now()) { std::thread::sleep(wait); }
+    }
 }
 
 /// Options for a [`Driver`], from [`Driver::builder`].
@@ -54,6 +79,7 @@ pub struct DriverBuilder {
     out: Option<PathBuf>,
     watchdog: Duration,
     recording_formats: Vec<RecordingFormat>,
+    paced: bool,
 }
 
 impl DriverBuilder {
@@ -91,6 +117,19 @@ impl DriverBuilder {
         self
     }
 
+    /// Paces the driver to wall time: after each step it sleeps until the wall time since
+    /// its first step reaches the game time it has stepped, so game code that reads the
+    /// wall clock, such as a network library's latency simulation, sees the two agree.
+    /// Time spent between steps counts, so the steps after a pause, or after a step that
+    /// ran late, run unpaced until game time catches up. Pacing cannot speed up a machine
+    /// that steps slower than real time. In a lockstep, one paced driver paces them all,
+    /// since every lockstep frame steps every driver. The sleep is left out of the
+    /// report's step times and is not watched by the watchdog.
+    pub fn paced(mut self) -> Self {
+        self.paced = true;
+        self
+    }
+
     /// Readies the app to step and returns its driver. Fails when the output folder
     /// cannot be created, or when no recording format was chosen.
     pub fn build(self) -> Result<Driver, DriveError> {
@@ -121,7 +160,7 @@ impl DriverBuilder {
             let startup = real.startup();
             real.update_with_instant(startup);
         }
-        let mut driver = Driver { app, frame: 0, out, report, depth: 0, watchdog, frame_time: self.frame_time, recording: None, recording_formats: self.recording_formats, #[cfg(feature = "picking")] pointer_at: None, probe_readings: default(), peers: None };
+        let mut driver = Driver { app, frame: 0, out, report, depth: 0, watchdog, frame_time: self.frame_time, recording: None, recording_formats: self.recording_formats, #[cfg(feature = "picking")] pointer_at: None, probe_readings: default(), peers: None, pace: self.paced.then(Pace::default) };
         driver.read_probes();
         Ok(driver)
     }
@@ -136,7 +175,7 @@ impl Driver {
 
     /// Options for driving `app`. See [`Driver::new`] for what the app must be.
     pub fn builder(app: App) -> DriverBuilder {
-        DriverBuilder { app, frame_time: Duration::from_secs_f64(1.0 / 60.0), out: None, watchdog: Duration::from_secs(60), recording_formats: RecordingFormat::defaults() }
+        DriverBuilder { app, frame_time: Duration::from_secs_f64(1.0 / 60.0), out: None, watchdog: Duration::from_secs(60), recording_formats: RecordingFormat::defaults(), paced: false }
     }
 
     /// Steps taken so far.
@@ -274,6 +313,7 @@ impl Driver {
 
     /// Advances this driver's game one frame, without its lockstep peers.
     pub(crate) fn step_frame(&mut self) -> Result<(), DriveError> {
+        if let Some(pace) = &mut self.pace { pace.start_step(); }
         let started = Instant::now();
         // A recording asks for its shot before the update, so the frame it keeps is
         // the one this step renders.
@@ -292,6 +332,7 @@ impl Driver {
             report.step_ms.push(started.elapsed().as_secs_f32() * 1000.0);
             report.summary.frames = self.frame;
         }
+        if let Some(pace) = &mut self.pace { pace.finish_step(self.frame_time); }
         // Probes run game code, so the watchdog covers them, and they read before the
         // exit check, so the report shows the state the game exited in.
         {
