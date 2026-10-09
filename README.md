@@ -106,9 +106,13 @@ bw.click(Select::text("OK").within(Select::id("quit-dialog")))?;
 bw.drag(Select::id("feather"), Select::id("basket"))?;
 bw.scroll(Select::id("journal-list"), Vec2::new(0.0, -120.0))?;
 bw.click_at(Vec2::new(640.0, 360.0))?;
+bw.point_at(Select::name("Robin"))?;   // hover, and aim, without a click
 ```
 
-A click takes three steps: move, press, and release. A drag takes seven and a scroll two.
+A click takes three steps: move, press, and release. A drag takes seven, a scroll two, and
+`point_at` one. Every pointer move also sets the window's cursor position and sends Bevy's
+`CursorMoved`, so a game that aims at the cursor aims where the pointer is. The cursor
+stays where the last action left it, as a real mouse's does.
 A UI node is clicked at its centre, and a world entity where the camera that draws it
 shows it. Sprites receive clicks only with Bevy's `Pickable` component. A scroll reaches
 both picking, as `Pointer<Scroll>`, and Bevy's mouse input, as a `MouseWheel` message.

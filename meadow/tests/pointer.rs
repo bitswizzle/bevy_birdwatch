@@ -106,7 +106,7 @@ fn dragging_the_feather_drops_it_in_the_basket() -> Result<(), DriveError> {
 }
 
 /// Pins the step counts the pointer actions document: a click and a click at a position
-/// take three, a drag seven, and a scroll two.
+/// take three, a drag seven, a scroll two, and pointing one.
 #[test]
 fn pointer_actions_take_their_documented_steps() -> Result<(), DriveError> {
     let mut bw = journal()?;
@@ -119,6 +119,7 @@ fn pointer_actions_take_their_documented_steps() -> Result<(), DriveError> {
     assert_eq!(steps(&mut bw, &|bw| bw.click_at(Vec2::new(10.0, 10.0)).map(drop))?, 3);
     assert_eq!(steps(&mut bw, &|bw| bw.drag(Select::id("basket"), Vec2::new(10.0, 10.0)).map(drop))?, 7);
     assert_eq!(steps(&mut bw, &|bw| bw.scroll(Select::id("journal-list"), Vec2::new(0.0, -40.0)).map(drop))?, 2);
+    assert_eq!(steps(&mut bw, &|bw| bw.point_at(Vec2::new(10.0, 10.0)).map(drop))?, 1);
     Ok(())
 }
 
@@ -140,16 +141,87 @@ fn pointer_actions_appear_in_the_report() -> Result<(), DriveError> {
     let out = bw.out().to_path_buf();
     bw.step(2)?;
     let play = bw.find(Select::id("play"))?;
+    bw.point_at(Vec2::new(30.0, 40.0))?;
     bw.click(Select::id("play"))?;
     drop(bw);
     let report: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(out.join("report.json")).unwrap()).unwrap();
     let calls = report["calls"].as_array().unwrap();
     let click = calls.iter().find(|c| c["call"] == "click(id:\"play\")").expect("the click is recorded");
-    assert_eq!(click["frame"], 2);
+    assert_eq!(click["frame"], 3);
     let resolved = click["resolved"].as_array().unwrap();
     assert_eq!(resolved.len(), 1);
     assert!(resolved[0].as_str().unwrap().starts_with(&format!("{play} at (")), "resolved: {resolved:?}");
+    let pointed = calls.iter().find(|c| c["call"] == "point_at(30, 40)").expect("the point_at is recorded, written as click_at is");
+    assert_eq!(pointed["resolved"][0], "(30, 40)");
     let find = calls.iter().find(|c| c["call"] == "find(id:\"play\")").expect("the find is recorded");
     assert_eq!(find["resolved"][0], play.to_string());
+    Ok(())
+}
+
+/// Every cursor position Bevy's `CursorMoved` messages carried, in order.
+#[derive(Resource, Default)]
+struct CursorLog(Vec<Vec2>);
+
+/// Meadow with a system that logs `CursorMoved`.
+fn logging_cursor_moves() -> Result<Driver, DriveError> {
+    let mut app = meadow::app(headless(DefaultPlugins.build()));
+    app.init_resource::<CursorLog>().add_systems(Update, |mut moves: MessageReader<CursorMoved>, mut log: ResMut<CursorLog>| {
+        log.0.extend(moves.read().map(|moved| moved.position));
+    });
+    Driver::new(app)
+}
+
+/// The primary window's cursor position, in logical pixels.
+fn cursor(bw: &mut Driver) -> Option<Vec2> {
+    let world = bw.world_mut();
+    world.query_filtered::<&Window, With<bevy::window::PrimaryWindow>>().single(world).unwrap().cursor_position()
+}
+
+/// Pins #10: pointing at a position sets the window's cursor position, which games read
+/// to aim, and sends `CursorMoved`. Meadow's window has a scale factor of 1, so its
+/// logical and physical pixels agree.
+#[test]
+fn pointing_sets_the_cursor_position() -> Result<(), DriveError> {
+    let mut bw = logging_cursor_moves()?;
+    bw.step(2)?;
+    assert_eq!(cursor(&mut bw), None);
+    bw.point_at(Vec2::new(200.0, 150.0))?;
+    assert_eq!(cursor(&mut bw), Some(Vec2::new(200.0, 150.0)));
+    assert_eq!(bw.world().resource::<CursorLog>().0, [Vec2::new(200.0, 150.0)]);
+    Ok(())
+}
+
+/// Pins that the cursor stays where the last action left it, as a real mouse's does: on
+/// the point a click at a position pressed, and inside a clicked button, steps later.
+#[test]
+fn the_cursor_stays_where_a_click_left_it() -> Result<(), DriveError> {
+    let mut bw = meadow()?;
+    bw.step(2)?;
+    bw.click_at(Vec2::new(90.0, 60.0))?.step(10)?;
+    assert_eq!(cursor(&mut bw), Some(Vec2::new(90.0, 60.0)));
+    let journal = bw.find(Select::id("journal"))?;
+    let (centre, size) = {
+        let world = bw.world();
+        (world.get::<UiGlobalTransform>(journal).unwrap().translation, world.get::<ComputedNode>(journal).unwrap().size())
+    };
+    bw.click(Select::id("journal"))?.step(10)?;
+    let at = cursor(&mut bw).expect("a cursor position after the click");
+    assert!((at - centre).abs().cmplt(size / 2.0).all(), "the cursor at {at} is outside the button around {centre}");
+    Ok(())
+}
+
+/// Pins hover without a click: pointing at a bird fires its hover observer, and pointing
+/// away fires its out observer.
+#[test]
+fn pointing_at_a_bird_hovers_it() -> Result<(), DriveError> {
+    let mut bw = meadow()?;
+    bw.world_mut().resource_mut::<NextState<Screen>>().set(Screen::Playing);
+    bw.step(2)?;
+    let robin = bw.find(Select::name("Robin"))?;
+    bw.point_at(Select::name("Robin"))?;
+    assert!(bw.world().get::<Bird>(robin).unwrap().hovered);
+    assert!(!bw.world().get::<Bird>(robin).unwrap().spotted, "pointing does not click");
+    bw.point_at(Vec2::new(5.0, 5.0))?;
+    assert!(!bw.world().get::<Bird>(robin).unwrap().hovered);
     Ok(())
 }
