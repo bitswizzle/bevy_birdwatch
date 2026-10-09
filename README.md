@@ -235,12 +235,18 @@ let address = free_udp_address()?;
 let mut game = Lockstep::new([server(address)?, client(address)?, client(address)?]);
 game.step(60)?;
 game.step_until(600, |drivers| drivers[1].world().resource::<Session>().joined)?;
-game[1].click(Select::id("ready"))?;
+game.driver(1).click(Select::id("ready"))?;
 ```
+
+Indexing, such as `game[1].world()`, reads a driver. `game.driver(1)` lends one out for
+input, shots, and any call that steps, and every frame it steps advances every driver in
+order. The three steps of that click step the server and the other client too, so no
+player falls behind.
 
 `free_udp_address()` returns a loopback address with a port no socket held when it
 returned. Each driver of a lockstep keeps its own folder and report, and records a
-lockstep step as one call, such as `lockstep step(60)`.
+lockstep step as one call, such as `lockstep step(60)`. A loan is one call,
+`lockstep driver(1)`, in the other drivers' reports.
 
 ## Probes
 

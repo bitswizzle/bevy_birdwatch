@@ -43,6 +43,8 @@ pub struct Driver {
     pub(crate) pointer_at: Option<Vec2>,
     /// Each probe's value as last read, to record only changes.
     pub(crate) probe_readings: crate::probe::ProbeReadings,
+    /// The other drivers of the lockstep that lent this one out, if one did.
+    pub(crate) peers: Option<crate::lockstep::Peers>,
 }
 
 /// Options for a [`Driver`], from [`Driver::builder`].
@@ -119,7 +121,7 @@ impl DriverBuilder {
             let startup = real.startup();
             real.update_with_instant(startup);
         }
-        let mut driver = Driver { app, frame: 0, out, report, depth: 0, watchdog, frame_time: self.frame_time, recording: None, recording_formats: self.recording_formats, #[cfg(feature = "picking")] pointer_at: None, probe_readings: default() };
+        let mut driver = Driver { app, frame: 0, out, report, depth: 0, watchdog, frame_time: self.frame_time, recording: None, recording_formats: self.recording_formats, #[cfg(feature = "picking")] pointer_at: None, probe_readings: default(), peers: None };
         driver.read_probes();
         Ok(driver)
     }
@@ -257,34 +259,48 @@ impl Driver {
 
     pub(crate) fn step_frames(&mut self, n: u32) -> Result<(), DriveError> {
         for _ in 0..n {
-            let started = Instant::now();
-            // A recording asks for its shot before the update, so the frame it keeps is
-            // the one this step renders.
-            let requested = if self.recording.is_some() { Some(crate::shot::request(&mut self.app)?) } else { None };
-            let app = &mut self.app;
-            self.watchdog.watch(|| app.update());
-            self.frame += 1;
-            // Keeping the frame waits for its readback from the GPU, which can hang like a
-            // step, so the watchdog covers it.
-            if let Some(requested) = requested {
-                let _watched = self.watchdog.guard();
-                self.keep_frame(requested)?;
-            }
-            {
-                let mut report = self.report();
-                report.step_ms.push(started.elapsed().as_secs_f32() * 1000.0);
-                report.summary.frames = self.frame;
-            }
-            // Probes run game code, so the watchdog covers them, and they read before the
-            // exit check, so the report shows the state the game exited in.
-            {
-                let _watched = self.watchdog.guard();
-                self.read_probes();
-            }
-            if let Some(exit) = self.app.should_exit() {
-                let code = match exit { AppExit::Success => 0, AppExit::Error(code) => code.get() };
-                return Err(DriveError::AppExited { frame: self.frame, code });
-            }
+            // A driver a lockstep lent out steps every driver with each of its frames, so
+            // an action on it keeps the lockstep in step (#17).
+            let Some(mut peers) = self.peers.take() else {
+                self.step_frame()?;
+                continue;
+            };
+            let result = peers.step_around(self);
+            self.peers = Some(peers);
+            result?;
+        }
+        Ok(())
+    }
+
+    /// Advances this driver's game one frame, without its lockstep peers.
+    pub(crate) fn step_frame(&mut self) -> Result<(), DriveError> {
+        let started = Instant::now();
+        // A recording asks for its shot before the update, so the frame it keeps is
+        // the one this step renders.
+        let requested = if self.recording.is_some() { Some(crate::shot::request(&mut self.app)?) } else { None };
+        let app = &mut self.app;
+        self.watchdog.watch(|| app.update());
+        self.frame += 1;
+        // Keeping the frame waits for its readback from the GPU, which can hang like a
+        // step, so the watchdog covers it.
+        if let Some(requested) = requested {
+            let _watched = self.watchdog.guard();
+            self.keep_frame(requested)?;
+        }
+        {
+            let mut report = self.report();
+            report.step_ms.push(started.elapsed().as_secs_f32() * 1000.0);
+            report.summary.frames = self.frame;
+        }
+        // Probes run game code, so the watchdog covers them, and they read before the
+        // exit check, so the report shows the state the game exited in.
+        {
+            let _watched = self.watchdog.guard();
+            self.read_probes();
+        }
+        if let Some(exit) = self.app.should_exit() {
+            let code = match exit { AppExit::Success => 0, AppExit::Error(code) => code.get() };
+            return Err(DriveError::AppExited { frame: self.frame, code });
         }
         Ok(())
     }
