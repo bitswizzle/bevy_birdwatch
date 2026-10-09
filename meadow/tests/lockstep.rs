@@ -8,7 +8,7 @@ use std::{
 };
 
 use bevy::prelude::*;
-use bevy_birdwatch::{free_udp_address, headless, DriveError, Driver, Lockstep, Select};
+use bevy_birdwatch::{free_udp_address, headless, DriveError, Driver, Link, Lockstep, Select};
 
 mod common;
 
@@ -242,5 +242,175 @@ fn one_paced_driver_paces_the_lockstep() -> Result<(), DriveError> {
     let started = std::time::Instant::now();
     game.step(30)?;
     assert!(started.elapsed() >= Duration::from_millis(490), "the lockstep took {:?}", started.elapsed());
+    Ok(())
+}
+
+/// What a client received, in order.
+fn received(game: &Lockstep, client: usize) -> Vec<String> {
+    game[client].world().resource::<Client>().received.clone()
+}
+
+/// Pins a link without conditions (#21): it relays every datagram in the pump that reads
+/// it, so a client hears the server on the same frames as without it.
+#[test]
+fn an_unconditioned_link_adds_no_frames() -> Result<(), DriveError> {
+    let address = free_udp_address()?;
+    let order = RunOrder::default();
+    let link = Link::to(address).bind()?;
+    let joining = link.address();
+    let mut game = Lockstep::new([server(address, order.clone())?, client("a", joining, order)?]).with_link(link);
+    game.step(5)?;
+    assert_eq!(received(&game, 1), ["frame 2", "frame 3", "frame 4", "frame 5"]);
+    Ok(())
+}
+
+/// Pins a link's delay in frames (#21): a greeting the client sends on frame 1 reaches
+/// the server on frame 4, and the answer the server sends then reaches the client on
+/// frame 7, three frames each way.
+#[test]
+fn a_link_delays_datagrams_by_frames() -> Result<(), DriveError> {
+    let address = free_udp_address()?;
+    let order = RunOrder::default();
+    let link = Link::to(address).delay(3).bind()?;
+    let joining = link.address();
+    let mut game = Lockstep::new([server(address, order.clone())?, client("a", joining, order)?]).with_link(link);
+    game.step(6)?;
+    assert!(received(&game, 1).is_empty());
+    game.step(1)?;
+    assert_eq!(received(&game, 1), ["frame 4"]);
+    Ok(())
+}
+
+/// Pins a seeded link's loss (#21): the same seed drops the same datagrams on every run,
+/// and a lossy link drops some.
+#[test]
+fn a_seeded_link_drops_the_same_datagrams() -> Result<(), DriveError> {
+    let run = || -> Result<Vec<String>, DriveError> {
+        let address = free_udp_address()?;
+        let order = RunOrder::default();
+        let link = Link::to(address).loss(0.3).seed(7).bind()?;
+        let joining = link.address();
+        let mut game = Lockstep::new([server(address, order.clone())?, client("a", joining, order)?]).with_link(link);
+        game.step(40)?;
+        Ok(received(&game, 1))
+    };
+    let first = run()?;
+    assert!(first.len() < 39, "a lossy link dropped nothing: {first:?}");
+    assert!(!first.is_empty(), "a lossy link dropped everything");
+    assert_eq!(first, run()?);
+    Ok(())
+}
+
+/// A render-less TCP server that echoes every byte it reads and notes when a client
+/// closes its side.
+#[derive(Resource)]
+struct TcpServer {
+    listener: std::net::TcpListener,
+    streams: Vec<std::net::TcpStream>,
+    closed: bool,
+}
+
+fn tcp_server(address: SocketAddr) -> Result<Driver, DriveError> {
+    let listener = std::net::TcpListener::bind(address).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let mut app = App::new();
+    app.add_plugins(MinimalPlugins).insert_resource(TcpServer { listener, streams: Vec::new(), closed: false }).add_systems(Update, |mut server: ResMut<TcpServer>| {
+        use std::io::{Read, Write};
+        while let Ok((stream, _)) = server.listener.accept() {
+            stream.set_nonblocking(true).unwrap();
+            server.streams.push(stream);
+        }
+        let mut closed = false;
+        for stream in &mut server.streams {
+            let mut buf = [0; 256];
+            loop {
+                match stream.read(&mut buf) {
+                    Ok(0) => { closed = true; break; }
+                    Ok(len) => stream.write_all(&buf[..len]).unwrap(),
+                    Err(_) => break,
+                }
+            }
+        }
+        if closed { server.closed = true; }
+    });
+    Driver::new(app)
+}
+
+/// A render-less TCP client that writes the next of `messages` each frame, until they
+/// run out, and keeps what comes back, with the frame it arrived on.
+#[derive(Resource)]
+struct TcpClient {
+    stream: std::net::TcpStream,
+    messages: Vec<String>,
+    frame: u32,
+    received: Vec<(u32, String)>,
+}
+
+fn tcp_client(address: SocketAddr, messages: &[&str]) -> Result<Driver, DriveError> {
+    let stream = std::net::TcpStream::connect(address).unwrap();
+    stream.set_nonblocking(true).unwrap();
+    let messages = messages.iter().rev().map(|m| m.to_string()).collect();
+    let mut app = App::new();
+    app.add_plugins(MinimalPlugins).insert_resource(TcpClient { stream, messages, frame: 0, received: Vec::new() }).add_systems(Update, |mut client: ResMut<TcpClient>| {
+        use std::io::{Read, Write};
+        client.frame += 1;
+        let mut buf = [0; 256];
+        while let Ok(len) = client.stream.read(&mut buf) {
+            if len == 0 { break; }
+            let (frame, text) = (client.frame, String::from_utf8_lossy(&buf[..len]).into_owned());
+            client.received.push((frame, text));
+        }
+        if let Some(message) = client.messages.pop() { client.stream.write_all(message.as_bytes()).unwrap(); }
+    });
+    Driver::new(app)
+}
+
+/// Everything a TCP client received, joined.
+fn tcp_text(game: &Lockstep, client: usize) -> String {
+    game[client].world().resource::<TcpClient>().received.iter().map(|(_, text)| text.as_str()).collect()
+}
+
+/// Pins a link's TCP delay in frames (#21): bytes the client writes on frame 1 reach the
+/// server on frame 4, and its echo reaches the client on frame 7.
+#[test]
+fn a_link_delays_tcp_bytes_by_frames() -> Result<(), DriveError> {
+    let address = free_udp_address()?;
+    let link = Link::to(address).tcp().delay(3).bind()?;
+    let joining = link.address();
+    let server = tcp_server(address)?;
+    let mut game = Lockstep::new([server, tcp_client(joining, &["hi"])?]).with_link(link);
+    game.step(8)?;
+    assert_eq!(game[1].world().resource::<TcpClient>().received, [(7, "hi".to_string())]);
+    Ok(())
+}
+
+/// Pins TCP order (#21): under jitter and loss stalls, every byte arrives, in the order
+/// it was written.
+#[test]
+fn a_link_keeps_tcp_order_under_jitter_and_stalls() -> Result<(), DriveError> {
+    let address = free_udp_address()?;
+    let link = Link::to(address).tcp().delay(2).jitter(2).loss(0.3).stall(5).seed(3).bind()?;
+    let joining = link.address();
+    let messages: Vec<String> = (0..30).map(|i| format!("{i},")).collect();
+    let messages: Vec<&str> = messages.iter().map(String::as_str).collect();
+    let mut game = Lockstep::new([tcp_server(address)?, tcp_client(joining, &messages)?]).with_link(link);
+    game.step(200)?;
+    assert_eq!(tcp_text(&game, 1), messages.concat());
+    Ok(())
+}
+
+/// Pins a close through a link (#21): the server reads the client's last bytes and then
+/// the end of its stream.
+#[test]
+fn a_link_passes_a_tcp_close_through() -> Result<(), DriveError> {
+    let address = free_udp_address()?;
+    let link = Link::to(address).tcp().delay(2).bind()?;
+    let joining = link.address();
+    let mut game = Lockstep::new([tcp_server(address)?, tcp_client(joining, &["bye"])?]).with_link(link);
+    game.step(2)?;
+    game.driver(1).world_mut().resource::<TcpClient>().stream.shutdown(std::net::Shutdown::Write).unwrap();
+    game.step(10)?;
+    assert!(game[0].world().resource::<TcpServer>().closed, "the server never saw the close");
+    assert_eq!(tcp_text(&game, 1), "bye");
     Ok(())
 }

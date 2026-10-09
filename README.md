@@ -260,6 +260,26 @@ let server = Driver::builder(server_app).paced().build()?;
 One paced driver paces a whole lockstep. Pacing cannot speed up a machine that steps
 slower than real time, such as while recording on a software renderer.
 
+A link simulates a poor network in frames rather than wall time, so a delay means the
+same game time on any machine. It relays UDP, and TCP with `.tcp()`, on a loopback port
+in front of the server, and the lockstep pumps it at the start of each frame and after
+every driver's step:
+
+```rust
+let link = Link::to(server_address).tcp().delay(3).jitter(1).loss(0.03).seed(7).bind()?;
+let joining = link.address(); // clients connect here instead of the server
+let mut game = Lockstep::new([server(server_address)?, client(joining)?]).with_link(link);
+```
+
+What a driver sends during frame F reaches the other side's step in frame F + delay.
+Jitter varies each delay by up to its frames either way. A lost UDP datagram is dropped,
+and a lost TCP chunk stalls, with everything behind it, for `stall` frames, as a
+retransmission would. The seed makes the same traffic see the same losses and delays.
+WebSocket rides on TCP and QUIC on UDP. A protocol that checks the address its clients
+dialled, such as netcode's connect token, must accept the link's address too. Traffic
+that never passes through a local socket, such as WebRTC's peer paths or an in-memory
+transport, cannot be linked.
+
 ## Probes
 
 A probe is a named reading of game state as text, which a game registers for the report:
