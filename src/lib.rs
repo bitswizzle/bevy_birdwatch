@@ -30,7 +30,7 @@ pub use error::DriveError;
 pub use headless::headless;
 pub use input::Keyboard;
 pub use mouse::Mouse;
-pub use lockstep::Lockstep;
+pub use lockstep::{Lockstep, LockstepDriver};
 pub use net::free_udp_address;
 #[cfg(feature = "gamepad")]
 pub use gamepad::{GamepadInput, VirtualGamepad};

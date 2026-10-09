@@ -7,7 +7,7 @@ use std::{
 };
 
 use bevy::prelude::*;
-use bevy_birdwatch::{free_udp_address, headless, DriveError, Driver, Lockstep};
+use bevy_birdwatch::{free_udp_address, headless, DriveError, Driver, Lockstep, Select};
 
 mod common;
 
@@ -126,11 +126,12 @@ fn a_lockstep_mixes_rendered_and_render_less_drivers() -> Result<(), DriveError>
     let order = RunOrder::default();
     let meadow = || Driver::new(meadow::app(headless(DefaultPlugins.build())));
     let mut game = Lockstep::new([server(address, order)?, meadow()?, meadow()?]);
-    game[2].world_mut().resource_mut::<NextState<meadow::Screen>>().set(meadow::Screen::Playing);
+    game.driver(2).world_mut().resource_mut::<NextState<meadow::Screen>>().set(meadow::Screen::Playing);
     game.step(3)?;
-    assert_eq!(game[0].shot().unwrap_err(), DriveError::NoRenderer);
-    for rendered in [1, 2] { common::step_until_drawn(&mut game[rendered])?; }
-    let (menu, round) = (game[1].shot()?, game[2].shot()?);
+    assert_eq!(game.driver(0).shot().unwrap_err(), DriveError::NoRenderer);
+    for rendered in [1, 2] { common::step_until_drawn(&mut game.driver(rendered))?; }
+    let menu = game.driver(1).shot()?;
+    let round = game.driver(2).shot()?;
     assert_eq!((menu.width(), menu.height()), (1280, 720));
     assert_ne!(menu.data, round.data, "each rendered driver shows its own game");
     Ok(())
@@ -152,6 +153,79 @@ fn each_driver_of_a_lockstep_writes_its_own_report() -> Result<(), DriveError> {
         assert_eq!(report["summary"]["frames"], 4);
         let calls: Vec<&str> = report["calls"].as_array().unwrap().iter().map(|c| c["call"].as_str().unwrap()).collect();
         assert_eq!(calls, ["lockstep step(4)"]);
+    }
+    Ok(())
+}
+
+/// Pins actions on one driver of a lockstep (#17): every frame the driver steps for an
+/// action steps every driver, in lockstep order, so a client's step runs after the
+/// server's frame and before the next client's.
+#[test]
+fn a_lent_driver_steps_every_driver_in_order() -> Result<(), DriveError> {
+    let address = free_udp_address()?;
+    let order = RunOrder::default();
+    let mut game = Lockstep::new([server(address, order.clone())?, client("a", address, order.clone())?, client("b", address, order.clone())?]);
+    game.driver(1).step(2)?;
+    let ran = order.0.lock().unwrap().clone();
+    let expected: Vec<(String, u32)> = (1..=2).flat_map(|f| ["server", "a", "b"].map(|n| (n.to_string(), f))).collect();
+    assert_eq!(ran, expected);
+    Ok(())
+}
+
+/// Pins a click on one rendered driver (#17): its three steps advance the others three
+/// frames too, so the lockstep stays in step.
+#[test]
+fn a_click_on_one_driver_steps_the_lockstep() -> Result<(), DriveError> {
+    let address = free_udp_address()?;
+    let order = RunOrder::default();
+    let meadow = || Driver::new(meadow::app(headless(DefaultPlugins.build())));
+    let mut game = Lockstep::new([server(address, order)?, meadow()?, meadow()?]);
+    game.step(2)?;
+    game.driver(1).click(Select::id("play"))?;
+    assert_eq!([0, 1, 2].map(|i| game[i].frame()), [5, 5, 5]);
+    Ok(())
+}
+
+/// Pins the reports of a lent driver's peers (#17): they record the span as one call
+/// named after the lent driver, and the lent driver records its own calls.
+#[test]
+fn a_lent_drivers_peers_record_one_call() -> Result<(), DriveError> {
+    let address = free_udp_address()?;
+    let order = RunOrder::default();
+    let mut game = Lockstep::new([server(address, order.clone())?, client("a", address, order)?]);
+    {
+        let mut client = game.driver(1);
+        client.step(1)?;
+        client.step(2)?;
+    }
+    let folders: Vec<_> = (0..2).map(|i| game[i].out().to_path_buf()).collect();
+    drop(game);
+    let calls = |folder: &std::path::Path| -> Vec<String> {
+        let report: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(folder.join("report.json")).unwrap()).unwrap();
+        report["calls"].as_array().unwrap().iter().map(|c| c["call"].as_str().unwrap().to_string()).collect()
+    };
+    assert_eq!(calls(&folders[0]), ["lockstep driver(1)"]);
+    assert_eq!(calls(&folders[1]), ["step(1)", "step(2)"]);
+    Ok(())
+}
+
+/// Pins a failed step during a loan (#17): the server exits on its second frame, so the
+/// lent client's call fails, and the peers' call for the loan fails with the same error.
+#[test]
+fn a_failed_step_fails_the_loan_in_every_report() -> Result<(), DriveError> {
+    let order = RunOrder::default();
+    let mut server = render_less("server", order.clone());
+    server.add_systems(Update, (note_frame, |me: Res<AppFrames>, mut exit: MessageWriter<AppExit>| {
+        if me.frame == 2 { exit.write(AppExit::Success); }
+    }).chain());
+    let mut game = Lockstep::new([Driver::new(server)?, Driver::new(render_less("a", order))?]);
+    let error = game.driver(1).step(3).unwrap_err();
+    assert_eq!(error, DriveError::AppExited { frame: 2, code: 0 });
+    let folders: Vec<_> = (0..2).map(|i| game[i].out().to_path_buf()).collect();
+    drop(game);
+    for folder in folders {
+        let report: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(folder.join("report.json")).unwrap()).unwrap();
+        assert_eq!(report["calls"][0]["error"], error.to_string());
     }
     Ok(())
 }
