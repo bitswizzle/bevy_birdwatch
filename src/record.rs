@@ -75,7 +75,7 @@ impl Driver {
     /// Keeps the frame a recording step rendered, from the shot `requested` before it.
     pub(crate) fn keep_frame(&mut self, requested: Entity) -> Result<(), DriveError> {
         let mut frame = shot::receive(&mut self.app, requested)?;
-        if shot::frame_incomplete(&self.app) { frame = shot::take(&mut self.app)?; }
+        if shot::frame_incomplete(&self.app) { frame = shot::retake(&mut self.app)?; }
         let Some(recording) = self.recording.as_mut() else { return Ok(()) };
         recording.push(&frame)
     }
