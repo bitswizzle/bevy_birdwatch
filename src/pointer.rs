@@ -8,10 +8,10 @@ use bevy::{
     input::{
         mouse::{MouseScrollUnit, MouseWheel},
         touch::TouchPhase,
+        ButtonState,
     },
     picking::pointer::{Location, PointerAction, PointerButton, PointerId, PointerInput},
     prelude::*,
-    window::PrimaryWindow,
 };
 
 use crate::{headless::OffscreenTarget, select, DriveError, Driver, Select};
@@ -60,7 +60,8 @@ const DRAG_MOVES: u32 = 4;
 impl Driver {
     /// Clicks the one entity `selector` matches: moves the pointer there, presses, and
     /// releases the primary button, one step apart, taking three steps. A UI node is
-    /// clicked at its centre, and a world entity where its camera shows it.
+    /// clicked at its centre, and a world entity where its camera shows it. The press and
+    /// release also reach Bevy's mouse input as the left button, as a real mouse's do.
     ///
     /// Fails when the selector matches no entity or several, when that entity is not on
     /// screen, or when the app was not built with [`crate::headless`].
@@ -74,7 +75,7 @@ impl Driver {
     }
 
     /// Clicks at `position`, in logical pixels from the top left, as [`Driver::click`]
-    /// does, taking three steps. Fails when the app was not built with
+    /// does, left button included, taking three steps. Fails when the app was not built with
     /// [`crate::headless`].
     pub fn click_at(&mut self, position: Vec2) -> Result<&mut Self, DriveError> {
         let point = Point::At(position);
@@ -87,7 +88,8 @@ impl Driver {
 
     /// Presses the primary button at `from`, moves to `to` over four steps, and releases
     /// there, taking seven steps in all, so Bevy's drag and drop events fire: drag start,
-    /// drag, and a drop on whatever is under the pointer at the release.
+    /// drag, and a drop on whatever is under the pointer at the release. Bevy's mouse input
+    /// sees the left button held from the press to the release.
     ///
     /// Fails as [`Driver::click`] does, for either point.
     pub fn drag(&mut self, from: impl Into<Point>, to: impl Into<Point>) -> Result<&mut Self, DriveError> {
@@ -116,10 +118,8 @@ impl Driver {
             // Bevy's pointer input turns only window events into pointer input, so this
             // wheel message reaches games that read the mouse wheel without scrolling
             // twice through picking.
-            let world = driver.app.world_mut();
-            if let Some(window) = world.query_filtered::<Entity, With<PrimaryWindow>>().iter(world).next() {
-                world.write_message(MouseWheel { unit: MouseScrollUnit::Pixel, x: delta.x, y: delta.y, window, phase: TouchPhase::Moved });
-            }
+            let window = driver.input_window();
+            driver.app.world_mut().write_message(MouseWheel { unit: MouseScrollUnit::Pixel, x: delta.x, y: delta.y, window, phase: TouchPhase::Moved });
             driver.step_frames(1)
         })?;
         Ok(self)
@@ -159,12 +159,39 @@ impl Driver {
         self.step_frames(1)
     }
 
-    /// Sends one pointer message for the mouse, at `position` on the offscreen image.
+    /// Sends one pointer message for the mouse, at `position` on the offscreen image, and
+    /// keeps the position as where the pointer is. A press or release of the primary
+    /// button also reaches Bevy's mouse input, as it does under a real mouse.
     fn pointer(&mut self, position: Vec2, action: PointerAction) -> Result<(), DriveError> {
+        self.pointer_at = Some(position);
+        match action {
+            PointerAction::Press(PointerButton::Primary) => self.send_mouse_button(MouseButton::Left, ButtonState::Pressed),
+            PointerAction::Release(PointerButton::Primary) => self.send_mouse_button(MouseButton::Left, ButtonState::Released),
+            action => self.pick(position, action),
+        }
+    }
+
+    /// Picking's side of a mouse button change: a press or release at the pointer, if a
+    /// pointer action has placed it. Bevy's picking knows the primary, secondary, and
+    /// middle buttons, so other buttons reach only Bevy's mouse input.
+    pub(crate) fn pick_button(&mut self, button: MouseButton, state: ButtonState) -> Result<(), DriveError> {
+        let picked = match button {
+            MouseButton::Left => PointerButton::Primary,
+            MouseButton::Right => PointerButton::Secondary,
+            MouseButton::Middle => PointerButton::Middle,
+            _ => return Ok(()),
+        };
+        let Some(at) = self.pointer_at else { return Ok(()) };
+        self.pick(at, if state == ButtonState::Pressed { PointerAction::Press(picked) } else { PointerAction::Release(picked) })
+    }
+
+    /// Sends one message to picking for the mouse pointer, at `position` on the offscreen
+    /// image.
+    fn pick(&mut self, position: Vec2, action: PointerAction) -> Result<(), DriveError> {
+        let window = self.input_window();
         let world = self.app.world_mut();
         let target = world.get_resource::<OffscreenTarget>().ok_or(DriveError::NotHeadless)?.render_target();
-        let window = world.query_filtered::<Entity, With<PrimaryWindow>>().iter(world).next();
-        let target = target.normalize(window).ok_or(DriveError::NotHeadless)?;
+        let target = target.normalize(Some(window)).ok_or(DriveError::NotHeadless)?;
         world.write_message(PointerInput { pointer_id: PointerId::Mouse, location: Location { target, position }, action });
         Ok(())
     }

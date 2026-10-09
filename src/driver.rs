@@ -35,6 +35,9 @@ pub struct Driver {
     pub(crate) frame_time: Duration,
     /// The recording running, if any.
     pub(crate) recording: Option<crate::record::Recording>,
+    /// Where the pointer is, in logical pixels, once a pointer action has placed it.
+    #[cfg(feature = "picking")]
+    pub(crate) pointer_at: Option<Vec2>,
     /// Each probe's value as last read, to record only changes.
     pub(crate) probe_readings: crate::probe::ProbeReadings,
 }
@@ -98,7 +101,7 @@ impl DriverBuilder {
             let startup = real.startup();
             real.update_with_instant(startup);
         }
-        let mut driver = Driver { app, frame: 0, out, report, depth: 0, watchdog, frame_time: self.frame_time, recording: None, probe_readings: default() };
+        let mut driver = Driver { app, frame: 0, out, report, depth: 0, watchdog, frame_time: self.frame_time, recording: None, #[cfg(feature = "picking")] pointer_at: None, probe_readings: default() };
         driver.read_probes();
         Ok(driver)
     }

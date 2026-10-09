@@ -26,7 +26,7 @@ fn player_x(bw: &mut Driver) -> f32 {
 fn holding_a_key_moves_the_player() -> Result<(), DriveError> {
     let mut bw = playing()?;
     let before = bw.frame();
-    bw.hold(KeyCode::KeyD, 30)?;
+    bw.keyboard().hold(KeyCode::KeyD, 30)?;
     assert_eq!(bw.frame() - before, 30);
     assert_eq!(player_x(&mut bw), SPEED / 2.0);
     // The release reaches the game on the next step, and the player stops.
@@ -39,7 +39,7 @@ fn holding_a_key_moves_the_player() -> Result<(), DriveError> {
 #[test]
 fn escape_returns_to_the_menu() -> Result<(), DriveError> {
     let mut bw = playing()?;
-    bw.press(KeyCode::Escape)?.step(1)?.release(KeyCode::Escape)?.step(1)?;
+    bw.keyboard().press(KeyCode::Escape)?.step(1)?.keyboard().release(KeyCode::Escape)?.step(1)?;
     assert_eq!(*bw.world().resource::<State<Screen>>().get(), Screen::Menu);
     Ok(())
 }
@@ -53,7 +53,7 @@ fn typing_fills_a_focused_text_field() -> Result<(), DriveError> {
     bw.click(Select::id("journal"))?.step(2)?;
     bw.click(Select::id("journal-name"))?.step(1)?;
     let before = bw.frame();
-    bw.type_text("Wren 2")?;
+    bw.keyboard().type_text("Wren 2")?;
     assert_eq!(bw.frame() - before, 6, "one step per character");
     bw.step(1)?;
     let field = bw.find(Select::id("journal-name"))?;
@@ -100,15 +100,81 @@ fn input_calls_appear_in_the_report() -> Result<(), DriveError> {
     let mut bw = playing()?;
     let out = bw.out().to_path_buf();
     // `playing` took two steps, the hold takes three, and the connection one.
-    bw.hold(KeyCode::KeyW, 3)?;
+    bw.keyboard().hold(KeyCode::KeyW, 3)?;
     let pad = bw.connect_gamepad()?;
     bw.gamepad(pad).set_axis(GamepadAxis::LeftStickY, -0.5)?;
     drop(bw);
     let report: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(out.join("report.json")).unwrap()).unwrap();
     let calls: Vec<(String, u64)> = report["calls"].as_array().unwrap().iter().map(|c| (c["call"].as_str().unwrap().to_string(), c["frame"].as_u64().unwrap())).collect();
     let pad_name = format!("{}", pad.entity());
-    assert!(calls.contains(&("hold(KeyW, 3)".to_string(), 2)), "{calls:?}");
+    assert!(calls.contains(&("keyboard().hold(KeyW, 3)".to_string(), 2)), "{calls:?}");
     assert!(calls.contains(&("connect_gamepad()".to_string(), 5)), "{calls:?}");
     assert!(calls.contains(&(format!("gamepad({pad_name}).set_axis(LeftStickY, -0.5)"), 6)), "{calls:?}");
+    Ok(())
+}
+
+/// Every left-button press and release Bevy's mouse input saw, with the frame it saw it on.
+#[derive(Resource, Default)]
+struct MouseLog(Vec<(&'static str, u32)>);
+
+/// Meadow with a system that logs `ButtonInput<MouseButton>` each frame.
+fn logging_mouse() -> Result<Driver, DriveError> {
+    let mut app = meadow::app(headless(DefaultPlugins.build()));
+    app.init_resource::<MouseLog>().add_systems(Update, |buttons: Res<ButtonInput<MouseButton>>, mut log: ResMut<MouseLog>, mut frame: Local<u32>| {
+        *frame += 1;
+        for (button, down, up) in [(MouseButton::Left, "left down", "left up"), (MouseButton::Right, "right down", "right up")] {
+            if buttons.just_pressed(button) { log.0.push((down, *frame)); }
+            if buttons.just_released(button) { log.0.push((up, *frame)); }
+        }
+    });
+    Driver::new(app)
+}
+
+/// Pins #9: a click presses and releases the left button in Bevy's mouse input as a real
+/// mouse would, one step apart. Picking still sees one click per click, which the journal
+/// test's counters in `pointer.rs` pin.
+#[test]
+fn a_click_presses_the_mouse_button() -> Result<(), DriveError> {
+    let mut bw = logging_mouse()?;
+    bw.step(2)?;
+    bw.click(Select::id("play"))?;
+    bw.step(1)?;
+    assert_eq!(bw.world().resource::<MouseLog>().0, [("left down", 4), ("left up", 5)]);
+    assert_eq!(*bw.world().resource::<State<Screen>>().get(), Screen::Playing);
+    Ok(())
+}
+
+/// Pins the mouse handle: a held button stays down for exactly the steps asked, and the
+/// release reaches the game on the step after, as a held key does.
+#[test]
+fn the_mouse_holds_a_button_for_its_steps() -> Result<(), DriveError> {
+    let mut bw = logging_mouse()?;
+    bw.step(2)?;
+    let before = bw.frame();
+    bw.mouse().hold(MouseButton::Right, 10)?;
+    assert_eq!(bw.frame() - before, 10);
+    bw.step(1)?;
+    assert_eq!(bw.world().resource::<MouseLog>().0, [("right down", 3), ("right up", 13)]);
+    bw.mouse().press(MouseButton::Right)?.step(1)?.mouse().release(MouseButton::Right)?.step(1)?;
+    assert_eq!(bw.world().resource::<MouseLog>().0[2..], [("right down", 14), ("right up", 15)]);
+    let out = bw.out().to_path_buf();
+    drop(bw);
+    let report = std::fs::read_to_string(out.join("report.json")).unwrap();
+    assert!(report.contains("\"mouse().hold(Right, 10)\""), "the report names the call after its handle");
+    Ok(())
+}
+
+/// Pins drags in Bevy's mouse input: the left button is down from the drag's press to its
+/// release, five steps later, as `drag` presses, moves four times, and releases.
+#[test]
+fn a_drag_holds_the_left_button() -> Result<(), DriveError> {
+    let mut bw = logging_mouse()?;
+    bw.step(2)?;
+    bw.click(Select::id("journal"))?.step(2)?;
+    let before = bw.world().resource::<MouseLog>().0.len();
+    bw.drag(Select::id("feather"), Select::id("basket"))?.step(1)?;
+    let log = &bw.world().resource::<MouseLog>().0[before..];
+    let [("left down", down), ("left up", up)] = log[..] else { panic!("not one press and one release: {log:?}") };
+    assert_eq!(up - down, 5);
     Ok(())
 }

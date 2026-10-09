@@ -21,40 +21,69 @@ struct KeyStroke {
     text: Option<String>,
 }
 
+/// The keyboard of a driven run, borrowed from its driver for a call or a chain of calls:
+/// `bw.keyboard().press(KeyCode::Escape)?.step(1)?`. Each method returns the driver, since
+/// the handle holds it only as long as the call. A key change reaches the game on the
+/// next step.
+pub struct Keyboard<'a> {
+    driver: &'a mut Driver,
+}
+
 impl Driver {
-    /// Presses `key`. The game sees it from the next step on, until [`Driver::release`].
-    /// It never fails, and returns a `Result` so calls chain with `?` like the rest.
-    pub fn press(&mut self, key: KeyCode) -> Result<&mut Self, DriveError> {
-        self.call(|| format!("press({key:?})"), |driver| {
+    /// The keyboard, to press, hold, and type keys.
+    pub fn keyboard(&mut self) -> Keyboard<'_> {
+        Keyboard { driver: self }
+    }
+
+    /// The window input comes from. Input focus bubbles keys up to the window that sent
+    /// them. An app without a window, such as a server, has no focus to route through, so
+    /// any entity does.
+    pub(crate) fn input_window(&mut self) -> Entity {
+        let world = self.app.world_mut();
+        world.query_filtered::<Entity, With<PrimaryWindow>>().iter(world).next().unwrap_or(Entity::PLACEHOLDER)
+    }
+
+    /// Sends one key change. A press carries the key's text, and a release none.
+    fn send_key(&mut self, stroke: &KeyStroke, state: ButtonState) {
+        let window = self.input_window();
+        let text = stroke.text.clone().filter(|_| state == ButtonState::Pressed).map(key_text);
+        self.app.world_mut().write_message(KeyboardInput { key_code: stroke.code, logical_key: stroke.logical.clone(), state, text, repeat: false, window });
+    }
+}
+
+impl<'a> Keyboard<'a> {
+    /// Presses `key`, which stays down until [`Keyboard::release`]. It never fails, and
+    /// returns a `Result` so calls chain with `?` like the rest.
+    pub fn press(self, key: KeyCode) -> Result<&'a mut Driver, DriveError> {
+        self.driver.call(|| format!("keyboard().press({key:?})"), |driver| {
             driver.send_key(&stroke_of(key), ButtonState::Pressed);
             Ok(())
         })?;
-        Ok(self)
+        Ok(self.driver)
     }
 
-    /// Releases `key`. The game sees it on the next step. It never fails, as
-    /// [`Driver::press`].
-    pub fn release(&mut self, key: KeyCode) -> Result<&mut Self, DriveError> {
-        self.call(|| format!("release({key:?})"), |driver| {
+    /// Releases `key`. It never fails, as [`Keyboard::press`].
+    pub fn release(self, key: KeyCode) -> Result<&'a mut Driver, DriveError> {
+        self.driver.call(|| format!("keyboard().release({key:?})"), |driver| {
             driver.send_key(&stroke_of(key), ButtonState::Released);
             Ok(())
         })?;
-        Ok(self)
+        Ok(self.driver)
     }
 
     /// Holds `key` down for exactly `steps` steps and takes them. The release reaches the
     /// game on the step after, so a key held for 30 steps moves a game that reads it 30
     /// frames' worth. Fails, with the key still down, when a step fails as [`Driver::step`]
     /// can.
-    pub fn hold(&mut self, key: KeyCode, steps: u32) -> Result<&mut Self, DriveError> {
-        self.call(|| format!("hold({key:?}, {steps})"), |driver| {
+    pub fn hold(self, key: KeyCode, steps: u32) -> Result<&'a mut Driver, DriveError> {
+        self.driver.call(|| format!("keyboard().hold({key:?}, {steps})"), |driver| {
             let stroke = stroke_of(key);
             driver.send_key(&stroke, ButtonState::Pressed);
             driver.step_frames(steps)?;
             driver.send_key(&stroke, ButtonState::Released);
             Ok(())
         })?;
-        Ok(self)
+        Ok(self.driver)
     }
 
     /// Types `text`, one character per step, each pressed and released with the
@@ -63,8 +92,8 @@ impl Driver {
     /// Enter, and a tab Tab. An uppercase letter comes without a Shift press, so a game
     /// that reads Shift from `ButtonInput<KeyCode>` does not see it. Fails when a step
     /// fails as [`Driver::step`] can.
-    pub fn type_text(&mut self, text: &str) -> Result<&mut Self, DriveError> {
-        self.call(|| format!("type_text({text:?})"), |driver| {
+    pub fn type_text(self, text: &str) -> Result<&'a mut Driver, DriveError> {
+        self.driver.call(|| format!("keyboard().type_text({text:?})"), |driver| {
             for c in text.chars() {
                 let stroke = stroke_typing(c);
                 driver.send_key(&stroke, ButtonState::Pressed);
@@ -73,17 +102,7 @@ impl Driver {
             }
             Ok(())
         })?;
-        Ok(self)
-    }
-
-    /// Sends one key change. A press carries the key's text, and a release none.
-    fn send_key(&mut self, stroke: &KeyStroke, state: ButtonState) {
-        let world = self.app.world_mut();
-        // Input focus bubbles keys up to the window that sent them. An app without a
-        // window, such as a server, has no focus to route through, so any entity does.
-        let window = world.query_filtered::<Entity, With<PrimaryWindow>>().iter(world).next().unwrap_or(Entity::PLACEHOLDER);
-        let text = stroke.text.clone().filter(|_| state == ButtonState::Pressed).map(key_text);
-        world.write_message(KeyboardInput { key_code: stroke.code, logical_key: stroke.logical.clone(), state, text, repeat: false, window });
+        Ok(self.driver)
     }
 }
 
