@@ -32,6 +32,10 @@ _Avoid_: video, clip, burst
 A label a game puts on an entity so drivers can find it, without the label having to be visible or unique.
 _Avoid_: tag, ring, marker
 
+**Device handle**:
+A driver's keyboard, mouse, or gamepad, borrowed for a call, through which raw input reaches the game.
+_Avoid_: device, input proxy
+
 **Selector**:
 A description of which entities an action targets, by test id, name, visible text, component, or position in a subtree.
 _Avoid_: query, target, locator

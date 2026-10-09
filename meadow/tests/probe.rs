@@ -29,7 +29,7 @@ fn probe_changes_are_recorded_on_their_frame() -> Result<(), DriveError> {
     bw.click(Select::id("play"))?;
     bw.step_until(5, |world| *world.resource::<State<Screen>>().get() == Screen::Playing)?;
     let playing_from = bw.frame();
-    bw.press(KeyCode::KeyD)?;
+    bw.keyboard().press(KeyCode::KeyD)?;
     bw.step_until(60, |world| world.resource::<meadow::Score>().seeds == 1)?;
     let seed_at = bw.frame();
     drop(bw);

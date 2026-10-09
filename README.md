@@ -115,22 +115,30 @@ both picking, as `Pointer<Scroll>`, and Bevy's mouse input, as a `MouseWheel` me
 Bevy's UI does not scroll on wheel input by itself, so the game's handling decides what
 moves.
 
-## Keyboard and gamepads
+## Keyboard, mouse, and gamepads
+
+Raw device input goes through device handles. Each handle's methods return the driver, so
+steps chain after them.
+
+```rust
+bw.keyboard().press(KeyCode::Escape)?.step(1)?.keyboard().release(KeyCode::Escape)?;
+bw.keyboard().hold(KeyCode::KeyD, 30)?;   // down for exactly 30 steps
+bw.keyboard().type_text("Wren")?;         // one step per character, into the focused text field
+bw.mouse().hold(MouseButton::Left, 30)?;  // where the pointer is
+```
 
 Keys arrive as Bevy's own `KeyboardInput` messages, so `ButtonInput<KeyCode>`,
 `ButtonInput<Key>`, input focus, and text fields see them as they would from a keyboard.
-
-```rust
-bw.press(KeyCode::Escape)?.step(1)?.release(KeyCode::Escape)?;
-bw.hold(KeyCode::KeyD, 30)?;   // down for exactly 30 steps
-bw.type_text("Wren")?;         // one step per character, into the focused text field
-```
-
 `hold(key, n)` takes `n` steps, and the release reaches the game on the step after.
 `type_text` sends each character with its text, which Bevy's `EditableText` needs. Letters
 and digits carry their keys, a space the space bar, a newline Enter, and a tab Tab. An
 uppercase letter comes without a Shift press. Keys need no window, so a server app takes
 them too.
+
+Mouse buttons arrive as Bevy's own `MouseButtonInput` messages, so
+`ButtonInput<MouseButton>` sees them. Clicks and drags press the left button there too, as
+a real mouse does. With the `picking` feature, the mouse handle's buttons also reach
+picking at the pointer, once a pointer action has placed it.
 
 Gamepads are virtual. Games see them as ordinary Bevy gamepads, while `headless` keeps
 gamepads plugged into the machine out:
@@ -149,7 +157,7 @@ zone settings.
 
 ```rust
 bw.start_recording("walk")?;
-bw.hold(KeyCode::KeyD, 60)?;
+bw.keyboard().hold(KeyCode::KeyD, 60)?;
 let files = bw.stop_recording()?;   // walk.png, and walk.mp4 with the `av1` feature
 ```
 

@@ -47,7 +47,7 @@ fn a_recording_keeps_every_step_s_frame() -> Result<(), DriveError> {
     let mut bw = playing()?;
     common::step_until_drawn(&mut bw)?;
     bw.start_recording("walk")?;
-    bw.press(KeyCode::KeyD)?;
+    bw.keyboard().press(KeyCode::KeyD)?;
     bw.step(10)?;
     let tenth = bw.shot()?;
     bw.step(50)?;
@@ -126,7 +126,7 @@ fn recording_misuse_and_drops() -> Result<(), DriveError> {
 fn a_recording_also_writes_av1_video() -> Result<(), DriveError> {
     let mut bw = playing()?;
     bw.start_recording("flight")?;
-    bw.hold(KeyCode::KeyW, 60)?;
+    bw.keyboard().hold(KeyCode::KeyW, 60)?;
     let files = bw.stop_recording()?;
     let mp4 = files.iter().find(|f| f.extension().is_some_and(|e| e == "mp4")).expect("an MP4");
     let probed = probe(mp4);

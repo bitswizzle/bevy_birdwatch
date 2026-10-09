@@ -13,6 +13,7 @@ mod gamepad;
 mod headless;
 mod input;
 mod lockstep;
+mod mouse;
 mod net;
 mod out;
 #[cfg(feature = "picking")]
@@ -27,6 +28,8 @@ mod watchdog;
 pub use driver::{Driver, DriverBuilder};
 pub use error::DriveError;
 pub use headless::headless;
+pub use input::Keyboard;
+pub use mouse::Mouse;
 pub use lockstep::Lockstep;
 pub use net::free_udp_address;
 #[cfg(feature = "gamepad")]
