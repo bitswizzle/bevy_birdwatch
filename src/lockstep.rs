@@ -3,7 +3,7 @@
 
 use std::ops::{Deref, DerefMut, Index};
 
-use crate::{driver::step_until, DriveError, Driver};
+use crate::{driver::step_until, DriveError, Driver, Link};
 
 /// Several drivers stepped together: each step advances every driver one frame, in the
 /// order they were given, so a server given first runs each frame before its clients do.
@@ -15,14 +15,25 @@ use crate::{driver::step_until, DriveError, Driver};
 /// their game time differently per lockstep step. Each keeps its own folder and report,
 /// and records a lockstep's steps as one call, such as `lockstep step(4)`, failed in
 /// every report when one driver's step failed.
+///
+/// A lockstep pumps its [`Link`]s at the start of each frame and after every driver's
+/// step, so the network conditions they simulate count in its frames.
 pub struct Lockstep {
     drivers: Vec<Driver>,
+    links: Vec<Link>,
 }
 
 impl Lockstep {
     /// Groups `drivers` to step together, in the order given. Nothing steps yet.
     pub fn new(drivers: impl IntoIterator<Item = Driver>) -> Self {
-        Self { drivers: drivers.into_iter().collect() }
+        Self { drivers: drivers.into_iter().collect(), links: Vec::new() }
+    }
+
+    /// Adds `link` for the lockstep to pump with every frame. Clients reach the server
+    /// through it by connecting to its [`Link::address`].
+    pub fn with_link(mut self, link: Link) -> Self {
+        self.links.push(link);
+        self
     }
 
     /// How many drivers step together.
@@ -39,8 +50,8 @@ impl Lockstep {
     /// Fails as [`Driver::step`] does for the first driver whose step fails, which leaves
     /// the drivers after it one frame behind.
     pub fn step(&mut self, n: u32) -> Result<&mut Self, DriveError> {
-        self.as_one_call(|| format!("lockstep step({n})"), |drivers| {
-            for _ in 0..n { step_each(drivers)?; }
+        self.as_one_call(|| format!("lockstep step({n})"), |lockstep| {
+            for _ in 0..n { lockstep.step_frame()?; }
             Ok(())
         })?;
         Ok(self)
@@ -51,7 +62,7 @@ impl Lockstep {
     /// without stepping them, so the lockstep stays in step. Fails after `max_frames`
     /// steps without it holding, and when a step fails as [`Lockstep::step`] can.
     pub fn step_until(&mut self, max_frames: u32, mut condition: impl FnMut(&[Driver]) -> bool) -> Result<u32, DriveError> {
-        self.as_one_call(|| format!("lockstep step_until({max_frames})"), |drivers| step_until(drivers, max_frames, |drivers| condition(drivers), step_each))
+        self.as_one_call(|| format!("lockstep step_until({max_frames})"), |lockstep| step_until(lockstep, max_frames, |lockstep| condition(&lockstep.drivers), Lockstep::step_frame))
     }
 
     /// Lends out driver `index`, so any call on it keeps the lockstep in step: each frame
@@ -66,16 +77,23 @@ impl Lockstep {
         let after = self.drivers.split_off(index + 1);
         let mut driver = self.drivers.pop().expect("the index is in range");
         let before = std::mem::take(&mut self.drivers);
-        let mut peers = Peers { before, after, failed: None };
+        let links = std::mem::take(&mut self.links);
+        let mut peers = Peers { before, after, links, failed: None };
         for peer in peers.iter_mut() { peer.begin_call(|| format!("lockstep driver({index})")); }
         driver.peers = Some(peers);
         LockstepDriver { lockstep: self, driver: Some(driver) }
     }
 
+    /// One frame of every driver, in order, with the links pumped around them.
+    fn step_frame(&mut self) -> Result<(), DriveError> {
+        begin_frame(&mut self.links);
+        step_each(&mut self.drivers, &mut self.links)
+    }
+
     /// Runs `body` as one call in every driver's report.
-    fn as_one_call<T>(&mut self, name: impl Fn() -> String, body: impl FnOnce(&mut [Driver]) -> Result<T, DriveError>) -> Result<T, DriveError> {
+    fn as_one_call<T>(&mut self, name: impl Fn() -> String, body: impl FnOnce(&mut Self) -> Result<T, DriveError>) -> Result<T, DriveError> {
         for driver in &mut self.drivers { driver.begin_call(&name); }
-        let result = body(&mut self.drivers);
+        let result = body(self);
         for driver in &mut self.drivers { driver.end_call(result.as_ref().err()); }
         result
     }
@@ -112,10 +130,11 @@ impl Drop for LockstepDriver<'_> {
         let Some(mut peers) = driver.peers.take() else { return };
         let failed = peers.failed.take();
         for peer in peers.iter_mut() { peer.end_call(failed.as_ref()); }
-        let Peers { mut before, after, .. } = peers;
+        let Peers { mut before, after, links, .. } = peers;
         before.push(driver);
         before.extend(after);
         self.lockstep.drivers = before;
+        self.lockstep.links = links;
     }
 }
 
@@ -123,6 +142,7 @@ impl Drop for LockstepDriver<'_> {
 pub(crate) struct Peers {
     before: Vec<Driver>,
     after: Vec<Driver>,
+    links: Vec<Link>,
     /// The first step that failed during the loan, which fails the loan's call in the
     /// peers' reports, as a failed step fails [`Lockstep::step`] in every report.
     failed: Option<DriveError>,
@@ -130,9 +150,13 @@ pub(crate) struct Peers {
 
 impl Peers {
     /// Steps the drivers before `lent`, `lent` itself, and the drivers after it, one
-    /// frame each.
+    /// frame each, with the links pumped around them.
     pub(crate) fn step_around(&mut self, lent: &mut Driver) -> Result<(), DriveError> {
-        let result = step_each(&mut self.before).and_then(|()| lent.step_frame()).and_then(|()| step_each(&mut self.after));
+        begin_frame(&mut self.links);
+        let result = step_each(&mut self.before, &mut self.links)
+            .and_then(|()| lent.step_frame())
+            .map(|()| pump(&mut self.links))
+            .and_then(|()| step_each(&mut self.after, &mut self.links));
         if let Err(error) = &result { self.failed.get_or_insert_with(|| error.clone()); }
         result
     }
@@ -142,9 +166,25 @@ impl Peers {
     }
 }
 
-/// One frame of every driver, in order.
-fn step_each(drivers: &mut [Driver]) -> Result<(), DriveError> {
-    drivers.iter_mut().try_for_each(|driver| driver.step_frames(1))
+/// One frame of each of `drivers`, in order, pumping `links` after each, so what a driver
+/// sends with no delay reaches the drivers after it in the same frame, as it would
+/// without a link.
+fn step_each(drivers: &mut [Driver], links: &mut [Link]) -> Result<(), DriveError> {
+    drivers.iter_mut().try_for_each(|driver| {
+        driver.step_frames(1)?;
+        pump(links);
+        Ok(())
+    })
+}
+
+/// Starts a lockstep frame on every link.
+fn begin_frame(links: &mut [Link]) {
+    links.iter_mut().for_each(Link::begin_frame);
+}
+
+/// Relays what every link has due.
+fn pump(links: &mut [Link]) {
+    links.iter_mut().for_each(Link::pump);
 }
 
 impl Index<usize> for Lockstep {
