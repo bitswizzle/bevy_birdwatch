@@ -16,6 +16,41 @@ use bevy::{prelude::*, render::render_resource::TextureFormat};
 
 use crate::{error::cannot_write, shot, DriveError, Driver};
 
+/// A file format a recording writes, chosen per driver with
+/// [`crate::DriverBuilder::recording_formats`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum RecordingFormat {
+    /// `<name>.png`, an animated PNG that keeps every pixel exact and opens in browsers,
+    /// but runs to hundreds of MB for some seconds of real game art.
+    AnimatedPng,
+    /// `<name>.mp4`, AV1 video encoded with `rav1e` and muxed with `muxide`, both pure
+    /// Rust: small, but lossy.
+    #[cfg(feature = "av1")]
+    Mp4,
+}
+
+impl RecordingFormat {
+    /// The file extension a recording in this format takes.
+    fn extension(self) -> &'static str {
+        match self {
+            Self::AnimatedPng => "png",
+            #[cfg(feature = "av1")]
+            Self::Mp4 => "mp4",
+        }
+    }
+
+    /// The formats a driver records in unless told otherwise: the animated PNG, which keeps
+    /// exact pixels for checks against shots, and with the `av1` feature the MP4 too.
+    pub(crate) fn defaults() -> Vec<Self> {
+        vec![
+            Self::AnimatedPng,
+            #[cfg(feature = "av1")]
+            Self::Mp4,
+        ]
+    }
+}
+
 /// A recording in progress.
 pub(crate) struct Recording {
     name: String,
@@ -55,18 +90,19 @@ impl Driver {
         Ok(self)
     }
 
-    /// Stops the recording and writes it to [`Driver::out`]: `<name>.png`, an animated PNG
-    /// that plays one frame per frame time, and with the `av1` feature `<name>.mp4`, AV1
-    /// video at the same rate. A shot saved under the same name shares the PNG's path,
-    /// and whichever is written last wins. Returns the written paths, none when no step
-    /// ran, since an animated PNG needs a frame.
+    /// Stops the recording and writes it to [`Driver::out`] in the driver's
+    /// [`RecordingFormat`]s, each playing one frame per frame time: by default
+    /// `<name>.png`, an animated PNG, and with the `av1` feature `<name>.mp4`, AV1 video.
+    /// A shot saved under the same name shares the PNG's path, and whichever is written
+    /// last wins. Returns the written paths, none when no step
+    /// ran, since there is then no frame to write.
     ///
     /// Fails when no recording runs, or when a file cannot be written. The recording ends
     /// either way, and a failed write can leave its scratch file, `.<name>.frames`, behind.
     pub fn stop_recording(&mut self) -> Result<Vec<PathBuf>, DriveError> {
         self.call(|| "stop_recording()".into(), |driver| {
             let recording = driver.recording.take().ok_or(DriveError::NotRecording)?;
-            let files = recording.finish(driver.out(), driver.frame_time)?;
+            let files = recording.finish(driver.out(), driver.frame_time, &driver.recording_formats)?;
             driver.note_files(&files);
             Ok(files)
         })
@@ -84,7 +120,7 @@ impl Driver {
     /// not lost, and lists its files in the report.
     pub(crate) fn finish_recording_on_drop(&mut self) {
         let Some(recording) = self.recording.take() else { return };
-        match recording.finish(self.out(), self.frame_time) {
+        match recording.finish(self.out(), self.frame_time, &self.recording_formats) {
             Ok(files) => self.note_files(&files),
             Err(e) => warn!("cannot write the recording: {e}"),
         }
@@ -110,22 +146,23 @@ impl Recording {
         Ok(())
     }
 
-    /// Writes the recording's files into `out`, removes the scratch file, and returns the
-    /// paths written.
-    fn finish(self, out: &Path, frame_time: Duration) -> Result<Vec<PathBuf>, DriveError> {
+    /// Writes the recording's files into `out` in `formats`, removes the scratch file, and
+    /// returns the paths written.
+    fn finish(self, out: &Path, frame_time: Duration, formats: &[RecordingFormat]) -> Result<Vec<PathBuf>, DriveError> {
         let Self { name, writer, frames } = self;
         drop(writer.into_inner().map_err(|e| cannot_write(&frames.path, e))?);
         let mut files = Vec::new();
         if frames.count > 0 {
             let rate = FrameRate::of(frame_time);
-            let apng = out.join(format!("{name}.png"));
-            write_apng(&frames, rate, &apng).map_err(|e| cannot_write(&apng, e))?;
-            files.push(apng);
-            #[cfg(feature = "av1")]
-            {
-                let mp4 = out.join(format!("{name}.mp4"));
-                av1::write_mp4(&frames, rate, &mp4).map_err(|e| cannot_write(&mp4, e))?;
-                files.push(mp4);
+            for &format in formats {
+                let file = out.join(format!("{name}.{}", format.extension()));
+                let written = match format {
+                    RecordingFormat::AnimatedPng => write_apng(&frames, rate, &file),
+                    #[cfg(feature = "av1")]
+                    RecordingFormat::Mp4 => av1::write_mp4(&frames, rate, &file),
+                };
+                written.map_err(|e| cannot_write(&file, e))?;
+                files.push(file);
             }
         }
         // A scratch file left behind costs disk space in the target directory only, and

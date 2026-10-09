@@ -133,3 +133,29 @@ fn a_recording_also_writes_av1_video() -> Result<(), DriveError> {
     assert!(probed.contains("codec_name=av1") && probed.contains("nb_read_frames=60") && probed.contains("avg_frame_rate=60/1"), "ffprobe: {probed}");
     Ok(())
 }
+
+/// Pins #11's rule that a driver must record in some format: an empty choice fails when
+/// it is built.
+#[test]
+fn a_driver_needs_a_recording_format() {
+    let built = Driver::builder(meadow::app(headless(DefaultPlugins.build()))).recording_formats([]).build();
+    assert_eq!(built.unwrap_err(), DriveError::NoRecordingFormat);
+}
+
+/// Pins #11: a driver set to MP4 only writes the MP4 and no animated PNG, which with real
+/// game art runs to hundreds of MB.
+#[cfg(feature = "av1")]
+#[test]
+fn a_driver_can_record_mp4_only() -> Result<(), DriveError> {
+    use bevy_birdwatch::RecordingFormat;
+    let mut bw = Driver::builder(meadow::app(headless(DefaultPlugins.build()))).recording_formats([RecordingFormat::Mp4]).build()?;
+    bw.step(2)?;
+    bw.start_recording("only")?;
+    bw.step(10)?;
+    let files = bw.stop_recording()?;
+    assert_eq!(files, [bw.out().join("only.mp4")]);
+    assert!(!bw.out().join("only.png").exists());
+    let probed = probe(&files[0]);
+    assert!(probed.contains("codec_name=av1") && probed.contains("nb_read_frames=10"), "ffprobe: {probed}");
+    Ok(())
+}
