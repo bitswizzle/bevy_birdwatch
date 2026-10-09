@@ -3,7 +3,7 @@
 use std::{fs::File, io::BufReader, path::Path};
 
 use bevy::prelude::*;
-use bevy_birdwatch::{headless, DriveError, Driver};
+use bevy_birdwatch::{headless, DriveError, Driver, Lockstep, RecordingFormat};
 
 mod common;
 use meadow::Screen;
@@ -157,5 +157,79 @@ fn a_driver_can_record_mp4_only() -> Result<(), DriveError> {
     assert!(!bw.out().join("only.png").exists());
     let probed = probe(&files[0]);
     assert!(probed.contains("codec_name=av1") && probed.contains("nb_read_frames=10"), "ffprobe: {probed}");
+    Ok(())
+}
+
+/// A lockstep of a render-less server and two rendered meadows, the second playing, so
+/// their views differ, each drawn.
+fn lockstep_of_two_views(formats: &[RecordingFormat]) -> Result<Lockstep, DriveError> {
+    let mut server = App::new();
+    server.add_plugins(MinimalPlugins);
+    let view = || Driver::builder(meadow::app(headless(DefaultPlugins.build()))).recording_formats(formats.iter().copied()).build();
+    let mut game = Lockstep::new([Driver::new(server)?, view()?, view()?]);
+    game.driver(2).world_mut().resource_mut::<NextState<Screen>>().set(Screen::Playing);
+    // A driver that never stepped has no frame to shoot.
+    game.step(3)?;
+    for rendered in [1, 2] { common::step_until_drawn(&mut game.driver(rendered))?; }
+    Ok(game)
+}
+
+/// Pins a lockstep recording (#23): a server without a renderer and two rendered drivers
+/// record ten steps into one animated PNG in the first driver's folder, the two views side
+/// by side with a 2-pixel divider, each half the frame its own driver showed, and no
+/// per-driver files.
+#[test]
+fn a_lockstep_records_its_views_side_by_side() -> Result<(), DriveError> {
+    let mut game = lockstep_of_two_views(&[RecordingFormat::AnimatedPng])?;
+    game.start_recording("match")?;
+    game.step(10)?;
+    let files = game.stop_recording()?;
+    assert_eq!(files, [game[0].out().join("match.png")]);
+    for view in [1, 2] { assert!(!game[view].out().join("match.png").exists(), "view {view} wrote its own file"); }
+    let left = game.driver(1).shot()?;
+    let shots = [left, game.driver(2).shot()?];
+    let (frames, _) = apng_frames(&files[0]);
+    assert_eq!(frames.len(), 10);
+    let last = frames.last().unwrap();
+    assert_eq!(last.len(), 2562 * 720 * 4, "two 1280-pixel views and a 2-pixel divider");
+    assert_ne!(shots[0].data, shots[1].data, "the views differ");
+    for (view, shot) in shots.iter().enumerate() {
+        let shot = shot.data.as_ref().unwrap();
+        for row in 0..720 {
+            let stitched = &last[(row * 2562 + view * 1282) * 4..][..1280 * 4];
+            assert!(stitched == &shot[row * 1280 * 4..][..1280 * 4], "row {row} of view {view} differs from its driver's shot");
+        }
+    }
+    Ok(())
+}
+
+/// Pins a lockstep recording's MP4 (#23): ffprobe reads it as AV1 at the stitched size,
+/// with every step's frame.
+#[cfg(feature = "av1")]
+#[test]
+fn a_lockstep_records_one_mp4() -> Result<(), DriveError> {
+    let mut game = lockstep_of_two_views(&[RecordingFormat::Mp4])?;
+    game.start_recording("match")?;
+    game.step(10)?;
+    let files = game.stop_recording()?;
+    assert_eq!(files, [game[0].out().join("match.mp4")]);
+    let size = std::process::Command::new("ffprobe").args(["-v", "error", "-show_entries", "stream=width,height", "-of", "csv=p=0"]).arg(&files[0]).output().expect("ffprobe");
+    assert_eq!(String::from_utf8_lossy(&size.stdout).trim(), "2562,720");
+    let probed = probe(&files[0]);
+    assert!(probed.contains("codec_name=av1") && probed.contains("nb_read_frames=10"), "ffprobe: {probed}");
+    Ok(())
+}
+
+/// Pins a lockstep dropped while recording (#23): it writes the stitched video before its
+/// drivers drop, so no driver writes one of its own.
+#[test]
+fn a_dropped_lockstep_writes_its_recording() -> Result<(), DriveError> {
+    let mut game = lockstep_of_two_views(&[RecordingFormat::AnimatedPng])?;
+    game.start_recording("dropped")?;
+    game.step(3)?;
+    let folders: Vec<_> = (0..3).map(|i| game[i].out().to_path_buf()).collect();
+    drop(game);
+    assert!(folders[0].join("dropped.png").exists(), "the lockstep wrote no stitched video");
+    for view in [1, 2] { assert!(!folders[view].join("dropped.png").exists(), "view {view} wrote its own file"); }
     Ok(())
 }
