@@ -171,9 +171,18 @@ second by default. A frame that rendered while a render pipeline it needed was c
 is shot again once the pipelines are ready. Frames stream to a scratch file, so long
 recordings do not grow memory. A driver that drops mid-recording still writes it.
 
-The recording is an animated PNG, which keeps every pixel exact and opens in browsers.
+By default the recording is an animated PNG, which keeps every pixel exact and opens in
+browsers.
 The `av1` feature adds AV1 video in an MP4, encoded with `rav1e` and muxed with `muxide`,
-both pure Rust. Recording costs about 2.5 ms per 720p frame, and encoding about a second
+both pure Rust. With real game art the animated PNG runs to hundreds of MB for some
+seconds, so a driver can record MP4 only:
+
+```rust
+let mut bw = Driver::builder(app).recording_formats([RecordingFormat::Mp4]).build()?;
+```
+
+Every recording of that driver then writes only `<name>.mp4`. A driver needs at least one
+format. Recording costs about 2.5 ms per 720p frame, and encoding about a second
 per second of video for each format, once the encoders are optimised.
 
 Unoptimised, AV1 encoding takes seconds per frame. A game that records in its tests sets

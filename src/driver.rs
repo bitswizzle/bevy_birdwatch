@@ -7,6 +7,7 @@ use std::{
 use bevy::{app::PluginsState, prelude::*, time::TimeUpdateStrategy};
 
 use crate::{
+    record::RecordingFormat,
     report::{lock, Call, Report},
     select::{self, Select},
     watchdog::Watchdog,
@@ -35,6 +36,8 @@ pub struct Driver {
     pub(crate) frame_time: Duration,
     /// The recording running, if any.
     pub(crate) recording: Option<crate::record::Recording>,
+    /// The formats every recording of this driver writes.
+    pub(crate) recording_formats: Vec<RecordingFormat>,
     /// Where the pointer is, in logical pixels, once a pointer action has placed it.
     #[cfg(feature = "picking")]
     pub(crate) pointer_at: Option<Vec2>,
@@ -48,6 +51,7 @@ pub struct DriverBuilder {
     frame_time: Duration,
     out: Option<PathBuf>,
     watchdog: Duration,
+    recording_formats: Vec<RecordingFormat>,
 }
 
 impl DriverBuilder {
@@ -74,9 +78,23 @@ impl DriverBuilder {
         self
     }
 
+    /// Sets the formats every recording of the driver writes, in the order given, a
+    /// format named twice written once. Unless set, it is the animated PNG, and with the
+    /// `av1` feature the MP4 too. See [`RecordingFormat`] for what each costs.
+    pub fn recording_formats(mut self, formats: impl IntoIterator<Item = RecordingFormat>) -> Self {
+        self.recording_formats.clear();
+        for format in formats {
+            if !self.recording_formats.contains(&format) { self.recording_formats.push(format); }
+        }
+        self
+    }
+
     /// Readies the app to step and returns its driver. Fails when the output folder
-    /// cannot be created.
+    /// cannot be created, or when no recording format was chosen.
     pub fn build(self) -> Result<Driver, DriveError> {
+        // A driver that recorded in no format would drop every recording without a word,
+        // so the mistake surfaces here instead.
+        if self.recording_formats.is_empty() { return Err(DriveError::NoRecordingFormat); }
         let mut app = self.app;
         let out = self.out.unwrap_or_else(crate::out::default_folder);
         std::fs::create_dir_all(&out).map_err(|e| DriveError::Io(format!("cannot create {}: {e}", out.display())))?;
@@ -101,7 +119,7 @@ impl DriverBuilder {
             let startup = real.startup();
             real.update_with_instant(startup);
         }
-        let mut driver = Driver { app, frame: 0, out, report, depth: 0, watchdog, frame_time: self.frame_time, recording: None, #[cfg(feature = "picking")] pointer_at: None, probe_readings: default() };
+        let mut driver = Driver { app, frame: 0, out, report, depth: 0, watchdog, frame_time: self.frame_time, recording: None, recording_formats: self.recording_formats, #[cfg(feature = "picking")] pointer_at: None, probe_readings: default() };
         driver.read_probes();
         Ok(driver)
     }
@@ -116,7 +134,7 @@ impl Driver {
 
     /// Options for driving `app`. See [`Driver::new`] for what the app must be.
     pub fn builder(app: App) -> DriverBuilder {
-        DriverBuilder { app, frame_time: Duration::from_secs_f64(1.0 / 60.0), out: None, watchdog: Duration::from_secs(60) }
+        DriverBuilder { app, frame_time: Duration::from_secs_f64(1.0 / 60.0), out: None, watchdog: Duration::from_secs(60), recording_formats: RecordingFormat::defaults() }
     }
 
     /// Steps taken so far.
