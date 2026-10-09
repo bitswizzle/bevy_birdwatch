@@ -246,7 +246,9 @@ player falls behind.
 `game.start_recording(name)` records every driver with a renderer from the same frame,
 and `game.stop_recording()` stitches them into one video in the first driver's folder: the
 views side by side for two, in a grid for more, with a thin line between them. A driver
-without a renderer, such as a dedicated server, is left out.
+without a renderer, such as a dedicated server, is left out. Name drivers with
+`Driver::builder(app).name("host")` to label their views: once any driver has a name,
+each view gets a bar above it with its name, drawn in a public-domain 8×8 bitmap font.
 
 `free_udp_address()` returns a loopback address with a port no socket held when it
 returned. Each driver of a lockstep keeps its own folder and report, and records a

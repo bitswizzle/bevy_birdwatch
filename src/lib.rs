@@ -8,6 +8,7 @@
 
 mod driver;
 mod error;
+mod font;
 #[cfg(feature = "gamepad")]
 mod gamepad;
 mod headless;

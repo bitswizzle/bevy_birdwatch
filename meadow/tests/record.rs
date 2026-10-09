@@ -160,13 +160,16 @@ fn a_driver_can_record_mp4_only() -> Result<(), DriveError> {
     Ok(())
 }
 
-/// A lockstep of a render-less server and two rendered meadows, the second playing, so
-/// their views differ, each drawn.
-fn lockstep_of_two_views(formats: &[RecordingFormat]) -> Result<Lockstep, DriveError> {
+/// A lockstep of a render-less server and two rendered meadows named `names`, the second
+/// playing, so their views differ, each drawn.
+fn lockstep_of_two_views(formats: &[RecordingFormat], names: [Option<&str>; 2]) -> Result<Lockstep, DriveError> {
     let mut server = App::new();
     server.add_plugins(MinimalPlugins);
-    let view = || Driver::builder(meadow::app(headless(DefaultPlugins.build()))).recording_formats(formats.iter().copied()).build();
-    let mut game = Lockstep::new([Driver::new(server)?, view()?, view()?]);
+    let view = |name: Option<&str>| {
+        let builder = Driver::builder(meadow::app(headless(DefaultPlugins.build()))).recording_formats(formats.iter().copied());
+        match name { Some(name) => builder.name(name), None => builder }.build()
+    };
+    let mut game = Lockstep::new([Driver::new(server)?, view(names[0])?, view(names[1])?]);
     game.driver(2).world_mut().resource_mut::<NextState<Screen>>().set(Screen::Playing);
     // A driver that never stepped has no frame to shoot.
     game.step(3)?;
@@ -180,7 +183,7 @@ fn lockstep_of_two_views(formats: &[RecordingFormat]) -> Result<Lockstep, DriveE
 /// per-driver files.
 #[test]
 fn a_lockstep_records_its_views_side_by_side() -> Result<(), DriveError> {
-    let mut game = lockstep_of_two_views(&[RecordingFormat::AnimatedPng])?;
+    let mut game = lockstep_of_two_views(&[RecordingFormat::AnimatedPng], [None, None])?;
     game.start_recording("match")?;
     game.step(10)?;
     let files = game.stop_recording()?;
@@ -208,7 +211,7 @@ fn a_lockstep_records_its_views_side_by_side() -> Result<(), DriveError> {
 #[cfg(feature = "av1")]
 #[test]
 fn a_lockstep_records_one_mp4() -> Result<(), DriveError> {
-    let mut game = lockstep_of_two_views(&[RecordingFormat::Mp4])?;
+    let mut game = lockstep_of_two_views(&[RecordingFormat::Mp4], [None, None])?;
     game.start_recording("match")?;
     game.step(10)?;
     let files = game.stop_recording()?;
@@ -224,12 +227,37 @@ fn a_lockstep_records_one_mp4() -> Result<(), DriveError> {
 /// drivers drop, so no driver writes one of its own.
 #[test]
 fn a_dropped_lockstep_writes_its_recording() -> Result<(), DriveError> {
-    let mut game = lockstep_of_two_views(&[RecordingFormat::AnimatedPng])?;
+    let mut game = lockstep_of_two_views(&[RecordingFormat::AnimatedPng], [None, None])?;
     game.start_recording("dropped")?;
     game.step(3)?;
     let folders: Vec<_> = (0..3).map(|i| game[i].out().to_path_buf()).collect();
     drop(game);
     assert!(folders[0].join("dropped.png").exists(), "the lockstep wrote no stitched video");
     for view in [1, 2] { assert!(!folders[view].join("dropped.png").exists(), "view {view} wrote its own file"); }
+    Ok(())
+}
+
+/// Pins labels (#25): drivers named `left` and `right` get a 24-pixel bar above their
+/// views with white text in it, and under its bar each view is its driver's shot.
+#[test]
+fn named_views_get_labels() -> Result<(), DriveError> {
+    let mut game = lockstep_of_two_views(&[RecordingFormat::AnimatedPng], [Some("left"), Some("right")])?;
+    game.start_recording("labelled")?;
+    game.step(3)?;
+    let files = game.stop_recording()?;
+    let left = game.driver(1).shot()?;
+    let shots = [left, game.driver(2).shot()?];
+    let (frames, _) = apng_frames(&files[0]);
+    let last = frames.last().unwrap();
+    assert_eq!(last.len(), 2562 * 744 * 4, "two 1280-pixel views under 24-pixel bars, and a divider");
+    for (view, shot) in shots.iter().enumerate() {
+        let shot = shot.data.as_ref().unwrap();
+        let bar_has_white = (0..24).any(|row| (0..1280).any(|col| last[(row * 2562 + view * 1282 + col) * 4..][..3] == [255, 255, 255]));
+        assert!(bar_has_white, "view {view}'s bar shows no label");
+        for row in 0..720 {
+            let stitched = &last[((row + 24) * 2562 + view * 1282) * 4..][..1280 * 4];
+            assert!(stitched == &shot[row * 1280 * 4..][..1280 * 4], "row {row} of view {view} differs from its driver's shot");
+        }
+    }
     Ok(())
 }

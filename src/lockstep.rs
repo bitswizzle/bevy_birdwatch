@@ -123,7 +123,9 @@ impl Lockstep {
     /// folder, as `<name>` in the formats of the first driver recorded, and returns the
     /// paths written. The views sit in lockstep order in a grid as near square as fits
     /// them, side by side for two, each centred in a cell the size of the largest, with a
-    /// 2-pixel line between cells. The video ends with the shortest view, which only
+    /// 2-pixel line between cells. Once any recorded driver has a
+    /// [name](crate::DriverBuilder::name), each view gets a 24-pixel bar above it with its
+    /// name, or `driver <index>` for a driver without one. The video ends with the shortest view, which only
     /// differs after a failed step. No driver writes a file of its own.
     ///
     /// Fails when no lockstep recording runs, when a driver's recording was stopped on its
@@ -143,7 +145,9 @@ impl Lockstep {
         let parts = parts.into_iter().collect::<Result<Vec<_>, _>>()?;
         let first = &self.drivers[views[0]];
         let (frame_time, formats) = (first.frame_time, first.recording_formats.clone());
-        let files = record::write_stitched(&name, parts, self.drivers[0].out(), frame_time, &formats)?;
+        let named = views.iter().any(|&view| self.drivers[view].name.is_some());
+        let labels: Option<Vec<String>> = named.then(|| views.iter().map(|&view| self.drivers[view].name.clone().unwrap_or_else(|| format!("driver {view}"))).collect());
+        let files = record::write_stitched(&name, parts, labels.as_deref(), self.drivers[0].out(), frame_time, &formats)?;
         self.drivers[0].note_files(&files);
         Ok(files)
     }
