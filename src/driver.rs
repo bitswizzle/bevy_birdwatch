@@ -47,6 +47,8 @@ pub struct Driver {
     pub(crate) peers: Option<crate::lockstep::Peers>,
     /// The wall-clock pace a driver built with [`DriverBuilder::paced`] keeps.
     pace: Option<Pace>,
+    /// The name set with [`DriverBuilder::name`].
+    pub(crate) name: Option<String>,
 }
 
 /// Holds a paced driver's game time to wall time: when the driver's first step started,
@@ -80,6 +82,7 @@ pub struct DriverBuilder {
     watchdog: Duration,
     recording_formats: Vec<RecordingFormat>,
     paced: bool,
+    name: Option<String>,
 }
 
 impl DriverBuilder {
@@ -114,6 +117,14 @@ impl DriverBuilder {
         for format in formats {
             if !self.recording_formats.contains(&format) { self.recording_formats.push(format); }
         }
+        self
+    }
+
+    /// Names the driver, such as `host` or `guest`. A lockstep's stitched recording
+    /// labels each view with its driver's name once any of them has one. The driver's
+    /// folder does not change.
+    pub fn name(mut self, name: impl Into<String>) -> Self {
+        self.name = Some(name.into());
         self
     }
 
@@ -160,7 +171,7 @@ impl DriverBuilder {
             let startup = real.startup();
             real.update_with_instant(startup);
         }
-        let mut driver = Driver { app, frame: 0, out, report, depth: 0, watchdog, frame_time: self.frame_time, recording: None, recording_formats: self.recording_formats, #[cfg(feature = "picking")] pointer_at: None, probe_readings: default(), peers: None, pace: self.paced.then(Pace::default) };
+        let mut driver = Driver { app, frame: 0, out, report, depth: 0, watchdog, frame_time: self.frame_time, recording: None, recording_formats: self.recording_formats, #[cfg(feature = "picking")] pointer_at: None, probe_readings: default(), peers: None, pace: self.paced.then(Pace::default), name: self.name };
         driver.read_probes();
         Ok(driver)
     }
@@ -175,7 +186,7 @@ impl Driver {
 
     /// Options for driving `app`. See [`Driver::new`] for what the app must be.
     pub fn builder(app: App) -> DriverBuilder {
-        DriverBuilder { app, frame_time: Duration::from_secs_f64(1.0 / 60.0), out: None, watchdog: Duration::from_secs(60), recording_formats: RecordingFormat::defaults(), paced: false }
+        DriverBuilder { app, frame_time: Duration::from_secs_f64(1.0 / 60.0), out: None, watchdog: Duration::from_secs(60), recording_formats: RecordingFormat::defaults(), paced: false, name: None }
     }
 
     /// Steps taken so far.
@@ -244,6 +255,11 @@ impl Driver {
     fn take_shot(&mut self) -> Result<Image, DriveError> {
         let app = &mut self.app;
         self.watchdog.watch(|| crate::shot::take(app))
+    }
+
+    /// The name set with [`DriverBuilder::name`], if any.
+    pub fn name(&self) -> Option<&str> {
+        self.name.as_deref()
     }
 
     /// The one entity `selector` matches. Fails listing the candidates when it matches
