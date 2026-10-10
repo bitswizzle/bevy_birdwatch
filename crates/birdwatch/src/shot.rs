@@ -34,7 +34,7 @@ pub(crate) fn take(app: &mut App) -> Result<Image, DriveError> {
     match settle(app) {
         Settled::Complete => {}
         Settled::WaitsForShaders(n) => warn!("{n} render pipelines wait for shaders that load only when the game steps; the shot may miss what they draw, and step_until_drawn steps until they have"),
-        Settled::GaveUp(n) => warn!("{n} render pipelines did not finish compiling; the shot may miss what they draw"),
+        Settled::GaveUp(n) => warn!("{n} render pipelines did not finish compiling; the shot may miss what they draw, and step_until_drawn steps until they have"),
     }
     shoot(app)
 }
@@ -85,13 +85,6 @@ pub(crate) fn receive(app: &mut App, entity: Entity) -> Result<Image, DriveError
 /// when only compiling ones counted.
 pub(crate) fn frame_incomplete(app: &App) -> bool {
     !waiting_pipelines(app).is_empty()
-}
-
-/// Whether some render pipeline the frame `app` last rendered needed waits for shaders,
-/// which only a step can load. Pipelines still compiling do not count, since a shot waits
-/// for them.
-pub(crate) fn waits_for_shaders(app: &App) -> bool {
-    waiting_pipelines(app).iter().any(|(_, compiling)| !compiling)
 }
 
 /// The state of every render pipeline not compiled yet, by id: `true` for one compiling

@@ -103,9 +103,9 @@ fn near(color: [u8; 4], srgb: [f32; 3]) -> bool {
 /// Pins settling: Bevy compiles render pipelines on a task pool and draws without them
 /// meanwhile, and driven frames come in milliseconds, so a shot must wait for them. The
 /// prototype lost every sprite at frame 18 in 2 of 25 runs without it. The first shot
-/// once shaders have loaded already shows every sprite, while pipelines may still compile.
-/// On Metal the clear colour drew before the sprite shaders loaded, so a frame with any
-/// pixel drawn did not mean the shaders had.
+/// once `step_until_drawn` returns shows every sprite. On Metal the clear colour drew
+/// before the sprite shaders loaded, so a frame with any pixel drawn did not mean the
+/// shaders had.
 #[test]
 fn the_first_drawn_shot_shows_every_sprite() -> Result<(), DriveError> {
     let mut bw = Driver::new(meadow())?;

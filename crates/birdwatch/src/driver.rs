@@ -226,22 +226,24 @@ impl Driver {
         self.call(|| format!("step_until({max_frames})"), |driver| step_until(driver, max_frames, |driver| condition(driver.app.world_mut()), |driver| driver.step_frames(1)))
     }
 
-    /// Steps until no render pipeline the frame the last step rendered needed waits for
-    /// shaders, and returns how many steps that took, 0 when none did. A [`Driver::shot`]
-    /// of that frame then shows everything it draws. Step once after spawning what the
-    /// shot should show: a frame that has not rendered it yet needs no pipeline for it.
+    /// Steps until every render pipeline the frame the last step rendered needed is ready,
+    /// and returns how many steps that took, 0 when all were. A [`Driver::shot`] of that
+    /// frame then shows everything it draws. Step once after spawning what the shot should
+    /// show: a frame that has not rendered it yet needs no pipeline for it.
     /// Fails after `max_frames` steps, on an app without Bevy's renderer or one not built
     /// with [`crate::headless`], and when a step fails as [`Driver::step`] can.
     pub fn step_until_drawn(&mut self, max_frames: u32) -> Result<u32, DriveError> {
         // Bevy loads shaders in wall time and takes them in only as the game steps, so a
-        // shot cannot wait for them the way it waits for compiling pipelines. On Metal the
-        // clear colour lands before the sprite shaders do, so checking for any drawn pixel
-        // passed on a frame that held only the background.
+        // shot cannot wait for them. On Metal the clear colour lands before the sprite
+        // shaders do, so checking for any drawn pixel passed on a frame that held only the
+        // background. Compiling pipelines count too: on CI's software renderer, compiles
+        // stalled until the game stepped, past what a shot waits, so two shots of one
+        // frame differed.
         self.call(
             || format!("step_until_drawn({max_frames})"),
             |driver| {
                 crate::shot::check_renderer(&driver.app)?;
-                step_until(driver, max_frames, |driver| !crate::shot::waits_for_shaders(&driver.app), |driver| driver.step_frames(1))
+                step_until(driver, max_frames, |driver| !crate::shot::frame_incomplete(&driver.app), |driver| driver.step_frames(1))
             },
         )
     }
