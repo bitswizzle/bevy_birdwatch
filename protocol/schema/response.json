@@ -1,0 +1,84 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Response",
+  "description": "A served game's answer to one [`Request`].",
+  "type": "object",
+  "properties": {
+    "changes": {
+      "description": "Each change of a probe's value while the request ran, in order.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ProbeChange"
+      }
+    },
+    "error": {
+      "description": "Why the request failed, when it did. A failed request may still have stepped.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "files": {
+      "description": "Files the request wrote, as absolute paths.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "frame": {
+      "description": "The frame the game is on after the request.",
+      "type": "integer",
+      "format": "uint64",
+      "minimum": 0
+    },
+    "probes": {
+      "description": "For [`Request::Probes`]: every probe's value, by name.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "steps": {
+      "description": "For [`Request::Wait`]: how many frames the wait stepped.",
+      "type": [
+        "integer",
+        "null"
+      ],
+      "format": "uint32",
+      "minimum": 0
+    }
+  },
+  "required": [
+    "frame"
+  ],
+  "$defs": {
+    "ProbeChange": {
+      "description": "A probe's new value and the frame it was read on.",
+      "type": "object",
+      "properties": {
+        "frame": {
+          "description": "The frame the value was read on.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "probe": {
+          "description": "The probe's name.",
+          "type": "string"
+        },
+        "value": {
+          "description": "Its new value.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "frame",
+        "probe",
+        "value"
+      ]
+    }
+  }
+}

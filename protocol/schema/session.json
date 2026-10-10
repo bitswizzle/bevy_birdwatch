@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Session",
+  "description": "The file a served game writes as `session.json` in its session folder once it accepts\nrequests, so a client finds it.",
+  "type": "object",
+  "properties": {
+    "address": {
+      "description": "The loopback address the game accepts requests on, such as `127.0.0.1:40123`.",
+      "type": "string"
+    },
+    "pid": {
+      "description": "The game's process id.",
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0
+    }
+  },
+  "required": [
+    "address",
+    "pid"
+  ]
+}

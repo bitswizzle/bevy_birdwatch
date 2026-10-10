@@ -333,6 +333,38 @@ holds the wall time of every step in milliseconds, including keeping its frame w
 recording, and `stalls` lists each step that took three frame times or longer, 50 ms at
 60 frames a second, with its frame.
 
+## Drive a running game from the command line
+
+Agents act through one shell command at a time. The `birdwatch` command line drives a
+game that serves itself under a driver, one command per call, with no test to compile.
+The game opts in with the `serve` feature and a few lines in its `main`:
+
+```rust
+if std::env::args().any(|arg| arg == "--birdwatch") {
+    bevy_birdwatch::serve(my_game::app(headless(DefaultPlugins.build())));
+}
+```
+
+Install the command line with `cargo install --path cli`, then:
+
+```text
+birdwatch start -- cargo run -p my_game -- --birdwatch   # returns once the game serves
+birdwatch probes                                         # every probe's value
+birdwatch wait screen=Menu                               # steps until a probe reads a value
+birdwatch step 30
+birdwatch shot menu                                      # prints the PNG's path
+birdwatch stop                                           # the game writes its report
+```
+
+The game advances only while a command steps it. Its session folder,
+`target/birdwatch/sessions/default` unless `--session` names another, holds its log,
+shots, and report. Each command prints a few lines, or the game's answer as JSON with
+`--json`. It exits with 0 when it did what it asked, 2 when it failed, and 3 when no game
+serves the session or the game went away, as when its watchdog ended a hung step.
+
+The command line and the game talk JSON lines over loopback TCP. The JSON Schemas of
+requests, responses, and the session file are in `protocol/schema/`.
+
 ## The watchdog
 
 A step that never finishes cannot be recovered inside the process. After 60 s without a
@@ -355,6 +387,7 @@ Bevy can set the global logger once per process. The first driven app keeps its
 | `gamepad` | yes | Virtual gamepads. |
 | `gilrs` | yes | Gamepads plugged into the machine do not reach driven runs. Enables `gamepad`. |
 | `audio` | yes | Driven runs open no audio device, as on a machine without speakers: sounds load, but nothing plays. A game that adds its own sound type with `add_audio_source` cannot be driven with it. |
+| `serve` | no | `serve`, which lets the `birdwatch` command line drive a running game. |
 | `av1` | no | Recordings also as AV1 video in an MP4. |
 
 ## Run without a display
