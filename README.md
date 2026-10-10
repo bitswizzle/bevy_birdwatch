@@ -324,7 +324,7 @@ Dropping the driver writes `report.json` into that folder. It opens with a `summ
 | `frames` | Steps taken |
 | `step_ms` | The steps' wall times in milliseconds: `mean`, `median`, `p95`, `p99`, and `max` |
 | `failed_call` | The last call that returned an error, with its frame and error |
-| `files` | Files the driver wrote |
+| `files` | Files the driver wrote, including `failure.png`: the frame as it stood when a call last failed, or when the test panicked |
 
 `probes` lists every change of a probe's value with its frame. `calls` lists every driver
 call with the frame it started on, and in `resolved` what its
