@@ -104,7 +104,8 @@ impl LinkBuilder {
             front.set_nonblocking(true).map_err(io)?;
             if let Some(tcp) = &tcp { tcp.listener.set_nonblocking(true).map_err(io)?; }
             let udp = Udp { front, upstream: HashMap::new(), queue: Vec::new(), sequence: 0 };
-            return Ok(Link { server: self.server, address, conditions: self.conditions, random: Random(self.seed), frame: 0, udp, tcp });
+            let barrier = Barrier::bind(loopback).map_err(io)?;
+            return Ok(Link { server: self.server, address, conditions: self.conditions, random: Random(self.seed), frame: 0, udp, tcp, barrier });
         }
         Err(DriveError::Io("cannot bind a link: no port was free for both UDP and TCP".into()))
     }
@@ -131,6 +132,7 @@ pub struct Link {
     frame: u64,
     udp: Udp,
     tcp: Option<Tcp>,
+    barrier: Barrier,
 }
 
 impl Link {
@@ -156,10 +158,14 @@ impl Link {
     /// what is due. Traffic due now leaves in the same pump that read it, so a link
     /// without conditions adds no frames.
     pub(crate) fn pump(&mut self) {
-        let Link { server, conditions, random, frame, udp, tcp, .. } = self;
+        let Link { server, conditions, random, frame, udp, tcp, barrier, .. } = self;
+        // Before reading, so what the drivers sent has arrived, and after sending, so
+        // what the link sent reaches the next driver before it steps.
+        barrier.cross();
         let mut timing = Timing { frame: *frame, conditions: *conditions, random };
         udp.pump(*server, &mut timing);
         if let Some(tcp) = tcp { tcp.pump(*server, &mut timing); }
+        barrier.cross();
     }
 }
 
@@ -181,6 +187,43 @@ impl Timing<'_> {
         let Conditions { delay, jitter, .. } = self.conditions;
         let shortest = delay.saturating_sub(jitter);
         self.frame + shortest + self.random.below(delay + jitter - shortest + 1)
+    }
+}
+
+/// How long a link waits for its own barrier datagram before relaying anyway.
+const BARRIER_LIMIT: Duration = Duration::from_secs(1);
+
+/// A socket that sends a datagram to itself, to wait out loopback traffic still in
+/// flight. Linux delivers a loopback datagram before `send` returns, but macOS queues it
+/// for later, so a link could read a datagram a frame late, which made seeded loss and
+/// frame-counted delays differ between runs. Loopback delivers in the order sent, so once
+/// the barrier's datagram arrives, everything sent before it has arrived too. A fixed wait
+/// instead cost every frame its length and still missed late datagrams.
+#[derive(Debug)]
+struct Barrier {
+    socket: UdpSocket,
+    /// The last token sent, so a token left over from a crossing that timed out is
+    /// skipped.
+    token: u64,
+}
+
+impl Barrier {
+    fn bind(loopback: IpAddr) -> std::io::Result<Self> {
+        let socket = UdpSocket::bind((loopback, 0))?;
+        socket.connect(socket.local_addr()?)?;
+        socket.set_read_timeout(Some(BARRIER_LIMIT))?;
+        Ok(Barrier { socket, token: 0 })
+    }
+
+    /// Returns once everything sent on loopback before the call has been delivered, or
+    /// after [`BARRIER_LIMIT`].
+    fn cross(&mut self) {
+        self.token += 1;
+        if self.socket.send(&self.token.to_le_bytes()).is_err() { return; }
+        let mut buf = [0; 8];
+        while let Ok(len) = self.socket.recv(&mut buf) {
+            if len == buf.len() && u64::from_le_bytes(buf) == self.token { return; }
+        }
     }
 }
 
