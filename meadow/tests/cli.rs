@@ -1,0 +1,68 @@
+//! The `birdwatch` command line driving the meadow binary served with `--birdwatch` (#8),
+//! through the command line's own entry point, as an agent's shell would run it.
+
+use std::path::{Path, PathBuf};
+
+use birdwatch_cli::{run, FAILED, GONE, OK};
+
+/// Runs `birdwatch` with `args` against sessions in `sessions`, returning the exit code
+/// and what it printed.
+fn birdwatch(sessions: &Path, args: &[&str]) -> (u8, String) {
+    let mut out = Vec::new();
+    let argv = ["birdwatch", "--sessions", sessions.to_str().unwrap()].into_iter().chain(args.iter().copied()).map(String::from);
+    let code = run(argv, &mut out);
+    (code, String::from_utf8(out).unwrap())
+}
+
+/// A sessions folder of this test's own.
+fn sessions(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("birdwatch-cli-{name}-{}", std::process::id()));
+    std::fs::remove_dir_all(&dir).ok();
+    dir
+}
+
+/// Pins the first commands of #8: start serves meadow in the background, probes reads its
+/// screen, step advances it, shot saves a PNG, a wait that never holds fails with code 2
+/// and the frames it stepped, and stop ends the game, which writes its report. A command
+/// after that finds no game, with code 3.
+#[test]
+fn the_command_line_drives_a_served_game() {
+    let sessions = sessions("drive");
+    let (code, out) = birdwatch(&sessions, &["start", "--", env!("CARGO_BIN_EXE_meadow"), "--birdwatch"]);
+    assert_eq!(code, OK, "{out}");
+    assert!(out.starts_with("serving "), "{out}");
+
+    let (code, out) = birdwatch(&sessions, &["probes"]);
+    assert_eq!(code, OK, "{out}");
+    assert!(out.contains("screen = Menu"), "{out}");
+
+    let (code, out) = birdwatch(&sessions, &["step", "3"]);
+    assert_eq!((code, out.lines().next()), (OK, Some("frame 3")), "{out}");
+
+    let (code, out) = birdwatch(&sessions, &["shot", "menu"]);
+    assert_eq!(code, OK, "{out}");
+    let shot = sessions.join("default").join("menu.png");
+    assert!(out.contains(&format!("file {}", shot.display())) && shot.exists(), "{out}");
+
+    let (code, out) = birdwatch(&sessions, &["wait", "screen=Playing", "--max", "5"]);
+    assert_eq!(code, FAILED, "{out}");
+    assert!(out.contains("error: ") && out.contains("frame 8"), "{out}");
+
+    let (code, out) = birdwatch(&sessions, &["--json", "stop"]);
+    assert_eq!(code, OK, "{out}");
+    let response: serde_json::Value = serde_json::from_str(out.trim()).unwrap();
+    assert_eq!(response["frame"], 8);
+    assert!(sessions.join("default").join("report.json").exists(), "the game wrote no report");
+
+    let (code, out) = birdwatch(&sessions, &["step", "1"]);
+    assert_eq!(code, GONE, "{out}");
+}
+
+/// Pins a start whose game never serves: it fails with code 2 and names the log.
+#[test]
+fn a_game_that_ends_before_serving_fails_to_start() {
+    let sessions = sessions("ends");
+    let (code, out) = birdwatch(&sessions, &["start", "--", "false"]);
+    assert_eq!(code, FAILED, "{out}");
+    assert!(out.contains("before it served") && out.contains("app.log"), "{out}");
+}

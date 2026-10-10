@@ -2,6 +2,8 @@
 //! run.
 
 use std::collections::HashMap;
+#[cfg(feature = "serve")]
+use std::collections::BTreeMap;
 
 use bevy::prelude::*;
 
@@ -45,6 +47,18 @@ impl AddProbe for App {
         }
         self
     }
+}
+
+/// The probe `name`'s value in `world` now, none when the app has no such probe.
+#[cfg(feature = "serve")]
+pub(crate) fn read(world: &World, name: &str) -> Option<String> {
+    world.get_resource::<Probes>()?.get(name).map(|probe| (probe.read)(world))
+}
+
+/// Every probe's value in `world` now, by name.
+#[cfg(feature = "serve")]
+pub(crate) fn read_all(world: &World) -> BTreeMap<String, String> {
+    world.get_resource::<Probes>().map_or_else(BTreeMap::new, |probes| probes.0.iter().map(|probe| (probe.name.clone(), (probe.read)(world))).collect())
 }
 
 /// Each probe's value as last read, so a driver records only changes.

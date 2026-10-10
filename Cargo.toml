@@ -1,5 +1,5 @@
 [workspace]
-members = [".", "meadow"]
+members = [".", "meadow", "protocol", "cli"]
 resolver = "3"
 
 [package]
@@ -29,10 +29,12 @@ picking = ["bevy/bevy_picking"]
 gamepad = ["bevy/gamepad"]
 # Lets `headless` keep gamepads plugged into the machine out of driven runs.
 gilrs = ["gamepad", "bevy/bevy_gilrs"]
-# Keeps driven runs silent, through Bevy's global volume.
+# Opens no audio device in driven runs, and registers Bevy's sound assets in its place.
 audio = ["bevy/bevy_audio"]
 # Recordings also as AV1 video in an MP4, encoded and muxed in pure Rust.
 av1 = ["dep:rav1e", "dep:muxide"]
+# `serve`, which lets the `birdwatch` command line drive a running game.
+serve = ["dep:birdwatch-protocol"]
 
 [dependencies]
 bevy = { version = "0.19.1", default-features = false, features = ["std", "bevy_render", "bevy_log"] }
@@ -45,6 +47,7 @@ rav1e = { version = "0.8", default-features = false, features = ["threading"], o
 muxide = { version = "0.2", optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+birdwatch-protocol = { path = "protocol", optional = true }
 
 # Encoding a recording in an unoptimised build took over 4 s per frame of 720p AV1 and
 # about 80 ms per frame of animated PNG. These settings apply to this workspace only. A

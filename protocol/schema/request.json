@@ -1,0 +1,101 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Request",
+  "description": "What a client asks a served game to do. Every request runs to its end before the\ngame answers, and the game advances only while a request steps it.",
+  "oneOf": [
+    {
+      "description": "Advance the game `frames` frames.",
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
+          "const": "step"
+        },
+        "frames": {
+          "description": "How many frames to step.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "command",
+        "frames"
+      ]
+    },
+    {
+      "description": "Step until the probe `probe` reads `value`, at most `max_frames` frames. The\nresponse's `steps` says how many it took, 0 when it already read so.",
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
+          "const": "wait"
+        },
+        "max_frames": {
+          "description": "How many frames to step before failing.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "probe": {
+          "description": "The probe to read.",
+          "type": "string"
+        },
+        "value": {
+          "description": "The value to wait for, as the probe reads it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "command",
+        "probe",
+        "value",
+        "max_frames"
+      ]
+    },
+    {
+      "description": "Read every probe now, into the response's `probes`.",
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
+          "const": "probes"
+        }
+      },
+      "required": [
+        "command"
+      ]
+    },
+    {
+      "description": "Save a shot of the current frame as `<name>.png` in the session's folder, or at\n`name` when it has an extension.",
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
+          "const": "shot"
+        },
+        "name": {
+          "description": "The file name.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "command",
+        "name"
+      ]
+    },
+    {
+      "description": "End the game. It writes its report and exits after answering.",
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
+          "const": "stop"
+        }
+      },
+      "required": [
+        "command"
+      ]
+    }
+  ]
+}

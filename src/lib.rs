@@ -25,6 +25,8 @@ mod probe;
 mod record;
 mod report;
 mod select;
+#[cfg(feature = "serve")]
+mod serve;
 mod shot;
 mod watchdog;
 
@@ -43,3 +45,5 @@ pub use pointer::Point;
 pub use probe::AddProbe;
 pub use record::RecordingFormat;
 pub use select::{Candidate, Select, TestId};
+#[cfg(feature = "serve")]
+pub use serve::serve;
