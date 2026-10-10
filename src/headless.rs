@@ -18,7 +18,11 @@ static LOGGER_CLAIMED: AtomicBool = AtomicBool::new(false);
 /// build its app with.
 ///
 /// The run gets no OS window, no pipelined rendering, no gamepads plugged into the machine
-/// (with the `gilrs` feature), and no sound (with the `audio` feature). Every camera that would draw to the primary
+/// (with the `gilrs` feature), and no audio device (with the `audio` feature): sounds load,
+/// but nothing plays them, as on a machine without speakers. A game that adds a sound type
+/// of its own with `add_audio_source` cannot be driven with the `audio` feature: Bevy's
+/// playback of that type needs the device's resource, so the first step panics on a system
+/// that failed validation. Every camera that would draw to the primary
 /// window draws into an offscreen image of the window's size instead, and screenshots
 /// of the primary window read that image. A plugin the game left out is skipped.
 ///
@@ -33,6 +37,10 @@ pub fn headless(plugins: PluginGroupBuilder) -> PluginGroupBuilder {
     plugins = without::<bevy::render::pipelined_rendering::PipelinedRenderingPlugin>(plugins);
     #[cfg(feature = "gilrs")]
     { plugins = without::<bevy::gilrs::GilrsPlugin>(plugins); }
+    #[cfg(feature = "audio")]
+    if plugins.contains::<bevy::audio::AudioPlugin>() {
+        plugins = plugins.add_after::<bevy::audio::AudioPlugin>(NoAudioDevicePlugin).disable::<bevy::audio::AudioPlugin>();
+    }
     // A second LogPlugin in one process logs an error that it could not set the global
     // logger. Tests on parallel threads race here, so the claim is atomic.
     if plugins.contains::<bevy::log::LogPlugin>() && LOGGER_CLAIMED.swap(true, Ordering::SeqCst) {
@@ -68,11 +76,6 @@ impl Plugin for OffscreenPlugin {
             .add_observer(redirect_screenshot);
         #[cfg(feature = "ui")]
         app.add_systems(PostUpdate, mark_ui_camera.after(retarget_cameras).before(bevy::camera::CameraUpdateSystems));
-        // Bevy starts queued sounds in its private `AudioPlaybackSystems` set, which
-        // bevy_audio 0.19 orders after transform propagation, so muting before propagation
-        // mutes before the frame's sounds start.
-        #[cfg(feature = "audio")]
-        app.add_systems(PostUpdate, silence.before(bevy::transform::TransformSystems::Propagate));
     }
 
     /// Creates the image once every plugin is built, before the first step, so a driver
@@ -80,8 +83,6 @@ impl Plugin for OffscreenPlugin {
     /// builds, so the window's size is known here.
     fn finish(&self, app: &mut App) {
         let world = app.world_mut();
-        #[cfg(feature = "audio")]
-        if let Some(mut volume) = world.get_resource_mut::<bevy::audio::GlobalVolume>() { volume.volume = bevy::audio::Volume::SILENT; }
         let Some(window) = world.query_filtered::<&Window, With<PrimaryWindow>>().iter(world).next() else { return };
         let (width, height) = (window.physical_width().max(1), window.physical_height().max(1));
         let mut image = Image::new_target_texture(width, height, TextureFormat::Rgba8UnormSrgb, None);
@@ -93,15 +94,28 @@ impl Plugin for OffscreenPlugin {
     }
 }
 
-/// Keeps a driven run silent: it plays beside other work and shows no window, so nothing
-/// it plays should reach the speakers. Muting through the global volume keeps Bevy's
-/// audio running, so the game's own audio code works, and a game that sets the volume,
-/// such as from its settings, is muted again before Bevy starts the frame's sounds. Replacing
-/// `AudioPlugin` in the group instead would drop the game's own audio settings.
+/// Stands in for Bevy's `AudioPlugin` in a driven run, registering what it does except the
+/// device: the sound assets and their loader, the global volume, and the spatial scale.
+///
+/// `AudioPlugin` opens the default output device as it builds, and in a stripped
+/// environment PipeWire's ALSA plugin could deadlock there (#16). Its device resource and
+/// playback set are private to bevy_audio, so they cannot be swapped for silent ones, and
+/// the plugin goes instead. Without a device Bevy plays nothing either, so a driven run
+/// behaves as a game must on a machine without speakers.
 #[cfg(feature = "audio")]
-fn silence(volume: Option<ResMut<bevy::audio::GlobalVolume>>) {
-    let Some(mut volume) = volume else { return };
-    if volume.is_changed() && volume.volume != bevy::audio::Volume::SILENT { volume.volume = bevy::audio::Volume::SILENT; }
+struct NoAudioDevicePlugin;
+
+#[cfg(feature = "audio")]
+impl Plugin for NoAudioDevicePlugin {
+    fn build(&self, app: &mut App) {
+        use bevy::audio::{AudioLoader, AudioPlugin, AudioSource, DefaultSpatialScale, Pitch};
+        let defaults = AudioPlugin::default();
+        app.insert_resource(defaults.global_volume)
+            .insert_resource(DefaultSpatialScale(defaults.default_spatial_scale))
+            .init_asset::<AudioSource>()
+            .init_asset::<Pitch>()
+            .init_asset_loader::<AudioLoader>();
+    }
 }
 
 /// Whether `target` is the primary window.
