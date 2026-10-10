@@ -46,8 +46,8 @@ struct Cli {
 #[derive(Subcommand)]
 enum Commands {
     /// Run a game command in the background and wait until it serves, compiling included.
-    /// The game must call `bevy_birdwatch::serve` when it sees `--birdwatch`, which the
-    /// command must pass.
+    /// The game must call `bevy_birdwatch::serve` when `bevy_birdwatch::serving()` holds,
+    /// which this command arranges.
     Start {
         /// How many seconds to wait for the game to serve.
         #[arg(long, default_value_t = 900)]
