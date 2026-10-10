@@ -6,6 +6,7 @@
 
 #![warn(missing_docs)]
 
+mod burst;
 mod driver;
 mod error;
 mod font;
