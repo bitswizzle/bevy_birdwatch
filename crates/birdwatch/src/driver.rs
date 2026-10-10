@@ -7,8 +7,9 @@ use std::{
 use bevy::{app::PluginsState, prelude::*, time::TimeUpdateStrategy};
 
 use crate::{
+    lock,
     record::RecordingFormat,
-    report::{lock, Call, Report},
+    report::{Call, Report},
     select::{self, Select},
     watchdog::Watchdog,
     DriveError,
@@ -20,8 +21,8 @@ use crate::{
 /// Dropping the driver writes `report.json` into [`Driver::out`]: every call made on the
 /// driver with the frame it started on, the wall time of every step, and the files
 /// written, behind a summary of the run.
-// `pointer.rs` adds the pointer actions as a second `impl Driver` block, so the fields and
-// helpers it needs are visible to the crate.
+// Each feature's module adds its methods in an `impl Driver` block of its own, beside the
+// code they use, so the fields those modules need are visible to the crate.
 pub struct Driver {
     pub(crate) app: App,
     frame: u64,
@@ -111,8 +112,9 @@ impl DriverBuilder {
     }
 
     /// Sets the formats every recording of the driver writes, in the order given, a
-    /// format named twice written once. Unless set, it is the animated PNG, and with the
-    /// `av1` feature the MP4 too. See [`RecordingFormat`] for what each costs.
+    /// format named twice written once. Unless set, it is the animated PNG, with the `av1`
+    /// feature the MP4 too, and with the `audio` feature the WAV. See [`RecordingFormat`]
+    /// for what each costs.
     pub fn recording_formats(mut self, formats: impl IntoIterator<Item = RecordingFormat>) -> Self {
         self.recording_formats.clear();
         for format in formats {
@@ -265,8 +267,7 @@ impl Driver {
         self.call(
             || format!("save_shot({name:?})"),
             |driver| {
-                let path = driver.out.join(name);
-                let path = if path.extension().is_some() { path } else { path.with_extension("png") };
+                let path = driver.png_path(name);
                 driver.write_shot(&path)?;
                 Ok(path)
             },
@@ -275,12 +276,17 @@ impl Driver {
 
     /// Takes a shot and saves it as a PNG at `path`, listed in the report once.
     fn write_shot(&mut self, path: &Path) -> Result<(), DriveError> {
-        let shot = self.take_shot()?;
-        let rgba = shot.try_into_dynamic().map_err(|e| DriveError::Io(format!("cannot convert the shot to save it: {e}")))?.to_rgba8();
+        let rgba = crate::shot::rgba(self.take_shot()?)?;
         rgba.save(path).map_err(|e| crate::error::cannot_write(path, e))?;
-        let listed = path.display().to_string();
-        if !self.report().summary.files.contains(&listed) { self.note_files(&[path.to_path_buf()]); }
+        self.note_files(&[path.to_path_buf()]);
         Ok(())
+    }
+
+    /// Where a file named `name` goes in [`Driver::out`], as a PNG unless `name` has an
+    /// extension.
+    pub(crate) fn png_path(&self, name: &str) -> PathBuf {
+        let path = self.out.join(name);
+        if path.extension().is_some() { path } else { path.with_extension("png") }
     }
 
     /// Saves the frame as it stands as `failure.png`, replacing an earlier one, so the
@@ -325,7 +331,11 @@ impl Driver {
 
     /// Lists `files` in the report as written by this run.
     pub(crate) fn note_files(&self, files: &[PathBuf]) {
-        self.report().summary.files.extend(files.iter().map(|f| f.display().to_string()));
+        // A file written again under the same name is listed once.
+        let mut report = self.report();
+        for file in files.iter().map(|file| file.display().to_string()) {
+            if !report.summary.files.contains(&file) { report.summary.files.push(file); }
+        }
     }
 
     pub(crate) fn report(&self) -> MutexGuard<'_, Report> {

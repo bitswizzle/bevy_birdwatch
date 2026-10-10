@@ -10,6 +10,8 @@ use std::{
 use bevy::prelude::*;
 use bevy_birdwatch::{free_udp_address, headless, DriveError, Driver, Link, Lockstep, Select};
 
+mod common;
+
 /// Which app ran which frame, in the order they ran, shared by every app of a test.
 #[derive(Resource, Clone, Default)]
 struct RunOrder(Arc<Mutex<Vec<(String, u32)>>>);
@@ -148,7 +150,7 @@ fn each_driver_of_a_lockstep_writes_its_own_report() -> Result<(), DriveError> {
     assert_ne!(folders[0], folders[1]);
     drop(game);
     for folder in folders {
-        let report: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(folder.join("report.json")).unwrap()).unwrap();
+        let report = common::report(&folder);
         assert_eq!(report["summary"]["frames"], 4);
         let calls: Vec<&str> = report["calls"].as_array().unwrap().iter().map(|c| c["call"].as_str().unwrap()).collect();
         assert_eq!(calls, ["lockstep step(4)"]);
@@ -200,7 +202,7 @@ fn a_lent_drivers_peers_record_one_call() -> Result<(), DriveError> {
     let folders: Vec<_> = (0..2).map(|i| game[i].out().to_path_buf()).collect();
     drop(game);
     let calls = |folder: &std::path::Path| -> Vec<String> {
-        let report: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(folder.join("report.json")).unwrap()).unwrap();
+        let report = common::report(folder);
         report["calls"].as_array().unwrap().iter().map(|c| c["call"].as_str().unwrap().to_string()).collect()
     };
     assert_eq!(calls(&folders[0]), ["lockstep driver(1)"]);
@@ -223,7 +225,7 @@ fn a_failed_step_fails_the_loan_in_every_report() -> Result<(), DriveError> {
     let folders: Vec<_> = (0..2).map(|i| game[i].out().to_path_buf()).collect();
     drop(game);
     for folder in folders {
-        let report: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(folder.join("report.json")).unwrap()).unwrap();
+        let report = common::report(&folder);
         assert_eq!(report["calls"][0]["error"], error.to_string());
     }
     Ok(())

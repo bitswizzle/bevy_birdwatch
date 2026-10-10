@@ -106,7 +106,7 @@ impl LinkBuilder {
             };
             front.set_nonblocking(true).map_err(io)?;
             if let Some(tcp) = &tcp { tcp.listener.set_nonblocking(true).map_err(io)?; }
-            let udp = Udp { front, upstream: HashMap::new(), queue: Vec::new(), sequence: 0 };
+            let udp = Udp { front, upstream: HashMap::new(), queue: Vec::new(), sequence: 0, buf: vec![0; MAX_DATAGRAM] };
             let barrier = Barrier::bind(loopback).map_err(io)?;
             return Ok(Link { server, address, conditions: self.conditions, random: Random(self.seed), frame: 0, udp, tcp, barrier });
         }
@@ -243,6 +243,9 @@ struct Udp {
     queue: Vec<Datagram>,
     /// Counts datagrams read, so those due together leave in the order they came.
     sequence: u64,
+    /// Room for the largest datagram, kept between pumps, since a lockstep pumps after
+    /// every driver's step.
+    buf: Vec<u8>,
 }
 
 /// A datagram the link holds.
@@ -258,10 +261,10 @@ struct Datagram {
 
 impl Udp {
     fn pump(&mut self, server: SocketAddr, timing: &mut Timing) {
-        let mut buf = vec![0; MAX_DATAGRAM];
+        let buf = &mut self.buf;
         let mut read = Vec::new();
         loop {
-            match self.front.recv_from(&mut buf) {
+            match self.front.recv_from(buf) {
                 Ok((len, client)) => read.push((client, true, buf[..len].to_vec())),
                 // Windows reports a client's closed port as an error on the next read.
                 Err(e) if e.kind() == ErrorKind::ConnectionReset => continue,
@@ -276,7 +279,7 @@ impl Udp {
         }
         for (client, socket) in &self.upstream {
             loop {
-                match socket.recv(&mut buf) {
+                match socket.recv(buf) {
                     Ok(len) => read.push((*client, false, buf[..len].to_vec())),
                     // A connected socket reports the server's closed port on its next read.
                     Err(e) if matches!(e.kind(), ErrorKind::ConnectionRefused | ErrorKind::ConnectionReset) => continue,

@@ -7,12 +7,9 @@ use bevy_birdwatch::{headless, DriveError, Driver, Lockstep, RecordingFormat, Se
 
 use meadow::Screen;
 
-fn playing() -> Result<Driver, DriveError> {
-    let mut bw = Driver::new(meadow::app(headless(DefaultPlugins.build())))?;
-    bw.world_mut().resource_mut::<NextState<Screen>>().set(Screen::Playing);
-    bw.step(2)?;
-    Ok(bw)
-}
+mod common;
+
+use common::playing;
 
 /// Every frame of an animated PNG, with its delay as a fraction of a second.
 fn apng_frames(path: &Path) -> (Vec<Vec<u8>>, Vec<(u16, u16)>) {
@@ -29,14 +26,15 @@ fn apng_frames(path: &Path) -> (Vec<Vec<u8>>, Vec<(u16, u16)>) {
     (frames, delays)
 }
 
-/// What `ffprobe`, from FFmpeg, reads in `path`: codec, frames, and frame rate.
-fn probe(path: &Path) -> String {
-    let probe = std::process::Command::new("ffprobe")
-        .args(["-v", "error", "-count_frames", "-show_entries", "stream=codec_name,nb_read_frames,avg_frame_rate", "-of", "default=nw=1"])
-        .arg(path)
-        .output()
-        .expect("ffprobe, from FFmpeg, to check the recording");
+/// What `ffprobe`, from FFmpeg, prints for `path` asked with `args`.
+fn ffprobe(path: &Path, args: &[&str]) -> String {
+    let probe = std::process::Command::new("ffprobe").args(["-v", "error"]).args(args).arg(path).output().expect("ffprobe, from FFmpeg, to check the recording");
     String::from_utf8_lossy(&probe.stdout).into_owned()
+}
+
+/// What `ffprobe` reads in `path`: codec, frames, and frame rate.
+fn probe(path: &Path) -> String {
+    ffprobe(path, &["-count_frames", "-show_entries", "stream=codec_name,nb_read_frames,avg_frame_rate", "-of", "default=nw=1"])
 }
 
 /// Pins recordings: 60 steps make an animated PNG of 60 frames, each shown for one
@@ -112,7 +110,7 @@ fn recording_misuse_and_drops() -> Result<(), DriveError> {
     let out = bw.out().to_path_buf();
     drop(bw);
     assert_eq!(apng_frames(&out.join("dropped.png")).0.len(), 4);
-    let report: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(out.join("report.json")).unwrap()).unwrap();
+    let report = common::report(&out);
     let files: Vec<&str> = report["summary"]["files"].as_array().unwrap().iter().map(|f| f.as_str().unwrap()).collect();
     assert!(files.iter().any(|f| f.ends_with("dropped.png")), "{files:?}");
     Ok(())
@@ -215,8 +213,7 @@ fn a_lockstep_records_one_mp4() -> Result<(), DriveError> {
     game.step(10)?;
     let files = game.stop_recording()?;
     assert_eq!(files, [game[0].out().join("match.mp4")]);
-    let size = std::process::Command::new("ffprobe").args(["-v", "error", "-show_entries", "stream=width,height", "-of", "csv=p=0"]).arg(&files[0]).output().expect("ffprobe");
-    assert_eq!(String::from_utf8_lossy(&size.stdout).trim(), "2562,720");
+    assert_eq!(ffprobe(&files[0], &["-show_entries", "stream=width,height", "-of", "csv=p=0"]).trim(), "2562,720");
     let probed = probe(&files[0]);
     assert!(probed.contains("codec_name=av1") && probed.contains("nb_read_frames=10"), "ffprobe: {probed}");
     Ok(())
@@ -325,7 +322,7 @@ fn a_recording_keeps_the_sound_in_step_with_its_frames() -> Result<(), DriveErro
     assert!(left[..7 * 800].iter().all(|s| *s == 0.0), "sound before the click");
     let tone = &left[7 * 800..7 * 800 + 9600];
     assert!(tone.iter().any(|s| s.abs() > 0.1), "no tone after the click");
-    let crossings = tone.windows(2).filter(|w| w[0] < 0.0 && w[1] >= 0.0).count();
+    let crossings = rising(tone);
     assert!((86..=90).contains(&crossings), "{crossings} rising crossings in 0.2 s, not about 88 for 440 Hz");
     assert!(bytes == std::fs::read(record_the_play_tone(RecordingFormat::Wav)?).unwrap(), "two runs wrote different sound");
     Ok(())
@@ -367,8 +364,7 @@ fn a_recorded_sound_answers_its_sink() -> Result<(), DriveError> {
 #[test]
 fn an_mp4_carries_the_sound_as_opus() -> Result<(), DriveError> {
     let mp4 = record_the_play_tone(RecordingFormat::Mp4)?;
-    let probe = std::process::Command::new("ffprobe").args(["-v", "error", "-show_entries", "stream=codec_name,duration", "-of", "csv=p=0"]).arg(&mp4).output().expect("ffprobe");
-    let streams = String::from_utf8_lossy(&probe.stdout).into_owned();
+    let streams = ffprobe(&mp4, &["-show_entries", "stream=codec_name,duration", "-of", "csv=p=0"]);
     let audio = streams.lines().find(|line| line.starts_with("opus,")).unwrap_or_else(|| panic!("no Opus track: {streams}"));
     let seconds: f64 = audio.trim_start_matches("opus,").parse().unwrap();
     assert!((seconds - 38.0 / 60.0).abs() < 0.03, "the Opus track lasts {seconds} s: {streams}");

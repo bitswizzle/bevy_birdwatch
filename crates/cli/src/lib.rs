@@ -230,7 +230,7 @@ fn execute(cli: Cli, p: &mut Printer) -> u8 {
         Commands::Run { script, timeout, command } => return run_script(&cli.sessions, &cli.session, &dir, &script, &command, Duration::from_secs(timeout), p),
         Commands::Stop => Request::Stop,
         Commands::Step { frames } => Request::Step { frames },
-        Commands::Wait { condition, max } if ["id:", "name:", "text:"].iter().any(|kind| condition.starts_with(kind)) => match parse_selector(&condition) {
+        Commands::Wait { condition, max } if SELECTOR_KINDS.iter().any(|kind| condition.starts_with(kind)) => match parse_selector(&condition) {
             Ok(target) => Request::WaitFor { target, max_frames: max },
             Err(why) => return p.fail(FAILED, &why),
         },
@@ -399,13 +399,16 @@ fn parse_target(text: &str) -> Result<Target, String> {
     parse_selector(text).map(Target::Selector)
 }
 
+/// The prefixes a selector's text form starts with, one per kind.
+const SELECTOR_KINDS: [&str; 3] = ["id:", "name:", "text:"];
+
 /// The selector `text` names: `id:ID`, `name:NAME`, or `text:TEXT`, a value in double
 /// quotes when it would otherwise read as more, followed by ` nth:N` to take the Nth of
 /// several matches, and by ` in SELECTOR` to look only inside another selector's entity.
 /// The first ` in ` before a kind prefix ends the selector, so text that reads `in`
 /// stays whole.
 fn parse_selector(text: &str) -> Result<Selector, String> {
-    let (own, within) = match ["id:", "name:", "text:"].iter().filter_map(|kind| text.find(&format!(" in {kind}"))).min() {
+    let (own, within) = match SELECTOR_KINDS.iter().filter_map(|kind| text.find(&format!(" in {kind}"))).min() {
         Some(at) => (&text[..at], Some(Box::new(parse_selector(&text[at + 4..])?))),
         None => (text, None),
     };

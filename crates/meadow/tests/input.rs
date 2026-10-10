@@ -4,16 +4,9 @@ use bevy::{input::gamepad::GamepadAxis, prelude::*};
 use bevy_birdwatch::{headless, DriveError, Driver, Select};
 use meadow::{Player, Screen, SPEED};
 
-fn meadow() -> Result<Driver, DriveError> {
-    Driver::new(meadow::app(headless(DefaultPlugins.build())))
-}
+mod common;
 
-fn playing() -> Result<Driver, DriveError> {
-    let mut bw = meadow()?;
-    bw.world_mut().resource_mut::<NextState<Screen>>().set(Screen::Playing);
-    bw.step(2)?;
-    Ok(bw)
-}
+use common::{meadow, playing};
 
 fn player_x(bw: &mut Driver) -> f32 {
     let world = bw.world_mut();
@@ -104,7 +97,7 @@ fn input_calls_appear_in_the_report() -> Result<(), DriveError> {
     let pad = bw.connect_gamepad()?;
     bw.gamepad(pad).set_axis(GamepadAxis::LeftStickY, -0.5)?;
     drop(bw);
-    let report: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(out.join("report.json")).unwrap()).unwrap();
+    let report = common::report(&out);
     let calls: Vec<(String, u64)> = report["calls"].as_array().unwrap().iter().map(|c| (c["call"].as_str().unwrap().to_string(), c["frame"].as_u64().unwrap())).collect();
     let pad_name = format!("{}", pad.entity());
     assert!(calls.contains(&("keyboard().hold(KeyW, 3)".to_string(), 2)), "{calls:?}");

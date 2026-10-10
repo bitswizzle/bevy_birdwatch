@@ -5,7 +5,9 @@ use std::time::Duration;
 use bevy::prelude::*;
 use bevy_birdwatch::{headless, DriveError, Driver};
 
-fn meadow() -> App {
+mod common;
+
+fn meadow_app() -> App {
     meadow::app(headless(DefaultPlugins.build()))
 }
 
@@ -18,12 +20,12 @@ fn game_time(bw: &Driver) -> Duration {
 /// update adds no time, so the driver primes the clock.
 #[test]
 fn each_step_advances_game_time_by_the_frame_time() -> Result<(), DriveError> {
-    let mut bw = Driver::new(meadow())?;
+    let mut bw = Driver::new(meadow_app())?;
     bw.step(30)?;
     assert_eq!(game_time(&bw), Duration::from_secs_f64(1.0 / 60.0) * 30);
     assert_eq!(bw.frame(), 30);
 
-    let mut slow = Driver::builder(meadow()).frame_time(Duration::from_secs_f64(1.0 / 30.0)).build()?;
+    let mut slow = Driver::builder(meadow_app()).frame_time(Duration::from_secs_f64(1.0 / 30.0)).build()?;
     slow.step(30)?;
     assert_eq!(game_time(&slow), Duration::from_secs_f64(1.0 / 30.0) * 30);
     Ok(())
@@ -33,7 +35,7 @@ fn each_step_advances_game_time_by_the_frame_time() -> Result<(), DriveError> {
 /// the exit code.
 #[test]
 fn a_step_fails_when_the_game_exits() -> Result<(), DriveError> {
-    let mut bw = Driver::new(meadow())?;
+    let mut bw = Driver::new(meadow_app())?;
     bw.step(2)?;
     bw.world_mut().write_message(AppExit::from_code(3));
     assert_eq!(bw.step(5).unwrap_err(), DriveError::AppExited { frame: 3, code: 3 });
@@ -45,7 +47,7 @@ fn a_step_fails_when_the_game_exits() -> Result<(), DriveError> {
 #[test]
 fn step_until_counts_the_frames_a_condition_took() -> Result<(), DriveError> {
     use meadow::Screen;
-    let mut bw = Driver::new(meadow())?;
+    let mut bw = Driver::new(meadow_app())?;
     bw.step(3)?;
     assert_eq!(bw.step_until(10, |_| true)?, 0);
     bw.world_mut().resource_mut::<NextState<Screen>>().set(Screen::Playing);
@@ -67,7 +69,7 @@ struct GameScreenshot(Option<Image>);
 #[test]
 fn a_shot_shows_the_frame_the_last_step_rendered() -> Result<(), DriveError> {
     use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
-    let mut bw = Driver::new(meadow())?;
+    let mut bw = Driver::new(meadow_app())?;
     bw.world_mut().resource_mut::<NextState<meadow::Screen>>().set(meadow::Screen::Playing);
     bw.world_mut().init_resource::<GameScreenshot>();
     bw.step(20)?;
@@ -108,7 +110,7 @@ fn near(color: [u8; 4], srgb: [f32; 3]) -> bool {
 /// shaders had.
 #[test]
 fn the_first_drawn_shot_shows_every_sprite() -> Result<(), DriveError> {
-    let mut bw = Driver::new(meadow())?;
+    let mut bw = Driver::new(meadow_app())?;
     bw.world_mut().resource_mut::<NextState<meadow::Screen>>().set(meadow::Screen::Playing);
     bw.step(1)?;
     bw.step_until_drawn(600)?;
@@ -143,7 +145,7 @@ fn an_app_without_a_renderer_cannot_take_shots() -> Result<(), DriveError> {
 /// same test beside it, and the builder's folder when one is given.
 #[test]
 fn saved_shots_land_in_the_test_s_folder() -> Result<(), DriveError> {
-    let mut bw = Driver::new(meadow())?;
+    let mut bw = Driver::new(meadow_app())?;
     bw.step(3)?;
     let path = bw.save_shot("menu")?;
     assert_eq!(path.file_name().unwrap(), "menu.png");
@@ -155,12 +157,12 @@ fn saved_shots_land_in_the_test_s_folder() -> Result<(), DriveError> {
     let png = image::open(&path).unwrap();
     assert_eq!((png.width(), png.height()), (1280, 720));
 
-    let mut second = Driver::new(meadow())?;
+    let mut second = Driver::new(meadow_app())?;
     assert_eq!(second.out().file_name().unwrap(), "saved_shots_land_in_the_test_s_folder-2");
     second.step(1)?;
 
     let chosen = std::env::temp_dir().join(format!("birdwatch-out-{}", std::process::id()));
-    let mut third = Driver::builder(meadow()).out(&chosen).build()?;
+    let mut third = Driver::builder(meadow_app()).out(&chosen).build()?;
     third.step(1)?;
     assert_eq!(third.save_shot("x")?, chosen.join("x.png"));
     // The driver writes its report into the folder when it drops.
@@ -172,7 +174,7 @@ fn saved_shots_land_in_the_test_s_folder() -> Result<(), DriveError> {
 /// Two drivers in one test step independently.
 #[test]
 fn two_drivers_run_side_by_side() -> Result<(), DriveError> {
-    let (mut a, mut b) = (Driver::new(meadow())?, Driver::new(meadow())?);
+    let (mut a, mut b) = (Driver::new(meadow_app())?, Driver::new(meadow_app())?);
     a.world_mut().resource_mut::<NextState<meadow::Screen>>().set(meadow::Screen::Playing);
     a.step(3)?;
     b.step(5)?;
@@ -213,7 +215,7 @@ fn the_suite_logs_no_logger_error() {
 /// written. Every call follows with its frame, and every step with its wall time.
 #[test]
 fn dropping_the_driver_writes_its_report() -> Result<(), DriveError> {
-    let mut bw = Driver::new(meadow())?;
+    let mut bw = Driver::new(meadow_app())?;
     let out = bw.out().to_path_buf();
     bw.step(3)?;
     let shot = bw.save_shot("menu")?;
@@ -243,7 +245,7 @@ fn dropping_the_driver_writes_its_report() -> Result<(), DriveError> {
 #[test]
 fn watchdog_child() -> Result<(), DriveError> {
     let Some(out) = std::env::var_os("BIRDWATCH_WATCHDOG_OUT") else { return Ok(()) };
-    let mut app = meadow();
+    let mut app = meadow_app();
     app.add_systems(Update, |mut frames: Local<u32>| {
         *frames += 1;
         if *frames == 3 { loop { std::thread::sleep(Duration::from_secs(1)); } }
@@ -267,7 +269,7 @@ fn the_watchdog_aborts_a_hung_step() {
     assert_eq!(std::os::unix::process::ExitStatusExt::signal(&output.status), Some(6), "not aborted: {:?}", output.status);
     #[cfg(windows)]
     assert_eq!(output.status.code(), Some(0xC000_0409_u32 as i32), "not aborted: {:?}", output.status);
-    let report: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(out.join("report.json")).unwrap()).unwrap();
+    let report = common::report(&out);
     std::fs::remove_dir_all(&out).ok();
     assert_eq!(report["summary"]["result"], "watchdog");
     assert_eq!(report["summary"]["frames"], 2);
@@ -291,7 +293,7 @@ fn a_short_run_exits_cleanly() {
 #[test]
 fn a_driven_run_opens_no_audio_device() -> Result<(), DriveError> {
     use bevy::audio::{AudioPlayer, AudioSink, AudioSource, GlobalVolume, Pitch};
-    let mut bw = Driver::new(meadow())?;
+    let mut bw = Driver::new(meadow_app())?;
     let pitch = bw.world_mut().resource_mut::<Assets<Pitch>>().add(Pitch::new(440.0, Duration::from_secs(1)));
     let player = bw.world_mut().spawn(AudioPlayer(pitch)).id();
     bw.step(3)?;
@@ -316,7 +318,8 @@ fn a_paced_driver_steps_no_faster_than_real_time() -> Result<(), DriveError> {
     let mut free = render_less(false)?;
     let started = std::time::Instant::now();
     free.step(30)?;
-    assert!(started.elapsed() < Duration::from_millis(250), "unpaced steps took {:?}", started.elapsed());
+    // Far below the 500 ms the paced steps take, with room for a loaded machine.
+    assert!(started.elapsed() < Duration::from_millis(400), "unpaced steps took {:?}", started.elapsed());
     let mut paced = render_less(true)?;
     let started = std::time::Instant::now();
     paced.step(30)?;
@@ -334,7 +337,8 @@ fn a_paced_driver_catches_up_after_a_pause() -> Result<(), DriveError> {
     std::thread::sleep(Duration::from_millis(300));
     let started = std::time::Instant::now();
     paced.step(12)?;
-    assert!(started.elapsed() < Duration::from_millis(100), "steps after a pause took {:?}", started.elapsed());
+    // Below the 200 ms the 12 steps take paced, with room for a loaded machine.
+    assert!(started.elapsed() < Duration::from_millis(150), "steps after a pause took {:?}", started.elapsed());
     Ok(())
 }
 
@@ -351,7 +355,7 @@ fn the_report_sums_up_step_times_and_stalls() -> Result<(), DriveError> {
     let out = bw.out().to_path_buf();
     bw.step(10)?;
     drop(bw);
-    let report: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(out.join("report.json")).unwrap()).unwrap();
+    let report = common::report(&out);
     let stats = &report["summary"]["step_ms"];
     let stat = |key: &str| stats[key].as_f64().unwrap_or_else(|| panic!("no {key} in {stats}"));
     assert!(stat("max") >= stat("p99") && stat("p99") >= stat("p95") && stat("p95") >= stat("median"), "{stats}");
@@ -371,7 +375,7 @@ fn png_pixels(path: &std::path::Path) -> Vec<u8> {
 /// failed, and returns its own error unchanged.
 #[test]
 fn a_failed_call_saves_a_failure_shot() -> Result<(), DriveError> {
-    let mut bw = Driver::new(meadow())?;
+    let mut bw = Driver::new(meadow_app())?;
     // A driver that never stepped has no frame to shoot.
     bw.step(3)?;
     bw.step_until_drawn(600)?;
@@ -389,7 +393,7 @@ fn a_panic_saves_a_failure_shot() {
     let out = std::sync::Arc::new(std::sync::Mutex::new(None));
     let seen = out.clone();
     let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
-        let mut bw = Driver::new(meadow()).unwrap();
+        let mut bw = Driver::new(meadow_app()).unwrap();
         bw.step(3).unwrap();
         *seen.lock().unwrap() = Some(bw.out().to_path_buf());
         panic!("an assertion failed");

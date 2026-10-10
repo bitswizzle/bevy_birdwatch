@@ -20,11 +20,12 @@ static LOGGER_CLAIMED: AtomicBool = AtomicBool::new(false);
 /// The run gets no OS window, no pipelined rendering, no gamepads plugged into the machine
 /// (with the `gilrs` feature), and no audio device (with the `audio` feature): sounds play
 /// through birdwatch's mixer instead, which recordings keep. A game that adds a sound type
-/// of its own registers it with [`crate::AddRecordedAudioSource`] where `AudioPlugin` is
-/// absent: `add_audio_source` adds Bevy's playback of that type, which needs the device's
-/// resource, so the first step would panic on a system that failed validation. Every camera that would draw to the primary
-/// window draws into an offscreen image of the window's size instead, and screenshots
-/// of the primary window read that image. A plugin the game left out is skipped.
+/// of its own registers it with [`crate::AddRecordedAudioSource`] when `AudioPlugin` is
+/// absent, rather than with `add_audio_source`, whose playback needs the audio device's
+/// resource and would fail the first step without it. Every camera that would draw to the
+/// primary window draws into an offscreen image of the window's size instead, and
+/// screenshots of the primary window read that image. A plugin the game left out is
+/// skipped.
 ///
 /// Only the first driven app in a process keeps its `LogPlugin`, since the global logger
 /// can be set once. Later apps log through it.

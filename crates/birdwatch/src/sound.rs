@@ -12,6 +12,8 @@ use bevy::{
     prelude::*,
 };
 
+use crate::lock;
+
 /// The sample rate sounds are mixed at, the rate MP4's Opus tracks always use.
 pub(crate) const RATE: u32 = 48_000;
 
@@ -141,11 +143,6 @@ impl RecordedAudioSink {
     }
 }
 
-/// The state, also when a panic poisoned its lock: a sink's settings stay readable.
-fn lock(state: &Mutex<SinkState>) -> MutexGuard<'_, SinkState> {
-    state.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
-}
-
 impl AudioSinkPlayback for RecordedAudioSink {
     fn volume(&self) -> Volume {
         self.state().volume
@@ -209,7 +206,7 @@ impl AudioSinkPlayback for RecordedAudioSink {
 /// ran out, and removes the audio of the ones played in `Remove` mode. Only this system
 /// can read `T`'s assets, so the mixer leaves those to it.
 fn start<T: Decodable + Asset>(mut commands: Commands, assets: Res<Assets<T>>, mixer: Res<Mixer>, new: Query<(Entity, &AudioPlayer<T>, &PlaybackSettings), Without<RecordedAudioSink>>, playing: Query<&AudioPlayer<T>, With<RecordedAudioSink>>) {
-    let mut voices = mixer.voices.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut voices = lock(&mixer.voices);
     for (entity, player, settings) in &new {
         let Some(sound) = assets.get(&player.0) else { continue };
         let sink = Arc::new(Mutex::new(SinkState { volume: settings.volume, speed: settings.speed, paused: settings.paused, muted: settings.muted, stopped: false, position: Duration::ZERO, empty: false }));

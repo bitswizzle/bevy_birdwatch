@@ -1,10 +1,6 @@
 //! The report of a driven run, written to `report.json` in the driver's folder.
 
-use std::{
-    path::Path,
-    sync::{Mutex, MutexGuard},
-    time::Duration,
-};
+use std::{path::Path, time::Duration};
 
 use serde::Serialize;
 
@@ -25,8 +21,8 @@ pub(crate) struct Report {
     /// The call running now, for the watchdog to name.
     #[serde(skip)]
     pub(crate) running: Option<Call>,
-    /// How long a step takes to be a stall: three frame times, the 50 ms at 60 frames a
-    /// second that the capture framework birdwatch replaced counted as one.
+    /// How long a step takes to be a stall: three frame times, 50 ms at 60 frames a
+    /// second, when a player would see the game hitch.
     #[serde(skip)]
     stall_ms: f32,
 }
@@ -173,10 +169,4 @@ impl Report {
             Err(e) => bevy::log::warn!("cannot serialise the report: {e}"),
         }
     }
-}
-
-/// The report, also when a panic poisoned its lock: the report of a run that panicked is
-/// the one most worth reading.
-pub(crate) fn lock(report: &Mutex<Report>) -> MutexGuard<'_, Report> {
-    report.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }

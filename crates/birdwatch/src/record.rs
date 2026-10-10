@@ -2,8 +2,8 @@
 //!
 //! Each step of a recording asks for a shot before it updates and keeps it after, so the
 //! frame is the one the step rendered. Frames stream to a scratch file in the driver's
-//! folder, so a long recording does not grow memory, and become an animated PNG, and
-//! with the `av1` feature an MP4, when the recording stops.
+//! folder, so a long recording does not grow memory, and become the driver's
+//! [`RecordingFormat`]s when the recording stops.
 
 use std::{
     fs::File,
@@ -136,10 +136,10 @@ impl Driver {
 
     /// Stops the recording and writes it to [`Driver::out`] in the driver's
     /// [`RecordingFormat`]s, each playing one frame per frame time: by default
-    /// `<name>.png`, an animated PNG, and with the `av1` feature `<name>.mp4`, AV1 video.
-    /// A shot saved under the same name shares the PNG's path, and whichever is written
-    /// last wins. Returns the written paths, none when no step
-    /// ran, since there is then no frame to write.
+    /// `<name>.png`, an animated PNG, with the `av1` feature `<name>.mp4`, AV1 video, and
+    /// with the `audio` feature `<name>.wav`, the sound. A shot saved under the same name
+    /// shares the PNG's path, and whichever is written last wins. Returns the written
+    /// paths, none when no step ran, since there is then no frame to write.
     ///
     /// Fails when no recording runs, or when a file cannot be written. The recording ends
     /// either way.
@@ -186,7 +186,7 @@ impl Recording {
         let rgba: &[u8] = match (frame.texture_descriptor.format, frame.data.as_deref()) {
             (TextureFormat::Rgba8UnormSrgb | TextureFormat::Rgba8Unorm, Some(data)) => data,
             _ => {
-                converted = frame.clone().try_into_dynamic().map_err(|e| DriveError::Io(format!("cannot convert a recorded frame: {e}")))?.to_rgba8();
+                converted = shot::rgba(frame.clone())?;
                 converted.as_raw()
             }
         };
@@ -262,8 +262,7 @@ fn stitch(parts: &[Frames], labels: Option<&[String]>, path: &Path) -> std::io::
     let cell_width = sizes.iter().map(|size| size.0).max().unwrap_or(0);
     let bar = if labels.is_some() { crate::font::line_height(LABEL_SCALE) + 2 * LABEL_PADDING } else { 0 };
     let cell_height = bar + sizes.iter().map(|size| size.1).max().unwrap_or(0);
-    let columns = (parts.len() as f64).sqrt().ceil() as usize;
-    let rows = parts.len().div_ceil(columns);
+    let (columns, rows) = crate::burst::grid(parts.len());
     let width = columns * cell_width + (columns - 1) * DIVIDER;
     let height = rows * cell_height + (rows - 1) * DIVIDER;
     let mut background = [0, 0, 0, 255].repeat(width * height);
@@ -282,8 +281,10 @@ fn stitch(parts: &[Frames], labels: Option<&[String]>, path: &Path) -> std::io::
     }
     let mut readers = parts.iter().map(Frames::read).collect::<std::io::Result<Vec<_>>>()?;
     let mut writer = BufWriter::new(File::create(path)?);
+    // Every frame writes each view over the same rectangle and leaves the rest, so one
+    // canvas, drawn on the background once, serves every frame.
+    let mut canvas = background;
     for _ in 0..count {
-        let mut canvas = background.clone();
         for (index, reader) in readers.iter_mut().enumerate() {
             let frame = reader.next().expect("every part has at least `count` frames")?;
             let (w, h) = sizes[index];

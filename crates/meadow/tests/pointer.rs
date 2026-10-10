@@ -4,9 +4,9 @@ use bevy::prelude::*;
 use bevy_birdwatch::{headless, DriveError, Driver, Select};
 use meadow::{Bird, Journal, Screen, Score};
 
-fn meadow() -> Result<Driver, DriveError> {
-    Driver::new(meadow::app(headless(DefaultPlugins.build())))
-}
+mod common;
+
+use common::meadow;
 
 fn screen(bw: &Driver) -> Screen {
     *bw.world().resource::<State<Screen>>().get()
@@ -144,7 +144,7 @@ fn pointer_actions_appear_in_the_report() -> Result<(), DriveError> {
     bw.point_at(Vec2::new(30.0, 40.0))?;
     bw.click(Select::id("play"))?;
     drop(bw);
-    let report: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(out.join("report.json")).unwrap()).unwrap();
+    let report = common::report(&out);
     let calls = report["calls"].as_array().unwrap();
     let click = calls.iter().find(|c| c["call"] == "click(id:\"play\")").expect("the click is recorded");
     assert_eq!(click["frame"], 3);

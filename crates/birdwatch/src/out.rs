@@ -21,7 +21,7 @@ pub(crate) fn default_folder() -> PathBuf {
 /// `folder`, or `folder-2`, `folder-3` and so on when another driver in this process
 /// already writes to it.
 fn claim(folder: PathBuf) -> PathBuf {
-    let mut claimed = CLAIMED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut claimed = crate::lock(&CLAIMED);
     let mut candidate = folder.clone();
     let mut n = 1;
     while claimed.contains(&candidate) {

@@ -35,6 +35,12 @@ mod sound;
 mod watchdog;
 
 pub use driver::{Driver, DriverBuilder};
+
+/// `mutex`'s guard, also when a panic poisoned it. A run that panicked is the one whose
+/// report, sounds, and folders are most worth keeping, so the state stays readable.
+pub(crate) fn lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
 pub use error::DriveError;
 pub use headless::headless;
 pub use input::Keyboard;

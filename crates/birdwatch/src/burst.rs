@@ -10,8 +10,7 @@ use crate::{error::cannot_write, DriveError, Driver};
 /// The space around and between a sheet's tiles, in pixels.
 const GUTTER: u32 = 8;
 
-/// A sheet's background, the dark grey the capture framework birdwatch replaces gave its
-/// contact sheets, which stands apart from a game's black.
+/// A sheet's background, a dark grey that stands apart from a game's black.
 const BACKGROUND: Rgba<u8> = Rgba([24, 24, 28, 255]);
 
 impl Driver {
@@ -35,12 +34,10 @@ impl Driver {
                 let mut shots = Vec::new();
                 for index in 0..count {
                     if index > 0 { driver.step_frames(every)?; }
-                    let shot = driver.take_shot()?;
-                    let rgba = shot.try_into_dynamic().map_err(|e| DriveError::Io(format!("cannot convert the shot to save it: {e}")))?.to_rgba8();
+                    let rgba = crate::shot::rgba(driver.take_shot()?)?;
                     shots.push(match crop { Some(size) => centre(&rgba, size), None => rgba });
                 }
-                let path = driver.out().join(name);
-                let path = if path.extension().is_some() { path } else { path.with_extension("png") };
+                let path = driver.png_path(name);
                 tile(&shots).save(&path).map_err(|e| cannot_write(&path, e))?;
                 driver.note_files(std::slice::from_ref(&path));
                 Ok(path)
@@ -55,10 +52,17 @@ fn centre(shot: &RgbaImage, size: UVec2) -> RgbaImage {
     imageops::crop_imm(shot, (shot.width() - width) / 2, (shot.height() - height) / 2, width, height).to_image()
 }
 
+/// The columns and rows of a grid as near square as fits `count` cells, wider than tall
+/// when it cannot be square, which bursts and stitched recordings share.
+pub(crate) fn grid(count: usize) -> (usize, usize) {
+    let columns = (count as f64).sqrt().ceil().max(1.0) as usize;
+    (columns, count.div_ceil(columns))
+}
+
 /// `shots`, all one size, tiled row by row as [`Driver::save_burst`] lays them out.
 fn tile(shots: &[RgbaImage]) -> RgbaImage {
-    let columns = (shots.len() as f64).sqrt().ceil() as u32;
-    let rows = (shots.len() as u32).div_ceil(columns);
+    let (columns, rows) = grid(shots.len());
+    let (columns, rows) = (columns as u32, rows as u32);
     let (width, height) = shots.first().map_or((0, 0), RgbaImage::dimensions);
     let mut sheet = RgbaImage::from_pixel(columns * width + (columns + 1) * GUTTER, rows * height + (rows + 1) * GUTTER, BACKGROUND);
     for (index, shot) in (0..).zip(shots) {

@@ -13,7 +13,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::report::{lock, Report};
+use crate::{lock, report::Report};
 
 /// How often the watchdog checks the running step.
 const CHECK_EVERY: Duration = Duration::from_millis(100);

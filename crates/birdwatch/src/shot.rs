@@ -54,6 +54,11 @@ fn shoot(app: &mut App) -> Result<Image, DriveError> {
     receive(app, entity)
 }
 
+/// `shot`'s pixels as 8-bit RGBA, the form PNGs and recordings keep.
+pub(crate) fn rgba(shot: Image) -> Result<image::RgbaImage, DriveError> {
+    Ok(shot.try_into_dynamic().map_err(|e| DriveError::Io(format!("cannot convert a shot to RGBA: {e}")))?.to_rgba8())
+}
+
 /// Fails unless `app` renders into an offscreen image a shot can read.
 pub(crate) fn check_renderer(app: &App) -> Result<(), DriveError> {
     if app.get_sub_app(RenderApp).is_none() { return Err(DriveError::NoRenderer); }
@@ -186,7 +191,7 @@ fn collect(app: &mut App, entity: Entity) -> Result<Image, DriveError> {
         // (`collect_screenshots`), so one poll can run before the mapping is requested,
         // and nothing would poll again.
         let _ = device.poll(PollType::wait_indefinitely());
-        let received = receiver.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).recv_timeout(Duration::from_millis(1));
+        let received = crate::lock(&receiver).recv_timeout(Duration::from_millis(1));
         match received {
             Ok((from, image)) if from == entity => return Ok(image),
             Ok((from, image)) => {
