@@ -5,7 +5,6 @@ use std::{fs::File, io::BufReader, path::Path};
 use bevy::prelude::*;
 use bevy_birdwatch::{headless, DriveError, Driver, Lockstep, RecordingFormat, Select};
 
-mod common;
 use meadow::Screen;
 
 fn playing() -> Result<Driver, DriveError> {
@@ -45,7 +44,7 @@ fn probe(path: &Path) -> String {
 #[test]
 fn a_recording_keeps_every_step_s_frame() -> Result<(), DriveError> {
     let mut bw = playing()?;
-    common::step_until_drawn(&mut bw)?;
+    bw.step_until_drawn(600)?;
     bw.start_recording("walk")?;
     bw.keyboard().press(KeyCode::KeyD)?;
     bw.step(10)?;
@@ -173,7 +172,7 @@ fn lockstep_of_two_views(formats: &[RecordingFormat], names: [Option<&str>; 2]) 
     game.driver(2).world_mut().resource_mut::<NextState<Screen>>().set(Screen::Playing);
     // A driver that never stepped has no frame to shoot.
     game.step(3)?;
-    for rendered in [1, 2] { common::step_until_drawn(&mut game.driver(rendered))?; }
+    for rendered in [1, 2] { game.driver(rendered).step_until_drawn(600)?; }
     Ok(game)
 }
 
@@ -275,7 +274,7 @@ fn tile(sheet: &image::RgbaImage, columns: u32, (width, height): (u32, u32), ind
 #[test]
 fn a_burst_tiles_its_shots_into_one_sheet() -> Result<(), DriveError> {
     let mut bw = playing()?;
-    common::step_until_drawn(&mut bw)?;
+    bw.step_until_drawn(600)?;
     let first = bw.shot()?;
     bw.keyboard().press(KeyCode::KeyD)?;
     let path = bw.save_burst("walk", 10, 6, None)?;

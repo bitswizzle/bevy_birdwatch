@@ -10,8 +10,6 @@ use std::{
 use bevy::prelude::*;
 use bevy_birdwatch::{free_udp_address, headless, DriveError, Driver, Link, Lockstep, Select};
 
-mod common;
-
 /// Which app ran which frame, in the order they ran, shared by every app of a test.
 #[derive(Resource, Clone, Default)]
 struct RunOrder(Arc<Mutex<Vec<(String, u32)>>>);
@@ -130,7 +128,7 @@ fn a_lockstep_mixes_rendered_and_render_less_drivers() -> Result<(), DriveError>
     game.driver(2).world_mut().resource_mut::<NextState<meadow::Screen>>().set(meadow::Screen::Playing);
     game.step(3)?;
     assert_eq!(game.driver(0).shot().unwrap_err(), DriveError::NoRenderer);
-    for rendered in [1, 2] { common::step_until_drawn(&mut game.driver(rendered))?; }
+    for rendered in [1, 2] { game.driver(rendered).step_until_drawn(600)?; }
     let menu = game.driver(1).shot()?;
     let round = game.driver(2).shot()?;
     assert_eq!((menu.width(), menu.height()), (1280, 720));

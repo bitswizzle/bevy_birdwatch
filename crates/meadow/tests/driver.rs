@@ -5,8 +5,6 @@ use std::time::Duration;
 use bevy::prelude::*;
 use bevy_birdwatch::{headless, DriveError, Driver};
 
-mod common;
-
 fn meadow() -> App {
     meadow::app(headless(DefaultPlugins.build()))
 }
@@ -105,14 +103,16 @@ fn near(color: [u8; 4], srgb: [f32; 3]) -> bool {
 /// Pins settling: Bevy compiles render pipelines on a task pool and draws without them
 /// meanwhile, and driven frames come in milliseconds, so a shot must wait for them. The
 /// prototype lost every sprite at frame 18 in 2 of 25 runs without it. The first shot
-/// that draws anything at all, once shaders have loaded, already shows every sprite.
+/// once shaders have loaded already shows every sprite, while pipelines may still compile.
+/// On Metal the clear colour drew before the sprite shaders loaded, so a frame with any
+/// pixel drawn did not mean the shaders had.
 #[test]
 fn the_first_drawn_shot_shows_every_sprite() -> Result<(), DriveError> {
     let mut bw = Driver::new(meadow())?;
     bw.world_mut().resource_mut::<NextState<meadow::Screen>>().set(meadow::Screen::Playing);
     bw.step(1)?;
-    let drawn = common::step_until_drawn(&mut bw)?;
-    let shot = Image { data: Some(drawn), ..bw.shot()? };
+    bw.step_until_drawn(600)?;
+    let shot = bw.shot()?;
     // A 1280 by 720 window centred on the meadow: world (x, y) shows at (640 + x, 360 - y).
     let at = |world: Vec2| ((640.0 + world.x) as u32, (360.0 - world.y) as u32);
     let (px, py) = at(Vec2::ZERO);
@@ -371,7 +371,7 @@ fn a_failed_call_saves_a_failure_shot() -> Result<(), DriveError> {
     let mut bw = Driver::new(meadow())?;
     // A driver that never stepped has no frame to shoot.
     bw.step(3)?;
-    common::step_until_drawn(&mut bw)?;
+    bw.step_until_drawn(600)?;
     assert_eq!(bw.step_until(2, |_| false).unwrap_err(), DriveError::NeverHeld { max_frames: 2 });
     let failure = bw.out().join("failure.png");
     let shot = bw.shot()?;

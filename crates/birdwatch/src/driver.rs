@@ -226,10 +226,32 @@ impl Driver {
         self.call(|| format!("step_until({max_frames})"), |driver| step_until(driver, max_frames, |driver| condition(driver.app.world_mut()), |driver| driver.step_frames(1)))
     }
 
+    /// Steps until no render pipeline the frame the last step rendered needed waits for
+    /// shaders, and returns how many steps that took, 0 when none did. A [`Driver::shot`]
+    /// of that frame then shows everything it draws. Step once after spawning what the
+    /// shot should show: a frame that has not rendered it yet needs no pipeline for it.
+    /// Fails after `max_frames` steps, on an app without Bevy's renderer or one not built
+    /// with [`crate::headless`], and when a step fails as [`Driver::step`] can.
+    pub fn step_until_drawn(&mut self, max_frames: u32) -> Result<u32, DriveError> {
+        // Bevy loads shaders in wall time and takes them in only as the game steps, so a
+        // shot cannot wait for them the way it waits for compiling pipelines. On Metal the
+        // clear colour lands before the sprite shaders do, so checking for any drawn pixel
+        // passed on a frame that held only the background.
+        self.call(
+            || format!("step_until_drawn({max_frames})"),
+            |driver| {
+                crate::shot::check_renderer(&driver.app)?;
+                step_until(driver, max_frames, |driver| !crate::shot::waits_for_shaders(&driver.app), |driver| driver.step_frames(1))
+            },
+        )
+    }
+
     /// An image of the frame the last step rendered, taken without advancing the game. It
     /// waits until the render pipelines the frame needs have compiled, so it shows what a
-    /// step that started with them ready would have drawn. Fails on an app without
-    /// Bevy's renderer, or one not built with [`crate::headless`].
+    /// step that started with them ready would have drawn. Pipelines that still wait for
+    /// shaders draw nothing until a later step, so a shot early in a run calls
+    /// [`Driver::step_until_drawn`] first. Fails on an app without Bevy's renderer, or one
+    /// not built with [`crate::headless`].
     pub fn shot(&mut self) -> Result<Image, DriveError> {
         self.call(|| "shot()".into(), |driver| driver.take_shot())
     }

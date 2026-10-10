@@ -100,8 +100,15 @@ to exit.
 `shot()` returns an image of the frame the last step rendered, and `save_shot(name)`
 writes it as a PNG. A shot does not advance the game. It waits for render pipelines that
 are still compiling, so it shows everything the frame draws. Shaders that have not loaded
-yet arrive only with the next step, so a shot in the first frame or two may miss what they
-draw.
+yet arrive only with a later step, so a shot early in a run, or just after something new
+first appears, may miss what they draw. `step_until_drawn(max_frames)` steps until the last
+frame had every render pipeline it needed:
+
+```rust
+bw.step(1)?; // render what was just spawned
+bw.step_until_drawn(600)?;
+let shot = bw.shot()?;
+```
 
 `save_burst(name, every, count, crop)` takes `count` shots `every` steps apart and tiles
 them into one PNG, so you can read an animation at a glance. With
