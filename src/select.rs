@@ -249,19 +249,20 @@ fn outline_from(world: &World, entity: Entity, depth: usize, listed: &mut Vec<Ou
     let id = world.get::<TestId>(entity).map(|t| t.as_str().to_string());
     let name = world.get::<Name>(entity).map(|n| n.as_str().to_string());
     let text = world.get::<Text>(entity).map(|t| t.0.clone());
+    // `UiGlobalTransform` and `ComputedNode` are in physical pixels, and the outline, like
+    // pointer positions, in logical ones.
+    let rect = match (world.get::<ComputedNode>(entity), world.get::<UiGlobalTransform>(entity)) {
+        (Some(node), Some(transform)) => {
+            let (centre, size) = (transform.translation * node.inverse_scale_factor(), node.size() * node.inverse_scale_factor());
+            [centre.x, centre.y, size.x, size.y]
+        }
+        _ => [0.0; 4],
+    };
+    // A node laid out to no size, such as one with `Display::None` or a prompt waiting
+    // for a target, shows nothing, though its visibility is inherited as visible.
+    if rect[2] <= 0.0 || rect[3] <= 0.0 { return; }
     let shown = id.is_some() || name.is_some() || text.is_some();
-    if shown {
-        // `UiGlobalTransform` and `ComputedNode` are in physical pixels, and the outline,
-        // like pointer positions, in logical ones.
-        let rect = match (world.get::<ComputedNode>(entity), world.get::<UiGlobalTransform>(entity)) {
-            (Some(node), Some(transform)) => {
-                let (centre, size) = (transform.translation * node.inverse_scale_factor(), node.size() * node.inverse_scale_factor());
-                [centre.x, centre.y, size.x, size.y]
-            }
-            _ => [0.0; 4],
-        };
-        listed.push(Outlined { depth, id, name, text, rect });
-    }
+    if shown { listed.push(Outlined { depth, id, name, text, rect }); }
     // `Children` is in layout order, which is the order the screen shows them in.
     let Some(children) = world.get::<Children>(entity) else { return };
     for child in children.iter() { outline_from(world, child, depth + usize::from(shown), listed); }
