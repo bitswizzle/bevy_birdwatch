@@ -25,9 +25,16 @@ pub enum RecordingFormat {
     /// but runs to hundreds of MB for some seconds of real game art.
     AnimatedPng,
     /// `<name>.mp4`, AV1 video encoded with `rav1e` and muxed with `muxide`, both pure
-    /// Rust: small, but lossy.
+    /// Rust: small, but lossy. With the `opus` feature it also carries the run's sound as
+    /// an Opus track, encoded in pure Rust with `rusty-opus`.
     #[cfg(feature = "av1")]
     Mp4,
+    /// `<name>.wav`, the sound the run played during the recording, 16-bit stereo at
+    /// 48 kHz, one frame time of samples per step, so it lines up with the frames exactly.
+    /// Only an app whose sound plays through birdwatch, with the `audio` feature and
+    /// Bevy's audio, writes one.
+    #[cfg(feature = "audio")]
+    Wav,
 }
 
 impl RecordingFormat {
@@ -37,16 +44,21 @@ impl RecordingFormat {
             Self::AnimatedPng => "png",
             #[cfg(feature = "av1")]
             Self::Mp4 => "mp4",
+            #[cfg(feature = "audio")]
+            Self::Wav => "wav",
         }
     }
 
     /// The formats a driver records in unless told otherwise: the animated PNG, which keeps
-    /// exact pixels for checks against shots, and with the `av1` feature the MP4 too.
+    /// exact pixels for checks against shots, with the `av1` feature the MP4 too, and with
+    /// the `audio` feature the WAV.
     pub(crate) fn defaults() -> Vec<Self> {
         vec![
             Self::AnimatedPng,
             #[cfg(feature = "av1")]
             Self::Mp4,
+            #[cfg(feature = "audio")]
+            Self::Wav,
         ]
     }
 }
@@ -80,6 +92,10 @@ pub(crate) struct Frames {
     /// window had at startup, so every frame has it.
     size: Option<(u32, u32)>,
     count: u32,
+    /// The sound the run played meanwhile, interleaved stereo at 48 kHz, when it plays
+    /// through birdwatch. A step adds one frame time of it, so it is a few seconds of
+    /// memory per minute, kept in memory rather than a scratch file.
+    audio: Option<Vec<f32>>,
 }
 
 impl Driver {
@@ -98,7 +114,11 @@ impl Driver {
             shot::check_renderer(&driver.app)?;
             let path = driver.out().join(format!(".{name}.frames"));
             let file = File::create(&path).map_err(|e| DriveError::Io(format!("cannot create {}: {e}", path.display())))?;
-            driver.recording = Some(Recording { name: name.to_string(), writer: BufWriter::new(file), frames: Frames { path, size: None, count: 0 } });
+            #[cfg(feature = "audio")]
+            let audio = driver.app.world().contains_resource::<crate::sound::Mixer>().then(Vec::new);
+            #[cfg(not(feature = "audio"))]
+            let audio = None;
+            driver.recording = Some(Recording { name: name.to_string(), writer: BufWriter::new(file), frames: Frames { path, size: None, count: 0, audio } });
             Ok(())
         })?;
         Ok(self)
@@ -127,6 +147,11 @@ impl Driver {
         let mut frame = shot::receive(&mut self.app, requested)?;
         if shot::frame_incomplete(&self.app) { frame = shot::retake(&mut self.app)?; }
         let Some(recording) = self.recording.as_mut() else { return Ok(()) };
+        // The step's sound comes with its frame, so the two stay in step.
+        #[cfg(feature = "audio")]
+        if let (Some(audio), Some(mixer)) = (recording.frames.audio.as_mut(), self.app.world().get_resource::<crate::sound::Mixer>()) {
+            audio.extend_from_slice(&mixer.step);
+        }
         recording.push(&frame)
     }
 
@@ -197,6 +222,12 @@ fn write_formats(frames: &Frames, name: &str, out: &Path, frame_time: Duration, 
             RecordingFormat::AnimatedPng => write_apng(frames, rate, &file),
             #[cfg(feature = "av1")]
             RecordingFormat::Mp4 => av1::write_mp4(frames, rate, &file),
+            // An app without sound through birdwatch has nothing to write.
+            #[cfg(feature = "audio")]
+            RecordingFormat::Wav => match &frames.audio {
+                Some(audio) => write_wav(audio, &file),
+                None => continue,
+            },
         };
         written.map_err(|e| cannot_write(&file, e))?;
         files.push(file);
@@ -224,7 +255,7 @@ pub(crate) fn write_stitched(name: &str, parts: Vec<Frames>, labels: Option<&[St
 /// lays them out.
 fn stitch(parts: &[Frames], labels: Option<&[String]>, path: &Path) -> std::io::Result<Frames> {
     let count = parts.iter().map(|part| part.count).min().unwrap_or(0);
-    if count == 0 { return Ok(Frames { path: path.to_path_buf(), size: None, count: 0 }); }
+    if count == 0 { return Ok(Frames { path: path.to_path_buf(), size: None, count: 0, audio: None }); }
     let sizes: Vec<(usize, usize)> = parts.iter().map(|part| { let (w, h) = part.size(); (w as usize, h as usize) }).collect();
     let cell_width = sizes.iter().map(|size| size.0).max().unwrap_or(0);
     let bar = if labels.is_some() { crate::font::line_height(LABEL_SCALE) + 2 * LABEL_PADDING } else { 0 };
@@ -263,7 +294,9 @@ fn stitch(parts: &[Frames], labels: Option<&[String]>, path: &Path) -> std::io::
         writer.write_all(&canvas)?;
     }
     writer.flush()?;
-    Ok(Frames { path: path.to_path_buf(), size: Some((width as u32, height as u32)), count })
+    // A stitched video carries one sound, its first view's, since mixing several players'
+    // would repeat every sound they share.
+    Ok(Frames { path: path.to_path_buf(), size: Some((width as u32, height as u32)), count, audio: parts[0].audio.clone() })
 }
 
 impl Frames {
@@ -319,16 +352,48 @@ fn write_apng(frames: &Frames, rate: FrameRate, out: &Path) -> Result<(), Box<dy
     Ok(())
 }
 
+/// Writes `audio`, interleaved stereo at 48 kHz, as a 16-bit PCM WAV at `out`, each
+/// sample clipped to full scale.
+#[cfg(feature = "audio")]
+fn write_wav(audio: &[f32], out: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    const CHANNELS: u16 = 2;
+    const BITS: u16 = 16;
+    let rate = crate::sound::RATE;
+    let data_len = u32::try_from(audio.len() * 2)?;
+    let mut file = BufWriter::new(File::create(out)?);
+    file.write_all(b"RIFF")?;
+    file.write_all(&(36 + data_len).to_le_bytes())?;
+    file.write_all(b"WAVEfmt ")?;
+    file.write_all(&16u32.to_le_bytes())?;
+    file.write_all(&1u16.to_le_bytes())?;
+    file.write_all(&CHANNELS.to_le_bytes())?;
+    file.write_all(&rate.to_le_bytes())?;
+    file.write_all(&(rate * u32::from(CHANNELS * BITS / 8)).to_le_bytes())?;
+    file.write_all(&(CHANNELS * BITS / 8).to_le_bytes())?;
+    file.write_all(&BITS.to_le_bytes())?;
+    file.write_all(b"data")?;
+    file.write_all(&data_len.to_le_bytes())?;
+    for sample in audio {
+        file.write_all(&((sample.clamp(-1.0, 1.0) * f32::from(i16::MAX)).round() as i16).to_le_bytes())?;
+    }
+    file.flush()?;
+    Ok(())
+}
+
 #[cfg(feature = "av1")]
 mod av1 {
     use std::{fs::File, io::BufWriter, path::Path};
 
-    use muxide::api::{Muxer, MuxerBuilder, VideoCodec};
+    use muxide::api::MuxerBuilder;
+    #[cfg(feature = "opus")]
+    use muxide::api::AudioCodec;
+    use muxide::api::VideoCodec;
     use rav1e::{color::*, prelude::*};
 
     use super::{FrameRate, Frames};
 
-    /// Encodes the recorded `frames` as AV1 into an MP4 at `out`.
+    /// Encodes the recorded `frames` as AV1 into an MP4 at `out`, with their sound as an
+    /// Opus track when the `opus` feature is on and they have sound.
     pub(super) fn write_mp4(frames: &Frames, rate: FrameRate, out: &Path) -> Result<(), Box<dyn std::error::Error>> {
         let (width, height) = frames.size();
         let (w, h) = (width as usize, height as usize);
@@ -349,11 +414,24 @@ mod av1 {
         };
         let mut ctx: Context<u8> = Config::new().with_encoder_config(encoder).with_threads(0).new_context()?;
         let seconds_per_frame = f64::from(rate.num) / f64::from(rate.den);
-        let mut muxer = MuxerBuilder::new(BufWriter::new(File::create(out)?)).video(VideoCodec::Av1, width, height, 1.0 / seconds_per_frame).build()?;
-        let drain = |ctx: &mut Context<u8>, muxer: &mut Muxer<BufWriter<File>>| -> Result<(), Box<dyn std::error::Error>> {
+        let builder = MuxerBuilder::new(BufWriter::new(File::create(out)?)).video(VideoCodec::Av1, width, height, 1.0 / seconds_per_frame);
+        #[cfg(feature = "opus")]
+        let (builder, mut sound) = match &frames.audio {
+            Some(audio) => (builder.audio(AudioCodec::Opus, crate::sound::RATE, 2), opus::packets(audio)?.into_iter().peekable()),
+            None => (builder, Vec::new().into_iter().peekable()),
+        };
+        let mut muxer = builder.build()?;
+        // The muxer takes the tracks interleaved in time order, and no sound before the
+        // first video frame, so the sound due by each video packet follows it.
+        let mut drain = |ctx: &mut Context<u8>, muxer: &mut muxide::api::Muxer<BufWriter<File>>| -> Result<(), Box<dyn std::error::Error>> {
             loop {
                 match ctx.receive_packet() {
-                    Ok(packet) => muxer.write_video(packet.input_frameno as f64 * seconds_per_frame, &packet.data, packet.frame_type == FrameType::KEY)?,
+                    Ok(packet) => {
+                        let at = packet.input_frameno as f64 * seconds_per_frame;
+                        muxer.write_video(at, &packet.data, packet.frame_type == FrameType::KEY)?;
+                        #[cfg(feature = "opus")]
+                        while let Some((pts, data)) = sound.next_if(|(pts, _)| *pts <= at) { muxer.write_audio(pts, &data)?; }
+                    }
                     Err(EncoderStatus::Encoded) => {}
                     Err(EncoderStatus::NeedMoreData | EncoderStatus::LimitReached) => return Ok(()),
                     Err(e) => return Err(format!("rav1e: {e:?}").into()),
@@ -372,8 +450,39 @@ mod av1 {
         }
         ctx.flush();
         drain(&mut ctx, &mut muxer)?;
+        #[cfg(feature = "opus")]
+        for (pts, data) in sound { muxer.write_audio(pts, &data)?; }
         muxer.finish()?;
         Ok(())
+    }
+
+    #[cfg(feature = "opus")]
+    mod opus {
+        use rusty_opus::{Application, OpusEncoder};
+
+        use crate::sound::RATE;
+
+        /// Samples per channel in an Opus packet: 20 ms, the length players expect.
+        const PACKET: usize = 960;
+
+        /// Opus packets, each with its start in seconds.
+        type Packets = Vec<(f64, Vec<u8>)>;
+
+        /// `audio`, interleaved stereo at 48 kHz, as Opus packets with their start in
+        /// seconds. The last packet is padded with silence to full length.
+        pub(super) fn packets(audio: &[f32]) -> Result<Packets, Box<dyn std::error::Error>> {
+            let mut encoder = OpusEncoder::new(RATE as i32, 2, Application::Audio)?;
+            encoder.bitrate_bps = 128_000;
+            let mut packet = [0u8; 4000];
+            let mut packets = Vec::new();
+            for (index, chunk) in audio.chunks(PACKET * 2).enumerate() {
+                let mut frame = chunk.to_vec();
+                frame.resize(PACKET * 2, 0.0);
+                let len = encoder.encode(&frame, PACKET, &mut packet)?;
+                packets.push(((index * PACKET) as f64 / f64::from(RATE), packet[..len].to_vec()));
+            }
+            Ok(packets)
+        }
     }
 
     /// `rgba` as BT.709 limited-range Y'CbCr with 4:2:0 chroma, which AV1 in MP4 plays

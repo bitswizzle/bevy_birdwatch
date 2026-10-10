@@ -4,7 +4,7 @@
 //! spot by clicking them, and a HUD. Every position is fixed, so a driven run is the
 //! same on every machine.
 
-use bevy::{app::PluginGroupBuilder, prelude::*};
+use bevy::{app::PluginGroupBuilder, audio::Pitch, prelude::*};
 use bevy_birdwatch::{AddProbe, TestId};
 
 /// The game built on `plugins`: `DefaultPlugins.build()` for a window, or
@@ -117,9 +117,11 @@ fn spawn_menu(mut commands: Commands) {
         ))
         .with_children(|root| {
             root.spawn((Text::new("MEADOW"), TextFont { font_size: FontSize::Px(64.0), ..default() }));
-            root.spawn(button("PLAY")).observe(|_: On<Pointer<Click>>, mut next: ResMut<NextState<Screen>>, mut score: ResMut<Score>| {
+            // A short tone marks the start of a round, which recordings carry (#37).
+            root.spawn(button("PLAY")).observe(|_: On<Pointer<Click>>, mut commands: Commands, mut pitches: ResMut<Assets<Pitch>>, mut next: ResMut<NextState<Screen>>, mut score: ResMut<Score>| {
                 *score = Score::default();
                 next.set(Screen::Playing);
+                commands.spawn((AudioPlayer(pitches.add(Pitch::new(440.0, std::time::Duration::from_millis(500)))), PlaybackSettings::DESPAWN));
             });
             root.spawn(button("JOURNAL")).observe(|_: On<Pointer<Click>>, mut next: ResMut<NextState<Screen>>| next.set(Screen::Journal));
             root.spawn(button("QUIT")).observe(|_: On<Pointer<Click>>, mut exit: MessageWriter<AppExit>| { exit.write(AppExit::Success); });
