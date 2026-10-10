@@ -440,10 +440,11 @@ that serves itself under a driver, one command per call, with no test to compile
 
 ### Serve a game
 
-The game opts in with the `serve` feature and a few lines in its `main`:
+The game opts in with the `serve` feature and a few lines in its `main`. `serving()` holds
+when `birdwatch start` started the process, so the game needs no flag of its own:
 
 ```rust
-if std::env::args().any(|arg| arg == "--birdwatch") {
+if bevy_birdwatch::serving() {
     bevy_birdwatch::serve(my_game::app(headless(DefaultPlugins.build())));
 }
 ```
@@ -452,12 +453,12 @@ Install the command line from a checkout of this repository with
 `cargo install --path crates/cli`, then:
 
 ```text
-birdwatch start -- cargo run -p my_game -- --birdwatch   # returns once the game serves
-birdwatch probes                                         # every probe's value
-birdwatch wait screen=Menu                               # steps until a probe reads a value
+birdwatch start -- cargo run -p my_game   # returns once the game serves
+birdwatch probes                          # every probe's value
+birdwatch wait screen=Menu                # steps until a probe reads a value
 birdwatch step 30
-birdwatch shot menu                                      # prints the PNG's path
-birdwatch stop                                           # the game writes its report
+birdwatch shot menu                       # prints the PNG's path
+birdwatch stop                            # the game writes its report
 ```
 
 ### Act on the game
@@ -495,7 +496,7 @@ shot round
 ```
 
 ```text
-birdwatch run menu.bw -- cargo run -p my_game -- --birdwatch
+birdwatch run menu.bw -- cargo run -p my_game
 ```
 
 ### Sessions and exit codes

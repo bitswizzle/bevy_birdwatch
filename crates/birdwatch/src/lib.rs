@@ -50,4 +50,4 @@ pub use select::{Candidate, Select, TestId};
 #[cfg(feature = "audio")]
 pub use sound::{AddRecordedAudioSource, RecordedAudioSink};
 #[cfg(feature = "serve")]
-pub use serve::serve;
+pub use serve::{serve, serving};

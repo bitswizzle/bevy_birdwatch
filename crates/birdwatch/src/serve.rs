@@ -22,12 +22,21 @@ use birdwatch_protocol::{By, ProbeChange, Request, Response, Selector, Session, 
 use crate::Point;
 use crate::{DriveError, Driver, Select};
 
+/// Whether `birdwatch start` started this process to serve, which a game's `main` asks to
+/// choose between [`serve`] and its usual run. `start` names the session folder in
+/// `BIRDWATCH_SESSION_DIR`, which a process started any other way lacks, so a game needs
+/// no flag of its own. Processes a served game starts inherit the variable, so a game
+/// that starts others, such as a server of its own, removes it from their environment.
+pub fn serving() -> bool {
+    std::env::var_os(SESSION_DIR_VAR).is_some()
+}
+
 /// Serves `app` to the `birdwatch` command line until a client stops it, then exits the
-/// process with code 0. A game calls it in place of `App::run` when started with
-/// `--birdwatch`, with its app built on [`crate::headless`] as for any [`Driver`]:
+/// process with code 0. A game calls it in place of `App::run` when [`serving`], with its
+/// app built on [`crate::headless`] as for any [`Driver`]:
 ///
 /// ```ignore
-/// if std::env::args().any(|arg| arg == "--birdwatch") {
+/// if bevy_birdwatch::serving() {
 ///     bevy_birdwatch::serve(my_game::app(bevy_birdwatch::headless(DefaultPlugins.build())));
 /// }
 /// ```

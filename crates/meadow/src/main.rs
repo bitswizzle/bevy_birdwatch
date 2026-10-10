@@ -1,10 +1,10 @@
 //! Meadow in a normal window, for playing it by hand, or served to the `birdwatch`
-//! command line with `--birdwatch`.
+//! command line when `birdwatch start` runs it.
 
 use bevy::prelude::*;
 
 fn main() -> AppExit {
-    if std::env::args().any(|arg| arg == "--birdwatch") {
+    if bevy_birdwatch::serving() {
         bevy_birdwatch::serve(meadow::app(bevy_birdwatch::headless(DefaultPlugins.build())));
     }
     meadow::app(DefaultPlugins.build()).run()
