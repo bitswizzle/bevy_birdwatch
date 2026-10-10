@@ -280,17 +280,20 @@ fn a_short_run_exits_cleanly() {
     assert!(output.status.success(), "the child ended with {:?}", output.status);
 }
 
-/// Pins silence: a driven run plays beside other work and shows no window, so nothing it
-/// plays reaches the speakers. The global volume is silent from the start, and stays so
-/// when game code changes it, while the game's audio code keeps running.
+/// Pins #16: a driven run opens no audio device, as on a machine without speakers, so it
+/// never reaches the speakers and never hangs in a sound server, as PipeWire's ALSA plugin
+/// did in stripped environments. Nothing plays a sound, so its player gets no sink, while
+/// sounds still exist as assets for the game to load.
 #[test]
-fn a_driven_run_is_silent() -> Result<(), DriveError> {
-    use bevy::audio::{GlobalVolume, Volume};
+fn a_driven_run_opens_no_audio_device() -> Result<(), DriveError> {
+    use bevy::audio::{AudioPlayer, AudioSink, AudioSource, GlobalVolume, Pitch};
     let mut bw = Driver::new(meadow())?;
-    assert_eq!(bw.world().resource::<GlobalVolume>().volume, Volume::SILENT);
-    bw.world_mut().insert_resource(GlobalVolume::new(Volume::Linear(1.0)));
-    bw.step(1)?;
-    assert_eq!(bw.world().resource::<GlobalVolume>().volume, Volume::SILENT);
+    let pitch = bw.world_mut().resource_mut::<Assets<Pitch>>().add(Pitch::new(440.0, Duration::from_secs(1)));
+    let player = bw.world_mut().spawn(AudioPlayer(pitch)).id();
+    bw.step(3)?;
+    assert!(bw.world().get::<AudioSink>(player).is_none(), "the sound played on a device");
+    assert!(bw.world().contains_resource::<Assets<AudioSource>>(), "sounds cannot load");
+    assert!(bw.world().contains_resource::<GlobalVolume>(), "game code that sets the volume would fail");
     Ok(())
 }
 
