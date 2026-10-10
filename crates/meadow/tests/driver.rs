@@ -261,9 +261,12 @@ fn the_watchdog_aborts_a_hung_step() {
     let started = std::time::Instant::now();
     let output = run_child(&["--exact", "watchdog_child", "--nocapture"], &[("BIRDWATCH_WATCHDOG_OUT", out.as_os_str())]);
     assert!(started.elapsed() < Duration::from_secs(30), "the watchdog took {:?}", started.elapsed());
-    // `std::process::abort` raises SIGABRT, which is 6 on every Unix.
+    // `std::process::abort` raises SIGABRT, which is 6 on every Unix. On Windows it fails
+    // fast, which ends the process with STATUS_STACK_BUFFER_OVERRUN.
     #[cfg(unix)]
     assert_eq!(std::os::unix::process::ExitStatusExt::signal(&output.status), Some(6), "not aborted: {:?}", output.status);
+    #[cfg(windows)]
+    assert_eq!(output.status.code(), Some(0xC000_0409_u32 as i32), "not aborted: {:?}", output.status);
     let report: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(out.join("report.json")).unwrap()).unwrap();
     std::fs::remove_dir_all(&out).ok();
     assert_eq!(report["summary"]["result"], "watchdog");
