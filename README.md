@@ -68,6 +68,10 @@ are still compiling, so it shows everything the frame draws. Shaders that have n
 yet arrive only with the next step, so a shot in the first frame or two may still miss
 what they draw.
 
+`save_burst(name, every, count, crop)` takes `count` shots `every` steps apart and tiles
+them into one PNG, to read an animation at a glance. With `crop: Some((width, height))`,
+each shot keeps only its centre.
+
 Screenshots the game takes of its primary window read the offscreen image and reach the
 game as usual.
 

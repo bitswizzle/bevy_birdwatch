@@ -252,7 +252,7 @@ impl Driver {
     }
 
     /// A shot, watched like a step, since it renders.
-    fn take_shot(&mut self) -> Result<Image, DriveError> {
+    pub(crate) fn take_shot(&mut self) -> Result<Image, DriveError> {
         let app = &mut self.app;
         self.watchdog.watch(|| crate::shot::take(app))
     }
