@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 
 /// What a client asks a served game to do. Every request runs to its end before the
 /// game answers, and the game advances only while a request steps it.
-#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(tag = "command", rename_all = "snake_case")]
 pub enum Request {
     /// Advance the game `frames` frames.
@@ -38,12 +38,175 @@ pub enum Request {
         /// The file name.
         name: String,
     },
+    /// Click the target: move the pointer there, press, and release the left button,
+    /// three frames in all.
+    Click {
+        /// What to click.
+        target: Target,
+    },
+    /// Press the left button at `from`, move to `to`, and release there, seven frames in
+    /// all.
+    Drag {
+        /// Where the drag starts.
+        from: Target,
+        /// Where it ends.
+        to: Target,
+    },
+    /// Move the pointer over the target and turn the mouse wheel, two frames in all.
+    Scroll {
+        /// What to scroll over.
+        target: Selector,
+        /// Logical pixels to scroll sideways.
+        #[serde(default)]
+        dx: f32,
+        /// Logical pixels to scroll down.
+        dy: f32,
+    },
+    /// Move the pointer to the target without pressing, one frame.
+    Point {
+        /// Where to point.
+        target: Target,
+    },
+    /// Press a key and keep it down, without stepping.
+    KeyPress {
+        /// The key, as Bevy's `KeyCode` names it, such as `KeyW` or `Space`.
+        key: String,
+    },
+    /// Release a key, without stepping.
+    KeyRelease {
+        /// The key.
+        key: String,
+    },
+    /// Hold a key down for `frames` frames and release it.
+    KeyHold {
+        /// The key.
+        key: String,
+        /// How many frames to hold it.
+        frames: u32,
+    },
+    /// Type text, one frame per character.
+    TypeText {
+        /// The text.
+        text: String,
+    },
+    /// Press a mouse button and keep it down, without stepping.
+    MousePress {
+        /// The button.
+        button: MouseButton,
+    },
+    /// Release a mouse button, without stepping.
+    MouseRelease {
+        /// The button.
+        button: MouseButton,
+    },
+    /// Hold a mouse button down for `frames` frames and release it.
+    MouseHold {
+        /// The button.
+        button: MouseButton,
+        /// How many frames to hold it.
+        frames: u32,
+    },
+    /// Read the visible UI, into the response's `ui`.
+    Ui,
+    /// Take `count` shots `every` frames apart and tile them into one sheet, as
+    /// `<name>.png` in the session folder.
+    Burst {
+        /// The file name.
+        name: String,
+        /// Frames between shots.
+        every: u32,
+        /// How many shots.
+        count: u32,
+        /// Keep only each shot's centre, `[width, height]` pixels.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        crop: Option<[u32; 2]>,
+    },
+    /// Start recording every frame stepped from now on as `name`.
+    Record {
+        /// The recording's name.
+        name: String,
+    },
+    /// Stop recording and write the recording's files.
+    RecordStop,
     /// End the game. It writes its report and exits after answering.
     Stop,
 }
 
+/// Which entity an action targets, as birdwatch's `Select` does: one of a test id, a Bevy
+/// `Name`, or a visible UI text, optionally only inside the entity another selector
+/// matches, and optionally the `nth` of several matches, counting from 0.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq)]
+pub struct Selector {
+    /// What the entity is matched by.
+    #[serde(flatten)]
+    pub by: By,
+    /// Only entities inside the one this selector matches.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub within: Option<Box<Selector>>,
+    /// The match at this index, in entity order, when several match.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nth: Option<usize>,
+}
+
+/// What a [`Selector`] matches an entity by.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum By {
+    /// The entity's test id.
+    Id(String),
+    /// The entity's Bevy `Name`.
+    Name(String),
+    /// The text a visible UI text node reads.
+    Text(String),
+}
+
+/// Where a pointer action goes: a position, or where the entity a selector matches shows.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(untagged)]
+pub enum Target {
+    /// A position in logical pixels from the top left.
+    Position {
+        /// Pixels from the left.
+        x: f32,
+        /// Pixels from the top.
+        y: f32,
+    },
+    /// The entity this selector matches.
+    Selector(Selector),
+}
+
+/// A mouse button.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum MouseButton {
+    /// The left, primary button.
+    Left,
+    /// The right, secondary button.
+    Right,
+    /// The middle button.
+    Middle,
+}
+
+/// A visible UI node with a test id, a name, or text, as [`Request::Ui`] lists it.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+pub struct UiNode {
+    /// How many listed nodes it sits inside.
+    pub depth: usize,
+    /// Its test id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// Its Bevy `Name`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// The text it reads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    /// Its centre and size, `[x, y, width, height]` in logical pixels.
+    pub rect: [f32; 4],
+}
+
 /// A served game's answer to one [`Request`].
-#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Default)]
 pub struct Response {
     /// The frame the game is on after the request.
     pub frame: u64,
@@ -62,6 +225,10 @@ pub struct Response {
     /// For [`Request::Wait`]: how many frames the wait stepped.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub steps: Option<u32>,
+    /// For [`Request::Ui`]: the visible UI, depth first, each node after the one it sits
+    /// in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ui: Option<Vec<UiNode>>,
 }
 
 /// A probe's new value and the frame it was read on.

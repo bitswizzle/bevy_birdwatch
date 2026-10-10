@@ -27,6 +27,8 @@ pub enum DriveError {
     ShotTimeout(Duration),
     /// Reading or writing a file failed.
     Io(String),
+    /// No key has this name, as a client of [`crate::serve`] named it.
+    UnknownKey(String),
     /// No entity matched the selector.
     NoMatch {
         /// The selector, as text.
@@ -73,6 +75,7 @@ impl std::fmt::Display for DriveError {
             Self::NotHeadless => write!(f, "the app was not built with headless(), so it has no offscreen image to take shots of"),
             Self::ShotTimeout(after) => write!(f, "the GPU returned no shot within {after:?}"),
             Self::Io(why) => write!(f, "{why}"),
+            Self::UnknownKey(name) => write!(f, "no key named {name:?}; name a KeyCode variant such as KeyW, Space, or ArrowLeft"),
             Self::NoMatch { selector, candidates } => write!(f, "nothing matches {selector}; candidates: {}", list(candidates)),
             Self::Ambiguous { selector, count, matches } => write!(f, "{count} entities match {selector}: {}", list(matches)),
             Self::UnknownProbe { name, known } => write!(f, "no probe named {name:?}. The app has {known:?}"),
