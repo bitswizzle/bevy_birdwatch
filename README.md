@@ -348,7 +348,7 @@ Bevy can set the global logger once per process. The first driven app keeps its
 | `picking` | yes | Clicks, drags, and scrolls. |
 | `gamepad` | yes | Virtual gamepads. |
 | `gilrs` | yes | Gamepads plugged into the machine do not reach driven runs. Enables `gamepad`. |
-| `audio` | yes | Driven runs are silent: Bevy's global volume stays at zero, while the game's audio code keeps running. |
+| `audio` | yes | Driven runs open no audio device, as on a machine without speakers: sounds load, but nothing plays. A game that adds its own sound type with `add_audio_source` cannot be driven with it. |
 | `av1` | no | Recordings also as AV1 video in an MP4. |
 
 ## Run without a display
