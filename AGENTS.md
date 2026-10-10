@@ -61,6 +61,23 @@ footers from the body with a blank line.
 End every commit message with a separate co-author paragraph naming the model that
 produced the change, with its exact model name. Never guess.
 
+## Merging
+
+`main` accepts only commits with verified signatures. GitHub's rebase merge strips
+them, so it is turned off. Sign every commit, including the ones a rebase rewrites, and
+land a pull request by fast-forwarding `main` to its head. GitHub records that as the
+merge:
+
+```sh
+git fetch origin
+git rebase origin/main <branch>              # only when main has moved
+git push --force-with-lease origin <branch>  # then wait for CI on the new head
+git push origin <branch>:main
+```
+
+The merged commits keep their SHAs, so a pull request stacked on the merged one only
+needs its base changed to `main`.
+
 ## Communication
 
 Use Pragmatic Tone for technical chat: the smallest factual message that lets the
