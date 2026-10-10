@@ -261,3 +261,32 @@ fn named_views_get_labels() -> Result<(), DriveError> {
     }
     Ok(())
 }
+
+/// The `index`th tile of a burst sheet `columns` wide, of shots `width` by `height` with
+/// 8-pixel gutters, as RGBA pixels.
+fn tile(sheet: &image::RgbaImage, columns: u32, (width, height): (u32, u32), index: u32) -> Vec<u8> {
+    let (x, y) = (8 + (index % columns) * (width + 8), 8 + (index / columns) * (height + 8));
+    image::imageops::crop_imm(sheet, x, y, width, height).to_image().into_raw()
+}
+
+/// Pins #30: a burst of six shots ten steps apart tiles into one 3 by 2 sheet with 8-pixel
+/// gutters, its first tile the frame before the burst stepped and its last the frame it
+/// ended on. A cropped burst keeps each shot's centre.
+#[test]
+fn a_burst_tiles_its_shots_into_one_sheet() -> Result<(), DriveError> {
+    let mut bw = playing()?;
+    common::step_until_drawn(&mut bw)?;
+    let first = bw.shot()?;
+    bw.keyboard().press(KeyCode::KeyD)?;
+    let path = bw.save_burst("walk", 10, 6, None)?;
+    let last = bw.shot()?;
+    assert_eq!(path, bw.out().join("walk.png"));
+    let sheet = image::open(&path).unwrap().to_rgba8();
+    assert_eq!(sheet.dimensions(), (3 * 1280 + 4 * 8, 2 * 720 + 3 * 8));
+    assert!(tile(&sheet, 3, (1280, 720), 0) == *first.data.as_ref().unwrap(), "the first tile is not the frame before the burst");
+    assert!(tile(&sheet, 3, (1280, 720), 5) == *last.data.as_ref().unwrap(), "the last tile is not the frame the burst ended on");
+    assert!(tile(&sheet, 3, (1280, 720), 0) != tile(&sheet, 3, (1280, 720), 5), "the player walked, so the tiles differ");
+    let cropped = image::open(bw.save_burst("crop", 5, 2, Some((640, 360)))?).unwrap().to_rgba8();
+    assert_eq!(cropped.dimensions(), (2 * 640 + 3 * 8, 360 + 2 * 8));
+    Ok(())
+}
