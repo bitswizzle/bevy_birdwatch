@@ -240,15 +240,33 @@ impl Driver {
         self.call(
             || format!("save_shot({name:?})"),
             |driver| {
-                let shot = driver.take_shot()?;
                 let path = driver.out.join(name);
                 let path = if path.extension().is_some() { path } else { path.with_extension("png") };
-                let rgba = shot.try_into_dynamic().map_err(|e| DriveError::Io(format!("cannot convert the shot to save it: {e}")))?.to_rgba8();
-                rgba.save(&path).map_err(|e| crate::error::cannot_write(&path, e))?;
-                driver.note_files(std::slice::from_ref(&path));
+                driver.write_shot(&path)?;
                 Ok(path)
             },
         )
+    }
+
+    /// Takes a shot and saves it as a PNG at `path`, listed in the report once.
+    fn write_shot(&mut self, path: &Path) -> Result<(), DriveError> {
+        let shot = self.take_shot()?;
+        let rgba = shot.try_into_dynamic().map_err(|e| DriveError::Io(format!("cannot convert the shot to save it: {e}")))?.to_rgba8();
+        rgba.save(path).map_err(|e| crate::error::cannot_write(path, e))?;
+        let listed = path.display().to_string();
+        if !self.report().summary.files.contains(&listed) { self.note_files(&[path.to_path_buf()]); }
+        Ok(())
+    }
+
+    /// Saves the frame as it stands as `failure.png`, replacing an earlier one, so the
+    /// file shows the run's last failure (#29). A driver without a renderer saves none, and
+    /// a failure shot that fails is dropped: the failure it would show already has its
+    /// error, which the caller gets unchanged. A shot that timed out is not tried again,
+    /// since a second would wait as long.
+    fn save_failure_shot(&mut self, error: Option<&DriveError>) {
+        if matches!(error, Some(DriveError::NoRenderer | DriveError::ShotTimeout(_))) || crate::shot::check_renderer(&self.app).is_err() { return; }
+        let path = self.out.join("failure.png");
+        let _ = self.write_shot(&path);
     }
 
     /// A shot, watched like a step, since it renders.
@@ -309,7 +327,10 @@ impl Driver {
     /// Ends the call [`Driver::begin_call`] started, failed with `error` when it has one.
     pub(crate) fn end_call(&mut self, error: Option<&DriveError>) {
         self.depth -= 1;
-        if self.depth == 0 { self.report().finish_running(error.map(ToString::to_string)); }
+        if self.depth == 0 {
+            self.report().finish_running(error.map(ToString::to_string));
+            if error.is_some() { self.save_failure_shot(error); }
+        }
     }
 
     pub(crate) fn step_frames(&mut self, n: u32) -> Result<(), DriveError> {
@@ -374,6 +395,9 @@ pub(crate) fn step_until<S: ?Sized>(state: &mut S, max_frames: u32, mut holds: i
 
 impl Drop for Driver {
     fn drop(&mut self) {
+        // The panicking test may have failed on what the frame shows, so the shot comes
+        // before anything else changes the app.
+        if std::thread::panicking() { self.save_failure_shot(None); }
         let app = &mut self.app;
         self.watchdog.watch(|| crate::shot::finish_compiling(app));
         self.finish_recording_on_drop();

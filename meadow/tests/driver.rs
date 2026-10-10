@@ -230,7 +230,8 @@ fn dropping_the_driver_writes_its_report() -> Result<(), DriveError> {
     assert_eq!(summary["failed_call"]["call"], "step_until(2)");
     assert_eq!(summary["failed_call"]["frame"], 3);
     assert_eq!(summary["failed_call"]["error"], DriveError::NeverHeld { max_frames: 2 }.to_string());
-    assert_eq!(summary["files"], serde_json::json!([shot.display().to_string()]));
+    // The failed `step_until` saved a failure shot (#29).
+    assert_eq!(summary["files"], serde_json::json!([shot.display().to_string(), out.join("failure.png").display().to_string()]));
     let calls: Vec<(String, u64)> = report["calls"].as_array().unwrap().iter().map(|c| (c["call"].as_str().unwrap().to_string(), c["frame"].as_u64().unwrap())).collect();
     assert_eq!(calls, [("step(3)".to_string(), 0), ("save_shot(\"menu\")".to_string(), 3), ("step_until(2)".to_string(), 3)]);
     assert_eq!(report["step_ms"].as_array().unwrap().len(), 5);
@@ -356,4 +357,41 @@ fn the_report_sums_up_step_times_and_stalls() -> Result<(), DriveError> {
     assert!(stalls.iter().any(|stall| stall["frame"] == 4 && stall["ms"].as_f64().unwrap() >= 80.0), "no stall on frame 4: {stalls:?}");
     assert!(stalls.iter().all(|stall| stall["ms"].as_f64().unwrap() >= 50.0), "a stall under three frame times: {stalls:?}");
     Ok(())
+}
+
+/// The RGBA pixels of the PNG at `path`.
+fn png_pixels(path: &std::path::Path) -> Vec<u8> {
+    image::open(path).unwrap_or_else(|e| panic!("cannot open {}: {e}", path.display())).to_rgba8().into_raw()
+}
+
+/// Pins #29: a failed call saves `failure.png`, the frame as it stood when the call
+/// failed, and returns its own error unchanged.
+#[test]
+fn a_failed_call_saves_a_failure_shot() -> Result<(), DriveError> {
+    let mut bw = Driver::new(meadow())?;
+    // A driver that never stepped has no frame to shoot.
+    bw.step(3)?;
+    common::step_until_drawn(&mut bw)?;
+    assert_eq!(bw.step_until(2, |_| false).unwrap_err(), DriveError::NeverHeld { max_frames: 2 });
+    let failure = bw.out().join("failure.png");
+    let shot = bw.shot()?;
+    assert!(png_pixels(&failure) == *shot.data.as_ref().unwrap(), "failure.png is not the frame the call failed on");
+    Ok(())
+}
+
+/// Pins #29 for panics: a driver dropped while its test panics, such as on a failed
+/// assertion, saves `failure.png` too.
+#[test]
+fn a_panic_saves_a_failure_shot() {
+    let out = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let seen = out.clone();
+    let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+        let mut bw = Driver::new(meadow()).unwrap();
+        bw.step(3).unwrap();
+        *seen.lock().unwrap() = Some(bw.out().to_path_buf());
+        panic!("an assertion failed");
+    }));
+    assert!(panicked.is_err());
+    let out = out.lock().unwrap().clone().unwrap();
+    assert!(out.join("failure.png").exists(), "no failure shot in {}", out.display());
 }
