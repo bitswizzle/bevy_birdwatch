@@ -4,7 +4,7 @@
     <img src="docs/branding/logo.svg" alt="bevy_birdwatch" width="600" height="200">
   </picture>
   <p>Drive a Bevy game one frame at a time without a window.</p>
-  <h3>
+  <h5>
     <a href="#install">Install</a> &middot;
     <a href="#quick-start">Quick start</a> &middot;
     <a href="#drive-a-game">Drive a game</a> &middot;
@@ -13,7 +13,7 @@
     <a href="#probes-and-the-report">Report</a> &middot;
     <a href="#command-line">Command line</a> &middot;
     <a href="#reference">Reference</a>
-  </h3>
+  </h5>
 </div>
 
 Tests and agents step a Bevy game, read and change its world with the game's own types,
