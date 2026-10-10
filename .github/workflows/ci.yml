@@ -50,9 +50,12 @@ jobs:
       - name: Test AV1 recordings
         # ffprobe, from ffmpeg, checks the video.
         run: cargo test -p meadow --features av1 --test record
-      - name: Keep the AV1 encoder optional
+      - name: Test Opus sound in recordings
+        # ffprobe reads the Opus track the `opus` feature adds to the MP4.
+        run: cargo test -p meadow --features opus --test record
+      - name: Keep the encoders optional
         run: |
-          if cargo tree -p bevy_birdwatch -e normal | grep -qE "rav1e|muxide"; then
-            echo "bevy_birdwatch depends on the AV1 encoder without the av1 feature"
+          if cargo tree -p bevy_birdwatch -e normal | grep -qE "rav1e|muxide|rusty-opus"; then
+            echo "bevy_birdwatch depends on an encoder without the feature that asks for it"
             exit 1
           fi

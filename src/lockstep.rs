@@ -126,7 +126,9 @@ impl Lockstep {
     /// 2-pixel line between cells. Once any recorded driver has a
     /// [name](crate::DriverBuilder::name), each view gets a 24-pixel bar above it with its
     /// name, or `driver <index>` for a driver without one. The video ends with the shortest view, which only
-    /// differs after a failed step. No driver writes a file of its own.
+    /// differs after a failed step. Its sound, in formats that carry sound, is the first
+    /// recorded driver's, since mixing several players' would repeat the sounds they
+    /// share. No driver writes a file of its own.
     ///
     /// Fails when no lockstep recording runs, when a driver's recording was stopped on its
     /// own, or when a file cannot be written. The recording ends either way.
