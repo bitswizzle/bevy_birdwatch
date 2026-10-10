@@ -3,7 +3,7 @@
 use std::{fs::File, io::BufReader, path::Path};
 
 use bevy::prelude::*;
-use bevy_birdwatch::{headless, DriveError, Driver, Lockstep, RecordingFormat};
+use bevy_birdwatch::{headless, DriveError, Driver, Lockstep, RecordingFormat, Select};
 
 mod common;
 use meadow::Screen;
@@ -288,5 +288,90 @@ fn a_burst_tiles_its_shots_into_one_sheet() -> Result<(), DriveError> {
     assert!(tile(&sheet, 3, (1280, 720), 0) != tile(&sheet, 3, (1280, 720), 5), "the player walked, so the tiles differ");
     let cropped = image::open(bw.save_burst("crop", 5, 2, Some((640, 360)))?).unwrap().to_rgba8();
     assert_eq!(cropped.dimensions(), (2 * 640 + 3 * 8, 360 + 2 * 8));
+    Ok(())
+}
+
+/// The samples of a 16-bit stereo WAV, left channel only, as -1 to 1.
+fn wav_left(bytes: &[u8]) -> Vec<f32> {
+    assert_eq!(&bytes[..4], b"RIFF", "not a WAV");
+    let data = bytes.windows(4).position(|w| w == b"data").expect("a data chunk") + 8;
+    bytes[data..].chunks_exact(4).map(|frame| f32::from(i16::from_le_bytes([frame[0], frame[1]])) / 32767.0).collect()
+}
+
+/// Records meadow from the menu through a click on PLAY, which sounds a 440 Hz tone, in
+/// `format`, and returns the file's path.
+fn record_the_play_tone(format: RecordingFormat) -> Result<std::path::PathBuf, DriveError> {
+    let mut bw = Driver::builder(meadow::app(headless(DefaultPlugins.build()))).recording_formats([format]).build()?;
+    bw.step(3)?;
+    bw.start_recording("tone")?;
+    bw.step(5)?;
+    // A click is three steps, and Bevy's picking clicks on the release, the third.
+    bw.click(Select::id("play"))?;
+    bw.step(30)?;
+    let files = bw.stop_recording()?;
+    assert_eq!(files.len(), 1);
+    Ok(files[0].clone())
+}
+
+/// Pins #37: a recording keeps the sound the run plays in step with its frames. The tone
+/// PLAY sounds starts with the frame of the click, the recording's eighth: the WAV is
+/// exactly silent for the seven frames before, 800 samples each at 48 kHz and 60 frames a
+/// second, and carries 440 Hz after. The sound depends on frames alone, so two runs write
+/// the same bytes.
+#[test]
+fn a_recording_keeps_the_sound_in_step_with_its_frames() -> Result<(), DriveError> {
+    let bytes = std::fs::read(record_the_play_tone(RecordingFormat::Wav)?).unwrap();
+    let left = wav_left(&bytes);
+    assert_eq!(left.len(), 38 * 800, "one frame time of samples per step");
+    assert!(left[..7 * 800].iter().all(|s| *s == 0.0), "sound before the click");
+    let tone = &left[7 * 800..7 * 800 + 9600];
+    assert!(tone.iter().any(|s| s.abs() > 0.1), "no tone after the click");
+    let crossings = tone.windows(2).filter(|w| w[0] < 0.0 && w[1] >= 0.0).count();
+    assert!((86..=90).contains(&crossings), "{crossings} rising crossings in 0.2 s, not about 88 for 440 Hz");
+    assert!(bytes == std::fs::read(record_the_play_tone(RecordingFormat::Wav)?).unwrap(), "two runs wrote different sound");
+    Ok(())
+}
+
+/// Rising zero crossings in `samples`, about a tone's frequency per second of them.
+fn rising(samples: &[f32]) -> usize {
+    samples.windows(2).filter(|w| w[0] < 0.0 && w[1] >= 0.0).count()
+}
+
+/// Pins #37's sink: game code controls a playing sound through Bevy's
+/// `AudioSinkPlayback`, as on a device. Doubling its speed doubles its pitch, and pausing
+/// it silences it.
+#[test]
+fn a_recorded_sound_answers_its_sink() -> Result<(), DriveError> {
+    use bevy::audio::{AudioPlayer, AudioSinkPlayback, Pitch, PlaybackSettings};
+    use bevy_birdwatch::RecordedAudioSink;
+    let mut bw = Driver::builder(meadow::app(headless(DefaultPlugins.build()))).recording_formats([RecordingFormat::Wav]).build()?;
+    bw.step(1)?;
+    let pitch = bw.world_mut().resource_mut::<Assets<bevy::audio::Pitch>>().add(Pitch::new(440.0, std::time::Duration::from_secs(2)));
+    let sound = bw.world_mut().spawn((AudioPlayer(pitch), PlaybackSettings::ONCE)).id();
+    bw.start_recording("sink")?;
+    bw.step(12)?;
+    bw.world().get::<RecordedAudioSink>(sound).expect("a sink on the playing sound").set_speed(2.0);
+    bw.step(12)?;
+    bw.world().get::<RecordedAudioSink>(sound).unwrap().pause();
+    bw.step(12)?;
+    let left = wav_left(&std::fs::read(&bw.stop_recording()?[0]).unwrap());
+    let fifth = 9600;
+    assert!((86..=90).contains(&rising(&left[..fifth])), "{} crossings at normal speed", rising(&left[..fifth]));
+    assert!((174..=178).contains(&rising(&left[fifth..2 * fifth])), "{} crossings at double speed", rising(&left[fifth..2 * fifth]));
+    assert!(left[2 * fifth..].iter().all(|s| *s == 0.0), "sound while paused");
+    Ok(())
+}
+
+/// Pins #37's Opus track: with the `opus` feature, the MP4 carries the sound, which ffprobe
+/// reads as Opus lasting as long as the video, 38 frames at 60 a second.
+#[cfg(feature = "opus")]
+#[test]
+fn an_mp4_carries_the_sound_as_opus() -> Result<(), DriveError> {
+    let mp4 = record_the_play_tone(RecordingFormat::Mp4)?;
+    let probe = std::process::Command::new("ffprobe").args(["-v", "error", "-show_entries", "stream=codec_name,duration", "-of", "csv=p=0"]).arg(&mp4).output().expect("ffprobe");
+    let streams = String::from_utf8_lossy(&probe.stdout).into_owned();
+    let audio = streams.lines().find(|line| line.starts_with("opus,")).unwrap_or_else(|| panic!("no Opus track: {streams}"));
+    let seconds: f64 = audio.trim_start_matches("opus,").parse().unwrap();
+    assert!((seconds - 38.0 / 60.0).abs() < 0.03, "the Opus track lasts {seconds} s: {streams}");
     Ok(())
 }

@@ -186,7 +186,34 @@ let mut bw = Driver::builder(app).recording_formats([RecordingFormat::Mp4]).buil
 ```
 
 Every recording of that driver then writes only `<name>.mp4`. A driver needs at least one
-format. Recording costs about 2.5 ms per 720p frame, and encoding about a second
+format.
+
+### Sound
+
+A driven run opens no audio device. With the `audio` feature, birdwatch plays the run's
+sounds itself and mixes exactly one frame time of them per step, so a recording keeps the
+sound in step with its frames on any machine. `RecordingFormat::Wav`, a default with
+`audio`, writes `<name>.wav`, 16-bit stereo at 48 kHz. The `opus` feature also puts the
+sound into the MP4 as an Opus track, encoded in pure Rust with `rusty-opus`. A stitched
+lockstep recording carries its first view's sound.
+
+Bevy's `AudioSource` and `Pitch` play out of the box. A game that adds its own sound type
+registers it with `add_recorded_audio_source` where `AudioPlugin` is absent, since
+`add_audio_source` needs Bevy's device:
+
+```rust
+if app.is_plugin_added::<AudioPlugin>() {
+    app.add_audio_source::<Music>();
+} else {
+    app.add_recorded_audio_source::<Music>();
+}
+```
+
+Each playing sound gets a `RecordedAudioSink`, which implements Bevy's
+`AudioSinkPlayback`, so game code that sets a sound's speed, volume, or pause through
+that trait works in both. Seeking and spatial sound are not supported, and a looping
+sound restarts on the step after it ends. The Opus track can start a few milliseconds
+early, by the encoder's lookahead. The WAV is exact. Recording costs about 2.5 ms per 720p frame, and encoding about a second
 per second of video for each format, once the encoders are optimised.
 
 Unoptimised, AV1 encoding takes seconds per frame. A game that records in its tests sets
@@ -420,9 +447,10 @@ Bevy can set the global logger once per process. The first driven app keeps its
 | `picking` | yes | Clicks, drags, and scrolls. |
 | `gamepad` | yes | Virtual gamepads. |
 | `gilrs` | yes | Gamepads plugged into the machine do not reach driven runs. Enables `gamepad`. |
-| `audio` | yes | Driven runs open no audio device, as on a machine without speakers: sounds load, but nothing plays. A game that adds its own sound type with `add_audio_source` cannot be driven with it. |
+| `audio` | yes | Driven runs open no audio device. Their sound plays through birdwatch's mixer, which recordings keep as a WAV. A game that adds its own sound type registers it with `add_recorded_audio_source` where `AudioPlugin` is absent. |
 | `serve` | no | `serve`, which lets the `birdwatch` command line drive a running game. |
 | `av1` | no | Recordings also as AV1 video in an MP4. |
+| `opus` | no | The MP4 also carries the run's sound as an Opus track. Enables `av1` and `audio`. |
 
 ## Run without a display
 

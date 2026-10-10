@@ -10,9 +10,11 @@ publish = false
 dev = ["bevy/dynamic_linking"]
 # Also checks AV1 video in recordings.
 av1 = ["bevy_birdwatch/av1"]
+# Also checks the run's sound as an Opus track in recordings' MP4.
+opus = ["bevy_birdwatch/opus"]
 
 [dependencies]
-bevy = { version = "0.19.1", default-features = false, features = ["2d", "ui", "sprite_picking", "ui_picking"] }
+bevy = { version = "0.19.1", default-features = false, features = ["2d", "ui", "sprite_picking", "ui_picking", "bevy_audio"] }
 # The game labels entities with test ids for driven runs.
 bevy_birdwatch = { path = "..", features = ["serve"] }
 

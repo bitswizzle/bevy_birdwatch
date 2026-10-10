@@ -28,6 +28,8 @@ mod select;
 #[cfg(feature = "serve")]
 mod serve;
 mod shot;
+#[cfg(feature = "audio")]
+mod sound;
 mod watchdog;
 
 pub use driver::{Driver, DriverBuilder};
@@ -45,5 +47,7 @@ pub use pointer::Point;
 pub use probe::AddProbe;
 pub use record::RecordingFormat;
 pub use select::{Candidate, Select, TestId};
+#[cfg(feature = "audio")]
+pub use sound::{AddRecordedAudioSource, RecordedAudioSink};
 #[cfg(feature = "serve")]
 pub use serve::serve;

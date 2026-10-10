@@ -18,11 +18,11 @@ static LOGGER_CLAIMED: AtomicBool = AtomicBool::new(false);
 /// build its app with.
 ///
 /// The run gets no OS window, no pipelined rendering, no gamepads plugged into the machine
-/// (with the `gilrs` feature), and no audio device (with the `audio` feature): sounds load,
-/// but nothing plays them, as on a machine without speakers. A game that adds a sound type
-/// of its own with `add_audio_source` cannot be driven with the `audio` feature: Bevy's
-/// playback of that type needs the device's resource, so the first step panics on a system
-/// that failed validation. Every camera that would draw to the primary
+/// (with the `gilrs` feature), and no audio device (with the `audio` feature): sounds play
+/// through birdwatch's mixer instead, which recordings keep. A game that adds a sound type
+/// of its own registers it with [`crate::AddRecordedAudioSource`] where `AudioPlugin` is
+/// absent: `add_audio_source` adds Bevy's playback of that type, which needs the device's
+/// resource, so the first step would panic on a system that failed validation. Every camera that would draw to the primary
 /// window draws into an offscreen image of the window's size instead, and screenshots
 /// of the primary window read that image. A plugin the game left out is skipped.
 ///
@@ -96,12 +96,13 @@ impl Plugin for OffscreenPlugin {
 
 /// Stands in for Bevy's `AudioPlugin` in a driven run, registering what it does except the
 /// device: the sound assets and their loader, the global volume, and the spatial scale.
+/// Sounds play through birdwatch's own mixer instead, which recordings keep (#37).
 ///
 /// `AudioPlugin` opens the default output device as it builds, and in a stripped
 /// environment PipeWire's ALSA plugin could deadlock there (#16). Its device resource and
 /// playback set are private to bevy_audio, so they cannot be swapped for silent ones, and
-/// the plugin goes instead. Without a device Bevy plays nothing either, so a driven run
-/// behaves as a game must on a machine without speakers.
+/// the plugin goes instead. Game code that reads Bevy's `AudioSink` finds none, as on a
+/// machine without speakers, and finds a `RecordedAudioSink` in its place.
 #[cfg(feature = "audio")]
 struct NoAudioDevicePlugin;
 
@@ -115,6 +116,7 @@ impl Plugin for NoAudioDevicePlugin {
             .init_asset::<AudioSource>()
             .init_asset::<Pitch>()
             .init_asset_loader::<AudioLoader>();
+        crate::sound::install(app);
     }
 }
 
