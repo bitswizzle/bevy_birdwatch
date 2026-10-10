@@ -295,7 +295,7 @@ fn a_burst_tiles_its_shots_into_one_sheet() -> Result<(), DriveError> {
 fn wav_left(bytes: &[u8]) -> Vec<f32> {
     assert_eq!(&bytes[..4], b"RIFF", "not a WAV");
     let data = bytes.windows(4).position(|w| w == b"data").expect("a data chunk") + 8;
-    bytes[data..].chunks_exact(4).map(|frame| f32::from(i16::from_le_bytes([frame[0], frame[1]])) / 32767.0).collect()
+    bytes[data..].as_chunks::<4>().0.iter().map(|frame| f32::from(i16::from_le_bytes([frame[0], frame[1]])) / 32767.0).collect()
 }
 
 /// Records meadow from the menu through a click on PLAY, which sounds a 440 Hz tone, in
