@@ -318,6 +318,7 @@ Dropping the driver writes `report.json` into that folder. It opens with a `summ
 |---|---|
 | `result` | `ok`, `error` when a call returned an error, `panicked` when the test panicked, or `watchdog` |
 | `frames` | Steps taken |
+| `step_ms` | The steps' wall times in milliseconds: `mean`, `median`, `p95`, `p99`, and `max` |
 | `failed_call` | The last call that returned an error, with its frame and error |
 | `files` | Files the driver wrote |
 
@@ -325,7 +326,8 @@ Dropping the driver writes `report.json` into that folder. It opens with a `summ
 call with the frame it started on, and in `resolved` what its
 selectors resolved to: the entity found, and for pointer actions the position. `step_ms`
 holds the wall time of every step in milliseconds, including keeping its frame while
-recording.
+recording, and `stalls` lists each step that took three frame times or longer, 50 ms at
+60 frames a second, with its frame.
 
 ## The watchdog
 
