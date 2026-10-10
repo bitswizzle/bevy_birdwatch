@@ -149,7 +149,7 @@ fn run(driver: &mut Driver, request: Request) -> Response {
         #[cfg(feature = "picking")]
         Request::Point { target } => point(target).and_then(|target| driver.point_at(target).map(|_| ())),
         #[cfg(not(feature = "picking"))]
-        Request::Click { .. } | Request::Drag { .. } | Request::Scroll { .. } | Request::Point { .. } => Err(DriveError::Io("this game's birdwatch was built without the `picking` feature, so it cannot point".into())),
+        Request::Click { .. } | Request::Drag { .. } | Request::Scroll { .. } | Request::Point { .. } => Err(DriveError::FeatureDisabled { feature: "picking", needed_for: "point" }),
         Request::KeyPress { key } => key_code(&key).and_then(|key| driver.keyboard().press(key)).map(|_| ()),
         Request::KeyRelease { key } => key_code(&key).and_then(|key| driver.keyboard().release(key)).map(|_| ()),
         Request::KeyHold { key, frames } => key_code(&key).and_then(|key| driver.keyboard().hold(key, frames)).map(|_| ()),
@@ -180,7 +180,7 @@ fn select(selector: Selector) -> Result<Select, DriveError> {
         #[cfg(feature = "ui")]
         By::Text(text) => Select::text(text),
         #[cfg(not(feature = "ui"))]
-        By::Text(_) => return Err(DriveError::Io("this game's birdwatch was built without the `ui` feature, so it cannot find text".into())),
+        By::Text(_) => return Err(DriveError::FeatureDisabled { feature: "ui", needed_for: "find text" }),
     };
     if let Some(within) = selector.within { select = select.within(self::select(*within)?); }
     if let Some(index) = selector.nth { select = select.nth(index); }
@@ -231,5 +231,5 @@ fn ui(driver: &mut Driver) -> Result<Vec<birdwatch_protocol::UiNode>, DriveError
 /// Without the `ui` feature, the driver cannot read the UI.
 #[cfg(not(feature = "ui"))]
 fn ui(_: &mut Driver) -> Result<Vec<birdwatch_protocol::UiNode>, DriveError> {
-    Err(DriveError::Io("this game's birdwatch was built without the `ui` feature, so it cannot read the UI".into()))
+    Err(DriveError::FeatureDisabled { feature: "ui", needed_for: "read the UI" })
 }

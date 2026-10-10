@@ -77,9 +77,11 @@ const LABEL_SCALE: usize = 2;
 /// the left.
 const LABEL_PADDING: usize = 4;
 
-/// A recording in progress.
+/// A recording in progress. Dropping it removes its scratch file.
 pub(crate) struct Recording {
     name: String,
+    // Fields drop in order, so the file closes before `frames` removes it, which Windows
+    // refuses for a file still open.
     writer: BufWriter<File>,
     frames: Frames,
 }
@@ -96,6 +98,14 @@ pub(crate) struct Frames {
     /// through birdwatch. A step adds one frame time of it, so it is a few seconds of
     /// memory per minute, kept in memory rather than a scratch file.
     audio: Option<Vec<f32>>,
+}
+
+/// Removes the scratch file, whether the frames were written out, failed to be, or were
+/// never wanted, so no path through a recording leaves one in the output folder.
+impl Drop for Frames {
+    fn drop(&mut self) {
+        std::fs::remove_file(&self.path).ok();
+    }
 }
 
 impl Driver {
@@ -132,7 +142,7 @@ impl Driver {
     /// ran, since there is then no frame to write.
     ///
     /// Fails when no recording runs, or when a file cannot be written. The recording ends
-    /// either way, and a failed write can leave its scratch file, `.<name>.frames`, behind.
+    /// either way.
     pub fn stop_recording(&mut self) -> Result<Vec<PathBuf>, DriveError> {
         self.call(|| "stop_recording()".into(), |driver| {
             let recording = driver.recording.take().ok_or(DriveError::NotRecording)?;
@@ -190,11 +200,7 @@ impl Recording {
     fn finish(self, out: &Path, frame_time: Duration, formats: &[RecordingFormat]) -> Result<Vec<PathBuf>, DriveError> {
         let name = self.name.clone();
         let frames = self.into_frames()?;
-        let files = write_formats(&frames, &name, out, frame_time, formats)?;
-        // A scratch file left behind costs disk space in the target directory only, and
-        // the recording's own files are already written, so its removal may fail.
-        std::fs::remove_file(&frames.path).ok();
-        Ok(files)
+        write_formats(&frames, &name, out, frame_time, formats)
     }
 
     /// Ends the recording and returns its frames, still in their scratch file, for a
@@ -203,11 +209,6 @@ impl Recording {
         let Self { writer, frames, .. } = self;
         drop(writer.into_inner().map_err(|e| cannot_write(&frames.path, e))?);
         Ok(frames)
-    }
-
-    /// Ends the recording without writing it, removing its scratch file.
-    pub(crate) fn discard(self) {
-        if let Ok(frames) = self.into_frames() { std::fs::remove_file(frames.path).ok(); }
     }
 }
 
@@ -236,7 +237,7 @@ fn write_formats(frames: &Frames, name: &str, out: &Path, frame_time: Duration, 
 }
 
 /// Writes `parts`, recordings of the same steps, as one video named `name` in `out`, in
-/// `formats`, and removes their scratch files. The views sit in a grid in the order
+/// `formats`. The views sit in a grid in the order
 /// given, as near square as fits them, row by row, each centred in a cell the size of
 /// the largest view, with a [`DIVIDER`]-pixel line between cells. With `labels`, one per
 /// part, each cell gets a bar above its view with its label. The video ends with the
@@ -244,11 +245,12 @@ fn write_formats(frames: &Frames, name: &str, out: &Path, frame_time: Duration, 
 pub(crate) fn write_stitched(name: &str, parts: Vec<Frames>, labels: Option<&[String]>, out: &Path, frame_time: Duration, formats: &[RecordingFormat]) -> Result<Vec<PathBuf>, DriveError> {
     // The first part's own scratch file can sit in `out` under the recording's name.
     let path = out.join(format!(".{name}.stitched.frames"));
-    let result = stitch(&parts, labels, &path).map_err(|e| cannot_write(&path, e)).and_then(|stitched| write_formats(&stitched, name, out, frame_time, formats));
-    for part in &parts { std::fs::remove_file(&part.path).ok(); }
-    // As with one recording, a failed write leaves the scratch file for inspection.
-    if result.is_ok() { std::fs::remove_file(&path).ok(); }
-    result
+    let stitched = stitch(&parts, labels, &path).map_err(|e| {
+        // A stitch that failed partway has written no `Frames` to remove its file.
+        std::fs::remove_file(&path).ok();
+        cannot_write(&path, e)
+    })?;
+    write_formats(&stitched, name, out, frame_time, formats)
 }
 
 /// Composes `parts` frame by frame into a scratch file at `path`, as [`write_stitched`]
@@ -283,7 +285,7 @@ fn stitch(parts: &[Frames], labels: Option<&[String]>, path: &Path) -> std::io::
     for _ in 0..count {
         let mut canvas = background.clone();
         for (index, reader) in readers.iter_mut().enumerate() {
-            let frame = reader.next().ok_or_else(|| std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "a recording ended before its count"))?;
+            let frame = reader.next().expect("every part has at least `count` frames")?;
             let (w, h) = sizes[index];
             let left = (index % columns) * (cell_width + DIVIDER) + (cell_width - w) / 2;
             let top = (index / columns) * (cell_height + DIVIDER) + bar + (cell_height - bar - h) / 2;
@@ -305,13 +307,15 @@ impl Frames {
         self.size.unwrap_or_default()
     }
 
-    /// Each frame's RGBA pixels, in order.
-    fn read(&self) -> std::io::Result<impl Iterator<Item = Vec<u8>>> {
+    /// Each frame's RGBA pixels, in order, all `count` of them. A frame that cannot be
+    /// read is an error rather than the end, so a damaged scratch file fails the write
+    /// instead of writing a shorter video.
+    fn read(&self) -> std::io::Result<impl Iterator<Item = std::io::Result<Vec<u8>>>> {
         let (width, height) = self.size();
         let mut reader = BufReader::new(File::open(&self.path)?);
-        Ok(std::iter::from_fn(move || {
+        Ok((0..self.count).map(move |_| {
             let mut frame = vec![0; (width * height * 4) as usize];
-            reader.read_exact(&mut frame).ok().map(|()| frame)
+            reader.read_exact(&mut frame).map(|()| frame)
         }))
     }
 }
@@ -346,7 +350,7 @@ fn write_apng(frames: &Frames, rate: FrameRate, out: &Path) -> Result<(), Box<dy
     encoder.set_frame_delay(rate.num, rate.den)?;
     let mut writer = encoder.write_header()?;
     for frame in frames.read()? {
-        writer.write_image_data(&frame)?;
+        writer.write_image_data(&frame?)?;
     }
     writer.finish()?;
     Ok(())
@@ -440,6 +444,7 @@ mod av1 {
         };
         let chroma_width = w.div_ceil(2);
         for rgba in frames.read()? {
+            let rgba = rgba?;
             let mut frame = ctx.new_frame();
             let (y, u, v) = yuv420(&rgba, w, h);
             frame.planes[0].copy_from_raw_u8(&y, w, 1);

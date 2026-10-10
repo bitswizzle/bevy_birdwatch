@@ -68,14 +68,17 @@ impl OffscreenTarget {
 }
 
 /// Renders the primary window's cameras into an [`OffscreenTarget`]; [`headless`] adds it.
-struct OffscreenPlugin;
+pub(crate) struct OffscreenPlugin;
 
 impl Plugin for OffscreenPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(PostUpdate, retarget_cameras.before(bevy::camera::CameraUpdateSystems))
+        // An app without a primary window, such as a dedicated server built from
+        // `DefaultPlugins`, gets no offscreen image, and has no camera to redirect.
+        let windowed = resource_exists::<OffscreenTarget>;
+        app.add_systems(PostUpdate, retarget_cameras.run_if(windowed).before(bevy::camera::CameraUpdateSystems))
             .add_observer(redirect_screenshot);
         #[cfg(feature = "ui")]
-        app.add_systems(PostUpdate, mark_ui_camera.after(retarget_cameras).before(bevy::camera::CameraUpdateSystems));
+        app.add_systems(PostUpdate, mark_ui_camera.run_if(windowed).after(retarget_cameras).before(bevy::camera::CameraUpdateSystems));
     }
 
     /// Creates the image once every plugin is built, before the first step, so a driver

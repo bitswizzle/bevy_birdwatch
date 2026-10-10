@@ -107,9 +107,8 @@ impl Lockstep {
             if views.is_empty() { return Err(DriveError::NoRenderer); }
             for (started, &view) in views.iter().enumerate() {
                 if let Err(error) = lockstep.drivers[view].start_recording(name) {
-                    for &earlier in &views[..started] {
-                        if let Some(recording) = lockstep.drivers[earlier].recording.take() { recording.discard(); }
-                    }
+                    // Dropping a recording removes its scratch file.
+                    for &earlier in &views[..started] { lockstep.drivers[earlier].recording = None; }
                     return Err(error);
                 }
             }

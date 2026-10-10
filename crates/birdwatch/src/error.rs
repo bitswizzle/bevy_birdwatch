@@ -23,10 +23,21 @@ pub enum DriveError {
     /// The app was not built with [`crate::headless`], so it has no offscreen image to
     /// take shots of.
     NotHeadless,
+    /// The app was built with [`crate::headless`] but has no primary window, so it has no
+    /// offscreen image to take shots of.
+    NoWindow,
     /// The GPU did not return a shot's image within this long.
     ShotTimeout(Duration),
     /// Reading or writing a file failed.
     Io(String),
+    /// A client of [`crate::serve`] asked for something this game's birdwatch was built
+    /// without the cargo feature for.
+    FeatureDisabled {
+        /// The feature, such as `picking`.
+        feature: &'static str,
+        /// What the request needed it for, such as `point`.
+        needed_for: &'static str,
+    },
     /// No key has this name, as a client of [`crate::serve`] named it.
     UnknownKey(String),
     /// No entity matched the selector.
@@ -73,8 +84,10 @@ impl std::fmt::Display for DriveError {
             Self::NeverHeld { max_frames } => write!(f, "the condition did not hold within {max_frames} frames"),
             Self::NoRenderer => write!(f, "the app has no renderer, so it cannot take shots"),
             Self::NotHeadless => write!(f, "the app was not built with headless(), so it has no offscreen image to take shots of"),
+            Self::NoWindow => write!(f, "the app has no primary window, so it has nothing to take shots of"),
             Self::ShotTimeout(after) => write!(f, "the GPU returned no shot within {after:?}"),
             Self::Io(why) => write!(f, "{why}"),
+            Self::FeatureDisabled { feature, needed_for } => write!(f, "this game's birdwatch was built without the `{feature}` feature, so it cannot {needed_for}"),
             Self::UnknownKey(name) => write!(f, "no key named {name:?}; name a KeyCode variant such as KeyW, Space, or ArrowLeft"),
             Self::NoMatch { selector, candidates } => write!(f, "nothing matches {selector}; candidates: {}", list(candidates)),
             Self::Ambiguous { selector, count, matches } => write!(f, "{count} entities match {selector}: {}", list(matches)),

@@ -395,3 +395,16 @@ fn a_panic_saves_a_failure_shot() {
     let out = out.lock().unwrap().clone().unwrap();
     assert!(out.join("failure.png").exists(), "no failure shot in {}", out.display());
 }
+
+/// Pins a windowless app, such as a dedicated server built from `DefaultPlugins`: it
+/// steps under `headless`, which has no window to render offscreen for, and a shot fails
+/// for want of the window rather than of `headless`.
+#[test]
+fn a_windowless_app_steps_but_takes_no_shots() -> Result<(), DriveError> {
+    let mut app = App::new();
+    app.add_plugins(headless(DefaultPlugins.set(WindowPlugin { primary_window: None, exit_condition: bevy::window::ExitCondition::DontExit, ..default() }).build()));
+    let mut bw = Driver::new(app)?;
+    bw.step(3)?;
+    assert_eq!(bw.shot().unwrap_err(), DriveError::NoWindow);
+    Ok(())
+}

@@ -412,3 +412,33 @@ fn a_link_passes_a_tcp_close_through() -> Result<(), DriveError> {
     assert_eq!(tcp_text(&game, 1), "bye");
     Ok(())
 }
+
+/// Makes a game that has it panic on its next update.
+#[derive(Resource)]
+struct PanicNow;
+
+/// Pins a panic in a game system during a lent driver's step: the lockstep keeps every
+/// driver, so it can still stop its recording, rather than losing the drivers the loan
+/// held and failing again as it drops.
+#[test]
+fn a_panic_in_a_lent_driver_keeps_every_driver() -> Result<(), DriveError> {
+    let game = || {
+        let mut app = meadow::app(headless(DefaultPlugins.build()));
+        app.add_systems(Update, |now: Option<Res<PanicNow>>| assert!(now.is_none(), "the game panicked on purpose"));
+        Driver::new(app)
+    };
+    let mut lockstep = Lockstep::new([game()?, game()?]);
+    lockstep.step(2)?;
+    lockstep.start_recording("panic")?;
+    // A stitched video ends with its shortest view, here the one whose step panicked.
+    lockstep.step(2)?;
+    let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let mut lent = lockstep.driver(1);
+        lent.world_mut().insert_resource(PanicNow);
+        lent.step(1).map(|_| ())
+    }));
+    assert!(unwound.is_err(), "the game did not panic");
+    assert_eq!(lockstep.len(), 2, "the lockstep lost drivers");
+    assert!(!lockstep.stop_recording()?.is_empty(), "the recording wrote nothing");
+    Ok(())
+}

@@ -57,7 +57,9 @@ fn shoot(app: &mut App) -> Result<Image, DriveError> {
 /// Fails unless `app` renders into an offscreen image a shot can read.
 pub(crate) fn check_renderer(app: &App) -> Result<(), DriveError> {
     if app.get_sub_app(RenderApp).is_none() { return Err(DriveError::NoRenderer); }
-    app.world().get_resource::<OffscreenTarget>().map(|_| ()).ok_or(DriveError::NotHeadless)
+    if app.world().contains_resource::<OffscreenTarget>() { return Ok(()); }
+    // `headless` makes the offscreen image only for a primary window.
+    Err(if app.is_plugin_added::<crate::headless::OffscreenPlugin>() { DriveError::NoWindow } else { DriveError::NotHeadless })
 }
 
 /// Asks for a shot of the next frame `app` renders, and returns the entity to receive it

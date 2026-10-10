@@ -87,6 +87,9 @@ impl LinkBuilder {
             IpAddr::V4(_) => IpAddr::V4(Ipv4Addr::LOCALHOST),
             IpAddr::V6(_) => IpAddr::V6(Ipv6Addr::LOCALHOST),
         };
+        // A server bound to every interface is reached on loopback. Windows cannot send
+        // to the unspecified address itself.
+        let server = if self.server.ip().is_unspecified() { SocketAddr::new(loopback, self.server.port()) } else { self.server };
         let io = |e: std::io::Error| DriveError::Io(format!("cannot bind a link: {e}"));
         // TCP must take the port UDP got, which another socket can hold, so a few ports
         // are tried.
@@ -105,7 +108,7 @@ impl LinkBuilder {
             if let Some(tcp) = &tcp { tcp.listener.set_nonblocking(true).map_err(io)?; }
             let udp = Udp { front, upstream: HashMap::new(), queue: Vec::new(), sequence: 0 };
             let barrier = Barrier::bind(loopback).map_err(io)?;
-            return Ok(Link { server: self.server, address, conditions: self.conditions, random: Random(self.seed), frame: 0, udp, tcp, barrier });
+            return Ok(Link { server, address, conditions: self.conditions, random: Random(self.seed), frame: 0, udp, tcp, barrier });
         }
         Err(DriveError::Io("cannot bind a link: no port was free for both UDP and TCP".into()))
     }
@@ -189,6 +192,9 @@ impl Timing<'_> {
         self.frame + shortest + self.random.below(delay + jitter - shortest + 1)
     }
 }
+
+/// How long a link waits to connect a TCP client's own connection to the server.
+const CONNECT_LIMIT: Duration = Duration::from_millis(100);
 
 /// How long a link waits for its own barrier datagram before relaying anyway.
 const BARRIER_LIMIT: Duration = Duration::from_secs(1);
@@ -351,8 +357,11 @@ impl Chunk {
 impl Tcp {
     fn pump(&mut self, server: SocketAddr, timing: &mut Timing) {
         while let Ok((client, _)) = self.listener.accept() {
-            // Connecting on loopback finishes at once, so the wait cannot stall a step.
-            let Ok(upstream) = TcpStream::connect_timeout(&server, Duration::from_secs(1)) else {
+            // A loopback connect to a listening server finishes at once. One to a closed
+            // port is refused at once on Linux, but Windows retries it for about 2 s, so
+            // the short limit keeps a client that came before its server from stalling
+            // the step.
+            let Ok(upstream) = TcpStream::connect_timeout(&server, CONNECT_LIMIT) else {
                 let _ = client.shutdown(Shutdown::Both);
                 continue;
             };

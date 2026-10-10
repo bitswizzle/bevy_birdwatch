@@ -359,13 +359,13 @@ impl Driver {
         for _ in 0..n {
             // A driver a lockstep lent out steps every driver with each of its frames, so
             // an action on it keeps the lockstep in step (#17).
-            let Some(mut peers) = self.peers.take() else {
+            let Some(peers) = self.peers.take() else {
                 self.step_frame()?;
                 continue;
             };
-            let result = peers.step_around(self);
-            self.peers = Some(peers);
-            result?;
+            let mut lent = PeersBack { driver: &mut *self, peers: Some(peers) };
+            let PeersBack { driver, peers } = &mut lent;
+            peers.as_mut().expect("the peers stay until the guard drops").step_around(driver)?;
         }
         Ok(())
     }
@@ -382,10 +382,15 @@ impl Driver {
         self.frame += 1;
         // Keeping the frame waits for its readback from the GPU, which can hang like a
         // step, so the watchdog covers it.
-        if let Some(requested) = requested {
-            let _watched = self.watchdog.guard();
-            self.keep_frame(requested)?;
-        }
+        // A frame that cannot be kept fails the step only after the rest of it, so the
+        // report, the probes, and an exit the game asked for still count this frame.
+        let kept = match requested {
+            Some(requested) => {
+                let _watched = self.watchdog.guard();
+                self.keep_frame(requested)
+            }
+            None => Ok(()),
+        };
         {
             let mut report = self.report();
             report.record_step(self.frame, started.elapsed().as_secs_f32() * 1000.0);
@@ -401,7 +406,21 @@ impl Driver {
             let code = match exit { AppExit::Success => 0, AppExit::Error(code) => code.get() };
             return Err(DriveError::AppExited { frame: self.frame, code });
         }
-        Ok(())
+        kept
+    }
+}
+
+/// Puts a lent driver's lockstep peers back once its step returns or unwinds. The peers
+/// hold every other driver of the lockstep and its links, so a game system that panicked
+/// during the step would otherwise drop them, and the lockstep would lose its drivers.
+struct PeersBack<'a> {
+    driver: &'a mut Driver,
+    peers: Option<crate::lockstep::Peers>,
+}
+
+impl Drop for PeersBack<'_> {
+    fn drop(&mut self) {
+        self.driver.peers = self.peers.take();
     }
 }
 
