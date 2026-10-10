@@ -66,3 +66,47 @@ fn a_game_that_ends_before_serving_fails_to_start() {
     assert_eq!(code, FAILED, "{out}");
     assert!(out.contains("before it served") && out.contains("app.log"), "{out}");
 }
+
+/// Pins the input and image commands of #8: `ui` lists the menu's buttons with test ids
+/// and text, a click on `text:PLAY` starts a round, keys and the mouse step the game,
+/// `burst` tiles shots into one file, and `record` writes a recording once stopped.
+#[test]
+fn the_command_line_plays_a_round() {
+    let sessions = sessions("play");
+    let (code, out) = birdwatch(&sessions, &["start", "--", env!("CARGO_BIN_EXE_meadow"), "--birdwatch"]);
+    assert_eq!(code, OK, "{out}");
+    birdwatch(&sessions, &["step", "3"]);
+
+    let (code, out) = birdwatch(&sessions, &["ui"]);
+    assert_eq!(code, OK, "{out}");
+    assert!(out.lines().any(|line| line.contains("id:play") && line.contains('@')), "{out}");
+    assert!(out.lines().any(|line| line.contains("text:\"PLAY\"")), "{out}");
+
+    let (code, out) = birdwatch(&sessions, &["click", "text:PLAY"]);
+    assert_eq!(code, OK, "{out}");
+    let (code, out) = birdwatch(&sessions, &["wait", "screen=Playing", "--max", "10"]);
+    assert_eq!(code, OK, "{out}");
+    let frame = |out: &str| out.lines().find_map(|line| line.strip_prefix("frame ")).and_then(|f| f.parse::<u64>().ok()).unwrap();
+    let before = frame(&out);
+
+    let (code, out) = birdwatch(&sessions, &["key", "D", "--frames", "10"]);
+    assert_eq!(code, OK, "{out}");
+    assert_eq!(frame(&out), before + 10, "holding a key for 10 frames steps 10: {out}");
+    assert_eq!(birdwatch(&sessions, &["key", "KeyW", "--down"]).0, OK);
+    assert_eq!(birdwatch(&sessions, &["key", "W", "--up"]).0, OK);
+    let (code, out) = birdwatch(&sessions, &["key", "NotAKey"]);
+    assert_eq!(code, FAILED, "{out}");
+    assert_eq!(birdwatch(&sessions, &["mouse", "left", "--frames", "2"]).0, OK);
+
+    let (code, out) = birdwatch(&sessions, &["burst", "walk", "2", "3", "--crop", "320x180"]);
+    assert_eq!(code, OK, "{out}");
+    assert!(sessions.join("default").join("walk.png").exists(), "{out}");
+
+    assert_eq!(birdwatch(&sessions, &["record", "clip"]).0, OK);
+    birdwatch(&sessions, &["step", "4"]);
+    let (code, out) = birdwatch(&sessions, &["record", "stop"]);
+    assert_eq!(code, OK, "{out}");
+    assert!(out.contains("file ") && out.contains("clip."), "{out}");
+
+    assert_eq!(birdwatch(&sessions, &["stop"]).0, OK);
+}

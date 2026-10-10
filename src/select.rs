@@ -217,6 +217,56 @@ fn describe(world: &mut World, entity: Entity) -> Candidate {
     }
 }
 
+/// A visible UI node with a test id, a name, or text, and how many listed nodes it sits
+/// inside, as the `birdwatch ui` command lists the screen.
+#[cfg(all(feature = "ui", feature = "serve"))]
+pub(crate) struct Outlined {
+    pub(crate) depth: usize,
+    pub(crate) id: Option<String>,
+    pub(crate) name: Option<String>,
+    pub(crate) text: Option<String>,
+    /// Centre and size in logical pixels.
+    pub(crate) rect: [f32; 4],
+}
+
+/// The visible UI nodes that have a test id, a name, or text, depth first from each root
+/// in entity order and through children in layout order, each after the listed node it
+/// sits in. Nodes without any of the three
+/// are left out, and their children count their depth from the nearest listed ancestor,
+/// so the outline keeps the screen's structure without its layout boxes.
+#[cfg(all(feature = "ui", feature = "serve"))]
+pub(crate) fn outline(world: &mut World) -> Vec<Outlined> {
+    let mut roots: Vec<Entity> = world.query_filtered::<Entity, (With<Node>, Without<ChildOf>)>().iter(world).collect();
+    roots.sort_unstable();
+    let mut listed = Vec::new();
+    for root in roots { outline_from(world, root, 0, &mut listed); }
+    listed
+}
+
+#[cfg(all(feature = "ui", feature = "serve"))]
+fn outline_from(world: &World, entity: Entity, depth: usize, listed: &mut Vec<Outlined>) {
+    if world.get::<InheritedVisibility>(entity).is_some_and(|visible| !visible.get()) { return; }
+    let id = world.get::<TestId>(entity).map(|t| t.as_str().to_string());
+    let name = world.get::<Name>(entity).map(|n| n.as_str().to_string());
+    let text = world.get::<Text>(entity).map(|t| t.0.clone());
+    let shown = id.is_some() || name.is_some() || text.is_some();
+    if shown {
+        // `UiGlobalTransform` and `ComputedNode` are in physical pixels, and the outline,
+        // like pointer positions, in logical ones.
+        let rect = match (world.get::<ComputedNode>(entity), world.get::<UiGlobalTransform>(entity)) {
+            (Some(node), Some(transform)) => {
+                let (centre, size) = (transform.translation * node.inverse_scale_factor(), node.size() * node.inverse_scale_factor());
+                [centre.x, centre.y, size.x, size.y]
+            }
+            _ => [0.0; 4],
+        };
+        listed.push(Outlined { depth, id, name, text, rect });
+    }
+    // `Children` is in layout order, which is the order the screen shows them in.
+    let Some(children) = world.get::<Children>(entity) else { return };
+    for child in children.iter() { outline_from(world, child, depth + usize::from(shown), listed); }
+}
+
 /// The UI text `entity` reads: its own, or for a button the first text below it, which
 /// is its label.
 #[cfg(feature = "ui")]

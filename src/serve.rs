@@ -7,10 +7,20 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use bevy::prelude::*;
+use bevy::{
+    prelude::*,
+    reflect::{
+        enums::{DynamicEnum, DynamicVariant},
+        FromReflect,
+    },
+};
+#[cfg(feature = "picking")]
+use birdwatch_protocol::{By, Selector, Target};
 use birdwatch_protocol::{ProbeChange, Request, Response, Session, SESSION_DIR_VAR, SESSION_FILE};
 
-use crate::Driver;
+#[cfg(feature = "picking")]
+use crate::{Point, Select};
+use crate::{DriveError, Driver};
 
 /// Serves `app` to the `birdwatch` command line until a client stops it, then exits the
 /// process with code 0. A game calls it in place of `App::run` when started with
@@ -115,6 +125,31 @@ fn run(driver: &mut Driver, request: Request) -> Response {
             Ok(())
         }
         Request::Shot { name } => driver.save_shot(&name).map(|_| ()),
+        #[cfg(feature = "picking")]
+        Request::Click { target } => match target {
+            Target::Position { x, y } => driver.click_at(Vec2::new(x, y)),
+            Target::Selector(selector) => driver.click(select(selector)),
+        }
+        .map(|_| ()),
+        #[cfg(feature = "picking")]
+        Request::Drag { from, to } => driver.drag(point(from), point(to)).map(|_| ()),
+        #[cfg(feature = "picking")]
+        Request::Scroll { target, dx, dy } => driver.scroll(select(target), Vec2::new(dx, dy)).map(|_| ()),
+        #[cfg(feature = "picking")]
+        Request::Point { target } => driver.point_at(point(target)).map(|_| ()),
+        #[cfg(not(feature = "picking"))]
+        Request::Click { .. } | Request::Drag { .. } | Request::Scroll { .. } | Request::Point { .. } => Err(DriveError::Io("this game's birdwatch was built without the `picking` feature, so it cannot point".into())),
+        Request::KeyPress { key } => key_code(&key).and_then(|key| driver.keyboard().press(key)).map(|_| ()),
+        Request::KeyRelease { key } => key_code(&key).and_then(|key| driver.keyboard().release(key)).map(|_| ()),
+        Request::KeyHold { key, frames } => key_code(&key).and_then(|key| driver.keyboard().hold(key, frames)).map(|_| ()),
+        Request::TypeText { text } => driver.keyboard().type_text(&text).map(|_| ()),
+        Request::MousePress { button } => driver.mouse().press(mouse_button(button)).map(|_| ()),
+        Request::MouseRelease { button } => driver.mouse().release(mouse_button(button)).map(|_| ()),
+        Request::MouseHold { button, frames } => driver.mouse().hold(mouse_button(button), frames).map(|_| ()),
+        Request::Ui => ui(driver).map(|ui| response.ui = Some(ui)),
+        Request::Burst { name, every, count, crop } => driver.save_burst(&name, every, count, crop.map(|[w, h]| (w, h))).map(|_| ()),
+        Request::Record { name } => driver.start_recording(&name).map(|_| ()),
+        Request::RecordStop => driver.stop_recording().map(|_| ()),
         Request::Stop => Ok(()),
     };
     response.frame = driver.frame();
@@ -123,4 +158,64 @@ fn run(driver: &mut Driver, request: Request) -> Response {
     response.changes = report.probes[changes_before..].iter().map(|change| ProbeChange { frame: change.frame, probe: change.probe.clone(), value: change.value.clone() }).collect();
     response.files = report.summary.files[files_before..].to_vec();
     response
+}
+
+/// `selector` as birdwatch's own selector.
+#[cfg(feature = "picking")]
+fn select(selector: Selector) -> Select {
+    let mut select = match selector.by {
+        By::Id(id) => Select::id(id),
+        By::Name(name) => Select::name(name),
+        By::Text(text) => Select::text(text),
+    };
+    if let Some(within) = selector.within { select = select.within(self::select(*within)); }
+    if let Some(index) = selector.nth { select = select.nth(index); }
+    select
+}
+
+/// `target` as a point to act on.
+#[cfg(feature = "picking")]
+fn point(target: Target) -> Point {
+    match target {
+        Target::Position { x, y } => Point::At(Vec2::new(x, y)),
+        Target::Selector(selector) => Point::Selected(select(selector)),
+    }
+}
+
+fn mouse_button(button: birdwatch_protocol::MouseButton) -> MouseButton {
+    match button {
+        birdwatch_protocol::MouseButton::Left => MouseButton::Left,
+        birdwatch_protocol::MouseButton::Right => MouseButton::Right,
+        birdwatch_protocol::MouseButton::Middle => MouseButton::Middle,
+    }
+}
+
+/// The key `name` names, by its `KeyCode` variant, such as `KeyW`, `Space`, or
+/// `ArrowLeft`, or by a short form: a letter for its key, a digit for its key in the row
+/// above the letters, and `Shift`, `Ctrl`, `Alt`, `Esc`, and `Enter`. Reflection reads the
+/// variant names, so every key Bevy knows is reachable without a table to keep up.
+fn key_code(name: &str) -> Result<KeyCode, DriveError> {
+    let variant = match name {
+        letter if letter.len() == 1 && letter.chars().all(|c| c.is_ascii_alphabetic()) => format!("Key{}", letter.to_ascii_uppercase()),
+        digit if digit.len() == 1 && digit.chars().all(|c| c.is_ascii_digit()) => format!("Digit{digit}"),
+        "Shift" => "ShiftLeft".into(),
+        "Ctrl" => "ControlLeft".into(),
+        "Alt" => "AltLeft".into(),
+        "Esc" => "Escape".into(),
+        other => other.to_string(),
+    };
+    KeyCode::from_reflect(&DynamicEnum::new(variant.as_str(), DynamicVariant::Unit)).ok_or_else(|| DriveError::UnknownKey(name.to_string()))
+}
+
+/// The visible UI as the protocol lists it.
+#[cfg(feature = "ui")]
+fn ui(driver: &mut Driver) -> Result<Vec<birdwatch_protocol::UiNode>, DriveError> {
+    let listed = crate::select::outline(driver.world_mut());
+    Ok(listed.into_iter().map(|node| birdwatch_protocol::UiNode { depth: node.depth, id: node.id, name: node.name, text: node.text, rect: node.rect }).collect())
+}
+
+/// Without the `ui` feature, the driver cannot read the UI.
+#[cfg(not(feature = "ui"))]
+fn ui(_: &mut Driver) -> Result<Vec<birdwatch_protocol::UiNode>, DriveError> {
+    Err(DriveError::Io("this game's birdwatch was built without the `ui` feature, so it cannot read the UI".into()))
 }

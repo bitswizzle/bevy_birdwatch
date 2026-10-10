@@ -85,6 +85,325 @@
       ]
     },
     {
+      "description": "Click the target: move the pointer there, press, and release the left button,\nthree frames in all.",
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
+          "const": "click"
+        },
+        "target": {
+          "description": "What to click.",
+          "$ref": "#/$defs/Target"
+        }
+      },
+      "required": [
+        "command",
+        "target"
+      ]
+    },
+    {
+      "description": "Press the left button at `from`, move to `to`, and release there, seven frames in\nall.",
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
+          "const": "drag"
+        },
+        "from": {
+          "description": "Where the drag starts.",
+          "$ref": "#/$defs/Target"
+        },
+        "to": {
+          "description": "Where it ends.",
+          "$ref": "#/$defs/Target"
+        }
+      },
+      "required": [
+        "command",
+        "from",
+        "to"
+      ]
+    },
+    {
+      "description": "Move the pointer over the target and turn the mouse wheel, two frames in all.",
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
+          "const": "scroll"
+        },
+        "dx": {
+          "description": "Logical pixels to scroll sideways.",
+          "type": "number",
+          "format": "float",
+          "default": 0.0
+        },
+        "dy": {
+          "description": "Logical pixels to scroll down.",
+          "type": "number",
+          "format": "float"
+        },
+        "target": {
+          "description": "What to scroll over.",
+          "$ref": "#/$defs/Selector"
+        }
+      },
+      "required": [
+        "command",
+        "target",
+        "dy"
+      ]
+    },
+    {
+      "description": "Move the pointer to the target without pressing, one frame.",
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
+          "const": "point"
+        },
+        "target": {
+          "description": "Where to point.",
+          "$ref": "#/$defs/Target"
+        }
+      },
+      "required": [
+        "command",
+        "target"
+      ]
+    },
+    {
+      "description": "Press a key and keep it down, without stepping.",
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
+          "const": "key_press"
+        },
+        "key": {
+          "description": "The key, as Bevy's `KeyCode` names it, such as `KeyW` or `Space`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "command",
+        "key"
+      ]
+    },
+    {
+      "description": "Release a key, without stepping.",
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
+          "const": "key_release"
+        },
+        "key": {
+          "description": "The key.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "command",
+        "key"
+      ]
+    },
+    {
+      "description": "Hold a key down for `frames` frames and release it.",
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
+          "const": "key_hold"
+        },
+        "frames": {
+          "description": "How many frames to hold it.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "key": {
+          "description": "The key.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "command",
+        "key",
+        "frames"
+      ]
+    },
+    {
+      "description": "Type text, one frame per character.",
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
+          "const": "type_text"
+        },
+        "text": {
+          "description": "The text.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "command",
+        "text"
+      ]
+    },
+    {
+      "description": "Press a mouse button and keep it down, without stepping.",
+      "type": "object",
+      "properties": {
+        "button": {
+          "description": "The button.",
+          "$ref": "#/$defs/MouseButton"
+        },
+        "command": {
+          "type": "string",
+          "const": "mouse_press"
+        }
+      },
+      "required": [
+        "command",
+        "button"
+      ]
+    },
+    {
+      "description": "Release a mouse button, without stepping.",
+      "type": "object",
+      "properties": {
+        "button": {
+          "description": "The button.",
+          "$ref": "#/$defs/MouseButton"
+        },
+        "command": {
+          "type": "string",
+          "const": "mouse_release"
+        }
+      },
+      "required": [
+        "command",
+        "button"
+      ]
+    },
+    {
+      "description": "Hold a mouse button down for `frames` frames and release it.",
+      "type": "object",
+      "properties": {
+        "button": {
+          "description": "The button.",
+          "$ref": "#/$defs/MouseButton"
+        },
+        "command": {
+          "type": "string",
+          "const": "mouse_hold"
+        },
+        "frames": {
+          "description": "How many frames to hold it.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "command",
+        "button",
+        "frames"
+      ]
+    },
+    {
+      "description": "Read the visible UI, into the response's `ui`.",
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
+          "const": "ui"
+        }
+      },
+      "required": [
+        "command"
+      ]
+    },
+    {
+      "description": "Take `count` shots `every` frames apart and tile them into one sheet, as\n`<name>.png` in the session folder.",
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
+          "const": "burst"
+        },
+        "count": {
+          "description": "How many shots.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "crop": {
+          "description": "Keep only each shot's centre, `[width, height]` pixels.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "maxItems": 2,
+          "minItems": 2
+        },
+        "every": {
+          "description": "Frames between shots.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "name": {
+          "description": "The file name.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "command",
+        "name",
+        "every",
+        "count"
+      ]
+    },
+    {
+      "description": "Start recording every frame stepped from now on as `name`.",
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
+          "const": "record"
+        },
+        "name": {
+          "description": "The recording's name.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "command",
+        "name"
+      ]
+    },
+    {
+      "description": "Stop recording and write the recording's files.",
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
+          "const": "record_stop"
+        }
+      },
+      "required": [
+        "command"
+      ]
+    },
+    {
       "description": "End the game. It writes its report and exits after answering.",
       "type": "object",
       "properties": {
@@ -97,5 +416,120 @@
         "command"
       ]
     }
-  ]
+  ],
+  "$defs": {
+    "MouseButton": {
+      "description": "A mouse button.",
+      "oneOf": [
+        {
+          "description": "The left, primary button.",
+          "type": "string",
+          "const": "left"
+        },
+        {
+          "description": "The right, secondary button.",
+          "type": "string",
+          "const": "right"
+        },
+        {
+          "description": "The middle button.",
+          "type": "string",
+          "const": "middle"
+        }
+      ]
+    },
+    "Selector": {
+      "description": "Which entity an action targets, as birdwatch's `Select` does: one of a test id, a Bevy\n`Name`, or a visible UI text, optionally only inside the entity another selector\nmatches, and optionally the `nth` of several matches, counting from 0.",
+      "type": "object",
+      "properties": {
+        "nth": {
+          "description": "The match at this index, in entity order, when several match.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0
+        },
+        "within": {
+          "description": "Only entities inside the one this selector matches.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Selector"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "oneOf": [
+        {
+          "description": "The entity's test id.",
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id"
+          ]
+        },
+        {
+          "description": "The entity's Bevy `Name`.",
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name"
+          ]
+        },
+        {
+          "description": "The text a visible UI text node reads.",
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "text"
+          ]
+        }
+      ]
+    },
+    "Target": {
+      "description": "Where a pointer action goes: a position, or where the entity a selector matches shows.",
+      "anyOf": [
+        {
+          "description": "A position in logical pixels from the top left.",
+          "type": "object",
+          "properties": {
+            "x": {
+              "description": "Pixels from the left.",
+              "type": "number",
+              "format": "float"
+            },
+            "y": {
+              "description": "Pixels from the top.",
+              "type": "number",
+              "format": "float"
+            }
+          },
+          "required": [
+            "x",
+            "y"
+          ]
+        },
+        {
+          "description": "The entity this selector matches.",
+          "$ref": "#/$defs/Selector"
+        }
+      ]
+    }
+  }
 }
