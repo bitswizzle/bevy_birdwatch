@@ -15,12 +15,12 @@ use bevy::{
     },
 };
 #[cfg(feature = "picking")]
-use birdwatch_protocol::{By, Selector, Target};
-use birdwatch_protocol::{ProbeChange, Request, Response, Session, SESSION_DIR_VAR, SESSION_FILE};
+use birdwatch_protocol::Target;
+use birdwatch_protocol::{By, ProbeChange, Request, Response, Selector, Session, SESSION_DIR_VAR, SESSION_FILE};
 
 #[cfg(feature = "picking")]
-use crate::{Point, Select};
-use crate::{DriveError, Driver};
+use crate::Point;
+use crate::{DriveError, Driver, Select};
 
 /// Serves `app` to the `birdwatch` command line until a client stops it, then exits the
 /// process with code 0. A game calls it in place of `App::run` when started with
@@ -120,6 +120,9 @@ fn run(driver: &mut Driver, request: Request) -> Response {
             response.steps = Some(steps);
             Ok(())
         }),
+        Request::WaitFor { target, max_frames } => select(target).and_then(|target| {
+            driver.step_until(max_frames, |world| crate::select::find_all(world, &target).is_ok_and(|found| !found.is_empty())).map(|steps| response.steps = Some(steps))
+        }),
         Request::Probes => {
             response.probes = Some(crate::probe::read_all(driver.world()));
             Ok(())
@@ -127,16 +130,15 @@ fn run(driver: &mut Driver, request: Request) -> Response {
         Request::Shot { name } => driver.save_shot(&name).map(|_| ()),
         #[cfg(feature = "picking")]
         Request::Click { target } => match target {
-            Target::Position { x, y } => driver.click_at(Vec2::new(x, y)),
-            Target::Selector(selector) => driver.click(select(selector)),
-        }
-        .map(|_| ()),
+            Target::Position { x, y } => driver.click_at(Vec2::new(x, y)).map(|_| ()),
+            Target::Selector(selector) => select(selector).and_then(|target| driver.click(target).map(|_| ())),
+        },
         #[cfg(feature = "picking")]
-        Request::Drag { from, to } => driver.drag(point(from), point(to)).map(|_| ()),
+        Request::Drag { from, to } => point(from).and_then(|from| point(to).and_then(|to| driver.drag(from, to).map(|_| ()))),
         #[cfg(feature = "picking")]
-        Request::Scroll { target, dx, dy } => driver.scroll(select(target), Vec2::new(dx, dy)).map(|_| ()),
+        Request::Scroll { target, dx, dy } => select(target).and_then(|target| driver.scroll(target, Vec2::new(dx, dy)).map(|_| ())),
         #[cfg(feature = "picking")]
-        Request::Point { target } => driver.point_at(point(target)).map(|_| ()),
+        Request::Point { target } => point(target).and_then(|target| driver.point_at(target).map(|_| ())),
         #[cfg(not(feature = "picking"))]
         Request::Click { .. } | Request::Drag { .. } | Request::Scroll { .. } | Request::Point { .. } => Err(DriveError::Io("this game's birdwatch was built without the `picking` feature, so it cannot point".into())),
         Request::KeyPress { key } => key_code(&key).and_then(|key| driver.keyboard().press(key)).map(|_| ()),
@@ -160,25 +162,28 @@ fn run(driver: &mut Driver, request: Request) -> Response {
     response
 }
 
-/// `selector` as birdwatch's own selector.
-#[cfg(feature = "picking")]
-fn select(selector: Selector) -> Select {
+/// `selector` as birdwatch's own selector. A text selector needs the `ui` feature, which
+/// finds UI text.
+fn select(selector: Selector) -> Result<Select, DriveError> {
     let mut select = match selector.by {
         By::Id(id) => Select::id(id),
         By::Name(name) => Select::name(name),
+        #[cfg(feature = "ui")]
         By::Text(text) => Select::text(text),
+        #[cfg(not(feature = "ui"))]
+        By::Text(_) => return Err(DriveError::Io("this game's birdwatch was built without the `ui` feature, so it cannot find text".into())),
     };
-    if let Some(within) = selector.within { select = select.within(self::select(*within)); }
+    if let Some(within) = selector.within { select = select.within(self::select(*within)?); }
     if let Some(index) = selector.nth { select = select.nth(index); }
-    select
+    Ok(select)
 }
 
 /// `target` as a point to act on.
 #[cfg(feature = "picking")]
-fn point(target: Target) -> Point {
+fn point(target: Target) -> Result<Point, DriveError> {
     match target {
-        Target::Position { x, y } => Point::At(Vec2::new(x, y)),
-        Target::Selector(selector) => Point::Selected(select(selector)),
+        Target::Position { x, y } => Ok(Point::At(Vec2::new(x, y))),
+        Target::Selector(selector) => select(selector).map(Point::Selected),
     }
 }
 

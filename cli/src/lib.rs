@@ -63,9 +63,11 @@ enum Commands {
         /// How many frames.
         frames: u32,
     },
-    /// Step until a probe reads a value, given as `PROBE=VALUE`.
+    /// Step until a probe reads a value, given as `PROBE=VALUE`, or until a selector
+    /// matches, such as a button a click needs.
     Wait {
-        /// The probe and the value to wait for, such as `screen=Menu`.
+        /// The probe and the value to wait for, such as `screen=Menu`, or a selector, such
+        /// as `text:PLAY`.
         condition: String,
         /// How many frames to step before failing.
         #[arg(long, default_value_t = 600)]
@@ -160,6 +162,20 @@ enum Commands {
         /// The recording's name, or `stop`.
         name: String,
     },
+    /// Run a script of these commands, one per line as typed after `birdwatch`, with `#`
+    /// comments and quotes as a shell takes them. It stops at the first command that
+    /// fails and exits with that command's code. With a game command after `--`, it starts
+    /// the game first and stops it at the end, also after a failure.
+    Run {
+        /// The script.
+        script: PathBuf,
+        /// How many seconds to wait for a started game to serve.
+        #[arg(long, default_value_t = 900)]
+        timeout: u64,
+        /// The command that runs the game, after `--`.
+        #[arg(last = true)]
+        command: Vec<String>,
+    },
 }
 
 /// Runs the command line `args`, the program name first, writing what it prints to `out`,
@@ -172,17 +188,28 @@ pub fn run(args: impl IntoIterator<Item = String>, out: &mut dyn Write) -> u8 {
             return if e.use_stderr() { FAILED } else { OK };
         }
     };
+    execute(cli, out)
+}
+
+/// Runs the parsed command line `cli`, writing what it prints to `out`, and returns the
+/// exit code.
+fn execute(cli: Cli, out: &mut dyn Write) -> u8 {
     let dir = match std::path::absolute(cli.sessions.join(&cli.session)) {
         Ok(dir) => dir,
         Err(e) => return fail(out, FAILED, &format!("cannot find the session folder: {e}")),
     };
     let request = match cli.command {
         Commands::Start { timeout, command } => return start(&dir, &command, Duration::from_secs(timeout), out),
+        Commands::Run { script, timeout, command } => return run_script(&cli.sessions, &cli.session, cli.json, &script, &command, Duration::from_secs(timeout), out),
         Commands::Stop => Request::Stop,
         Commands::Step { frames } => Request::Step { frames },
+        Commands::Wait { condition, max } if ["id:", "name:", "text:"].iter().any(|kind| condition.starts_with(kind)) => match parse_selector(&condition) {
+            Ok(target) => Request::WaitFor { target, max_frames: max },
+            Err(why) => return fail(out, FAILED, &why),
+        },
         Commands::Wait { condition, max } => match condition.split_once('=') {
             Some((probe, value)) => Request::Wait { probe: probe.to_string(), value: value.to_string(), max_frames: max },
-            None => return fail(out, FAILED, &format!("a wait is PROBE=VALUE, not {condition:?}")),
+            None => return fail(out, FAILED, &format!("a wait is PROBE=VALUE or a selector, not {condition:?}")),
         },
         Commands::Probes => Request::Probes,
         Commands::Shot { name } => Request::Shot { name },
@@ -240,6 +267,89 @@ pub fn run(args: impl IntoIterator<Item = String>, out: &mut dyn Write) -> u8 {
     if stopping { wait_until_gone(&dir); }
     print(&response, cli.json, out);
     if response.error.is_some() { FAILED } else { OK }
+}
+
+/// Runs the script at `path` against the session `session` in `sessions`, starting the
+/// game with `command` first and stopping it after when `command` is not empty. Each line
+/// prints as `> LINE` before its output.
+fn run_script(sessions: &Path, session: &str, json: bool, path: &Path, command: &[String], timeout: Duration, out: &mut dyn Write) -> u8 {
+    let script = match std::fs::read_to_string(path) {
+        Ok(script) => script,
+        Err(e) => return fail(out, FAILED, &format!("cannot read {}: {e}", path.display())),
+    };
+    let globals = |json: bool| {
+        let mut globals = vec!["birdwatch".to_string(), "--sessions".into(), sessions.display().to_string(), "--session".into(), session.to_string()];
+        if json { globals.push("--json".into()); }
+        globals
+    };
+    let started = !command.is_empty();
+    if started {
+        let code = start(&sessions.join(session), command, timeout, out);
+        if code != OK { return code; }
+    }
+    let mut code = OK;
+    for (number, line) in script.lines().enumerate().map(|(index, line)| (index + 1, line.trim())) {
+        if line.is_empty() || line.starts_with('#') { continue; }
+        writeln!(out, "> {line}").ok();
+        let parsed = words(line).and_then(|words| Cli::try_parse_from(globals(json).into_iter().chain(words)).map_err(|e| e.to_string()));
+        code = match parsed {
+            Ok(Cli { command: Commands::Run { .. } | Commands::Start { .. }, .. }) => fail(out, FAILED, "a script cannot start a game or run another script"),
+            Ok(cli) => execute(cli, out),
+            Err(why) => fail(out, FAILED, why.trim_end()),
+        };
+        if code != OK {
+            writeln!(out, "error: {}:{number} failed", path.display()).ok();
+            break;
+        }
+    }
+    if started && let Ok(cli) = Cli::try_parse_from(globals(false).into_iter().chain(["stop".to_string()])) {
+        // A failed script still stops the game it started, and keeps its own code.
+        let stopped = execute(cli, out);
+        if code == OK { code = stopped; }
+    }
+    code
+}
+
+/// The words of a script line as a shell splits them: whitespace separates words, single
+/// quotes keep everything literally, and double quotes keep everything but `\"` and `\\`.
+fn words(line: &str) -> Result<Vec<String>, String> {
+    let (mut words, mut word, mut in_word) = (Vec::new(), String::new(), false);
+    let mut chars = line.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            c if c.is_whitespace() => {
+                if in_word { words.push(std::mem::take(&mut word)); in_word = false; }
+            }
+            '\'' => {
+                in_word = true;
+                loop {
+                    match chars.next() {
+                        Some('\'') => break,
+                        Some(c) => word.push(c),
+                        None => return Err(format!("an unclosed ' in {line:?}")),
+                    }
+                }
+            }
+            '"' => {
+                in_word = true;
+                loop {
+                    match chars.next() {
+                        Some('"') => break,
+                        Some('\\') => match chars.next() {
+                            Some(c @ ('"' | '\\')) => word.push(c),
+                            Some(c) => { word.push('\\'); word.push(c); }
+                            None => return Err(format!("an unclosed \" in {line:?}")),
+                        },
+                        Some(c) => word.push(c),
+                        None => return Err(format!("an unclosed \" in {line:?}")),
+                    }
+                }
+            }
+            c => { word.push(c); in_word = true; }
+        }
+    }
+    if in_word { words.push(word); }
+    Ok(words)
 }
 
 /// The target `text` names: a position `X,Y` in logical pixels, or a selector.
@@ -410,6 +520,15 @@ mod tests {
         assert_eq!(dialog.by, By::Id("dialog".into()));
         assert_eq!(dialog.within.unwrap().by, By::Name("Root".into()));
         assert!(parse_selector("button:OK").is_err());
+    }
+
+    /// Pins script lines splitting as a shell splits them.
+    #[test]
+    fn script_lines_split_into_words() {
+        assert_eq!(words("click 'text:OK in id:dialog'").unwrap(), ["click", "text:OK in id:dialog"]);
+        assert_eq!(words("click \"text:\\\"Log in\\\"\"").unwrap(), ["click", "text:\"Log in\""]);
+        assert_eq!(words("  key  D --frames 3 ").unwrap(), ["key", "D", "--frames", "3"]);
+        assert!(words("click 'text:OK").is_err());
     }
 
     /// Pins targets: `X,Y` is a position, anything else a selector.

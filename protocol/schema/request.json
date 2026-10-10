@@ -54,6 +54,31 @@
       ]
     },
     {
+      "description": "Step until the selector matches an entity, at most `max_frames` frames, such as\nuntil a button a click needs has been built. The response's `steps` says how many\nit took.",
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
+          "const": "wait_for"
+        },
+        "max_frames": {
+          "description": "How many frames to step before failing.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "target": {
+          "description": "What to wait for.",
+          "$ref": "#/$defs/Selector"
+        }
+      },
+      "required": [
+        "command",
+        "target",
+        "max_frames"
+      ]
+    },
+    {
       "description": "Read every probe now, into the response's `probes`.",
       "type": "object",
       "properties": {

@@ -373,6 +373,23 @@ birdwatch burst walk 10 6 --crop 640x360     # six shots ten frames apart, tiled
 birdwatch record clip                        # ... steps ... then `birdwatch record stop`
 ```
 
+A script runs these commands from a file, one per line as typed after `birdwatch`, with
+`#` comments and shell quoting. With a game command after `--`, `run` starts the game,
+runs the script, and stops the game, also after a failure, which it reports with the
+line that failed:
+
+```text
+# menu.bw
+wait screen=Menu
+wait text:PLAY                               # the button a frame or more after the screen
+click text:PLAY
+shot round
+```
+
+```text
+birdwatch run menu.bw -- cargo run -p my_game -- --birdwatch
+```
+
 The game advances only while a command steps it. Its session folder,
 `target/birdwatch/sessions/default` unless `--session` names another, holds its log,
 shots, and report. Each command prints a few lines, or the game's answer as JSON with
