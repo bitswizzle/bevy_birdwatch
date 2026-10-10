@@ -20,6 +20,7 @@ use crate::{driver::step_until, record, shot, DriveError, Driver, Link};
 ///
 /// A lockstep pumps its [`Link`]s at the start of each frame and after every driver's
 /// step, so the network conditions they simulate count in its frames.
+#[derive(Debug)]
 pub struct Lockstep {
     drivers: Vec<Driver>,
     links: Vec<Link>,
@@ -27,6 +28,7 @@ pub struct Lockstep {
 }
 
 /// A stitched recording in progress: its name, and the drivers it records, by index.
+#[derive(Debug)]
 struct LockstepRecording {
     name: String,
     views: Vec<usize>,
@@ -171,6 +173,7 @@ impl Lockstep {
 /// One driver of a [`Lockstep`], lent out by [`Lockstep::driver`]. It derefs to the
 /// [`Driver`], and while it lives every frame the driver steps advances every driver of
 /// the lockstep one frame, in lockstep order. Dropping it returns the driver.
+#[derive(Debug)]
 pub struct LockstepDriver<'a> {
     lockstep: &'a mut Lockstep,
     /// The lent driver, until the loan drops and returns it.

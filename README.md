@@ -112,7 +112,7 @@ let shot = bw.shot()?;
 
 `save_burst(name, every, count, crop)` takes `count` shots `every` steps apart and tiles
 them into one PNG, so you can read an animation at a glance. With
-`crop: Some((width, height))`, each shot keeps only its centre.
+`crop: Some(UVec2::new(width, height))`, each shot keeps only its centre.
 
 Screenshots that the game takes of its primary window read the offscreen image and reach
 the game as usual.
@@ -150,12 +150,13 @@ and drop observers fire as they would under a mouse.
 bw.click(Select::id("play"))?;
 bw.click(Select::text("OK").within(Select::id("quit-dialog")))?;
 bw.drag(Select::id("feather"), Select::id("basket"))?;
-bw.scroll(Select::id("journal-list"), Vec2::new(0.0, -120.0))?;
-bw.click_at(Vec2::new(640.0, 360.0))?;
+bw.scroll(Select::id("journal-list"), Vec2::new(0.0, -120.0))?;   // wheel down
+bw.click(Vec2::new(640.0, 360.0))?;   // a position, in pixels of a shot
 bw.point_at(Select::name("Robin"))?;   // hover, and aim, without a click
 ```
 
-A click takes three steps: move, press, and release. A drag takes seven steps, a scroll
+Every pointer action takes a selector, an `Entity`, or a position in pixels of a shot, from
+its top left. A click takes three steps: move, press, and release. A drag takes seven steps, a scroll
 two, and `point_at` one.
 
 Every pointer move also sets the window's cursor position and sends Bevy's `CursorMoved`,

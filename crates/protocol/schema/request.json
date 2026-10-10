@@ -170,8 +170,8 @@
           "format": "float"
         },
         "target": {
-          "description": "What to scroll over.",
-          "$ref": "#/$defs/Selector"
+          "description": "Where to scroll.",
+          "$ref": "#/$defs/Target"
         }
       },
       "required": [
@@ -531,7 +531,7 @@
       "description": "Where a pointer action goes: a position, or where the entity a selector matches shows.",
       "anyOf": [
         {
-          "description": "A position in logical pixels from the top left.",
+          "description": "A position in pixels of a shot, from its top left.",
           "type": "object",
           "properties": {
             "x": {

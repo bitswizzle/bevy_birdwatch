@@ -115,7 +115,7 @@
           ]
         },
         "rect": {
-          "description": "Its centre and size, `[x, y, width, height]` in logical pixels.",
+          "description": "Its centre and size, `[x, y, width, height]` in pixels of a shot.",
           "type": "array",
           "items": {
             "type": "number",

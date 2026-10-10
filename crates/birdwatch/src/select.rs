@@ -119,6 +119,7 @@ impl fmt::Display for Select {
 
 /// An entity a selector matched or could have matched, as an error lists it.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Candidate {
     /// The entity.
     pub entity: Entity,
@@ -128,7 +129,7 @@ pub struct Candidate {
     pub name: Option<String>,
     /// Its UI text, if it is a text node.
     pub text: Option<String>,
-    /// Where it shows, in logical pixels from the top left, if it shows.
+    /// Where it shows, in pixels of a shot from its top left, if it shows.
     pub position: Option<Vec2>,
 }
 
@@ -225,7 +226,7 @@ pub(crate) struct Outlined {
     pub(crate) id: Option<String>,
     pub(crate) name: Option<String>,
     pub(crate) text: Option<String>,
-    /// Centre and size in logical pixels.
+    /// Centre and size in pixels of a shot.
     pub(crate) rect: [f32; 4],
 }
 
@@ -249,11 +250,11 @@ fn outline_from(world: &World, entity: Entity, depth: usize, listed: &mut Vec<Ou
     let id = world.get::<TestId>(entity).map(|t| t.as_str().to_string());
     let name = world.get::<Name>(entity).map(|n| n.as_str().to_string());
     let text = world.get::<Text>(entity).map(|t| t.0.clone());
-    // `UiGlobalTransform` and `ComputedNode` are in physical pixels, and the outline, like
-    // pointer positions, in logical ones.
+    // The outline is in the pointer's pixels, so a rect's centre is where a click lands.
     let rect = match (world.get::<ComputedNode>(entity), world.get::<UiGlobalTransform>(entity)) {
         (Some(node), Some(transform)) => {
-            let (centre, size) = (transform.translation * node.inverse_scale_factor(), node.size() * node.inverse_scale_factor());
+            let scale = to_pointer_pixels(world, node);
+            let (centre, size) = (transform.translation * scale, node.size() * scale);
             [centre.x, centre.y, size.x, size.y]
         }
         _ => [0.0; 4],
@@ -268,6 +269,16 @@ fn outline_from(world: &World, entity: Entity, depth: usize, listed: &mut Vec<Ou
     for child in children.iter() { outline_from(world, child, depth + usize::from(shown), listed); }
 }
 
+/// What turns a UI node's physical pixels into the pointer's. Bevy's UI picking scales a
+/// pointer's position by the render target's scale factor alone, while
+/// `ComputedNode::inverse_scale_factor` also divides by `UiScale`, so a game with a
+/// `UiScale` other than 1 had every click land off its node. The offscreen image's scale
+/// factor is 1, so this is 1 there, but it stays right for any target.
+#[cfg(feature = "ui")]
+fn to_pointer_pixels(world: &World, node: &ComputedNode) -> f32 {
+    node.inverse_scale_factor() * world.get_resource::<UiScale>().map_or(1.0, |scale| scale.0)
+}
+
 /// The UI text `entity` reads: its own, or for a button the first text below it, which
 /// is its label.
 #[cfg(feature = "ui")]
@@ -276,15 +287,13 @@ fn label(world: &World, entity: Entity) -> Option<String> {
     world.get::<Children>(entity)?.iter().find_map(|child| label(world, child))
 }
 
-/// Where `entity` shows, in logical pixels from the top left of the offscreen image: a
+/// Where `entity` shows, in pixels of a shot from its top left: a
 /// UI node's centre, or a world entity's position through the highest-order camera that
 /// draws to the image, shares a render layer with it, and has it in view.
 pub(crate) fn screen_position(world: &mut World, entity: Entity) -> Option<Vec2> {
     #[cfg(feature = "ui")]
     if let (Some(node), Some(transform)) = (world.get::<ComputedNode>(entity), world.get::<UiGlobalTransform>(entity)) {
-        // `UiGlobalTransform` is in physical pixels and pointer positions are logical, as
-        // Bevy's `ComputedNode::inverse_scale_factor` docs state.
-        return Some(transform.translation * node.inverse_scale_factor());
+        return Some(transform.translation * to_pointer_pixels(world, node));
     }
     let at = world.get::<GlobalTransform>(entity)?.translation();
     let layers = world.get::<RenderLayers>(entity).cloned().unwrap_or_default();

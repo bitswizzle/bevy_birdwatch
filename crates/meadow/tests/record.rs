@@ -285,7 +285,7 @@ fn a_burst_tiles_its_shots_into_one_sheet() -> Result<(), DriveError> {
     assert!(tile(&sheet, 3, (1280, 720), 0) == *first.data.as_ref().unwrap(), "the first tile is not the frame before the burst");
     assert!(tile(&sheet, 3, (1280, 720), 5) == *last.data.as_ref().unwrap(), "the last tile is not the frame the burst ended on");
     assert!(tile(&sheet, 3, (1280, 720), 0) != tile(&sheet, 3, (1280, 720), 5), "the player walked, so the tiles differ");
-    let cropped = image::open(bw.save_burst("crop", 5, 2, Some((640, 360)))?).unwrap().to_rgba8();
+    let cropped = image::open(bw.save_burst("crop", 5, 2, Some(UVec2::new(640, 360)))?).unwrap().to_rgba8();
     assert_eq!(cropped.dimensions(), (2 * 640 + 3 * 8, 360 + 2 * 8));
     Ok(())
 }

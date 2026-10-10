@@ -27,6 +27,7 @@ impl VirtualGamepad {
 /// A change reaches the game on the next step. Bevy drops changes for a gamepad it no
 /// longer has connected, and its axis settings shape every axis value, so values beyond
 /// -1 and 1 reach the game as Bevy's settings make them.
+#[derive(Debug)]
 pub struct GamepadInput<'a> {
     driver: &'a mut Driver,
     gamepad: VirtualGamepad,

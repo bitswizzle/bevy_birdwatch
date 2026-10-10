@@ -147,14 +147,11 @@ fn run(driver: &mut Driver, request: Request) -> Response {
         }
         Request::Shot { name } => driver.save_shot(&name).map(|_| ()),
         #[cfg(feature = "picking")]
-        Request::Click { target } => match target {
-            Target::Position { x, y } => driver.click_at(Vec2::new(x, y)).map(|_| ()),
-            Target::Selector(selector) => select(selector).and_then(|target| driver.click(target).map(|_| ())),
-        },
+        Request::Click { target } => point(target).and_then(|target| driver.click(target).map(|_| ())),
         #[cfg(feature = "picking")]
         Request::Drag { from, to } => point(from).and_then(|from| point(to).and_then(|to| driver.drag(from, to).map(|_| ()))),
         #[cfg(feature = "picking")]
-        Request::Scroll { target, dx, dy } => select(target).and_then(|target| driver.scroll(target, Vec2::new(dx, dy)).map(|_| ())),
+        Request::Scroll { target, dx, dy } => point(target).and_then(|target| driver.scroll(target, Vec2::new(dx, dy)).map(|_| ())),
         #[cfg(feature = "picking")]
         Request::Point { target } => point(target).and_then(|target| driver.point_at(target).map(|_| ())),
         #[cfg(not(feature = "picking"))]
@@ -163,14 +160,15 @@ fn run(driver: &mut Driver, request: Request) -> Response {
         Request::KeyRelease { key } => key_code(&key).and_then(|key| driver.keyboard().release(key)).map(|_| ()),
         Request::KeyHold { key, frames } => key_code(&key).and_then(|key| driver.keyboard().hold(key, frames)).map(|_| ()),
         Request::TypeText { text } => driver.keyboard().type_text(&text).map(|_| ()),
-        Request::MousePress { button } => driver.mouse().press(mouse_button(button)).map(|_| ()),
-        Request::MouseRelease { button } => driver.mouse().release(mouse_button(button)).map(|_| ()),
-        Request::MouseHold { button, frames } => driver.mouse().hold(mouse_button(button), frames).map(|_| ()),
+        Request::MousePress { button } => mouse_button(button).and_then(|button| driver.mouse().press(button)).map(|_| ()),
+        Request::MouseRelease { button } => mouse_button(button).and_then(|button| driver.mouse().release(button)).map(|_| ()),
+        Request::MouseHold { button, frames } => mouse_button(button).and_then(|button| driver.mouse().hold(button, frames)).map(|_| ()),
         Request::Ui => ui(driver).map(|ui| response.ui = Some(ui)),
-        Request::Burst { name, every, count, crop } => driver.save_burst(&name, every, count.get(), crop.map(|[w, h]| (w, h))).map(|_| ()),
+        Request::Burst { name, every, count, crop } => driver.save_burst(&name, every, count.get(), crop.map(UVec2::from_array)).map(|_| ()),
         Request::Record { name } => driver.start_recording(&name).map(|_| ()),
         Request::RecordStop => driver.stop_recording().map(|_| ()),
         Request::Stop => Ok(()),
+        other => Err(DriveError::UnsupportedRequest(format!("{other:?}"))),
     };
     response.frame = driver.frame();
     response.error = result.err().map(|e| e.to_string());
@@ -190,6 +188,7 @@ fn select(selector: Selector) -> Result<Select, DriveError> {
         By::Text(text) => Select::text(text),
         #[cfg(not(feature = "ui"))]
         By::Text(_) => return Err(DriveError::FeatureDisabled { feature: "ui", needed_for: "find text" }),
+        other => return Err(DriveError::UnsupportedRequest(format!("the selector kind {other:?}"))),
     };
     if let Some(within) = selector.within { select = select.within(self::select(*within)?); }
     if let Some(index) = selector.nth { select = select.nth(index); }
@@ -202,14 +201,16 @@ fn point(target: Target) -> Result<Point, DriveError> {
     match target {
         Target::Position { x, y } => Ok(Point::At(Vec2::new(x, y))),
         Target::Selector(selector) => select(selector).map(Point::Selected),
+        other => Err(DriveError::UnsupportedRequest(format!("the target {other:?}"))),
     }
 }
 
-fn mouse_button(button: birdwatch_protocol::MouseButton) -> MouseButton {
+fn mouse_button(button: birdwatch_protocol::MouseButton) -> Result<MouseButton, DriveError> {
     match button {
-        birdwatch_protocol::MouseButton::Left => MouseButton::Left,
-        birdwatch_protocol::MouseButton::Right => MouseButton::Right,
-        birdwatch_protocol::MouseButton::Middle => MouseButton::Middle,
+        birdwatch_protocol::MouseButton::Left => Ok(MouseButton::Left),
+        birdwatch_protocol::MouseButton::Right => Ok(MouseButton::Right),
+        birdwatch_protocol::MouseButton::Middle => Ok(MouseButton::Middle),
+        other => Err(DriveError::UnsupportedRequest(format!("the mouse button {other:?}"))),
     }
 }
 

@@ -38,6 +38,9 @@ pub enum DriveError {
         /// What the request needed it for, such as `point`.
         needed_for: &'static str,
     },
+    /// A client of [`crate::serve`] sent a request, or a part of one, from a newer
+    /// protocol release than this game's birdwatch knows.
+    UnsupportedRequest(String),
     /// No key has this name, as a client of [`crate::serve`] named it.
     UnknownKey(String),
     /// No entity matched the selector.
@@ -88,6 +91,7 @@ impl std::fmt::Display for DriveError {
             Self::ShotTimeout(after) => write!(f, "the GPU returned no shot within {after:?}"),
             Self::Io(why) => write!(f, "{why}"),
             Self::FeatureDisabled { feature, needed_for } => write!(f, "this game's birdwatch was built without the `{feature}` feature, so it cannot {needed_for}"),
+            Self::UnsupportedRequest(what) => write!(f, "this game's birdwatch does not know {what}; update bevy_birdwatch to the command line's release"),
             Self::UnknownKey(name) => write!(f, "no key named {name:?}; name a KeyCode variant such as KeyW, Space, or ArrowLeft"),
             Self::NoMatch { selector, candidates } => write!(f, "nothing matches {selector}; candidates: {}", list(candidates)),
             Self::Ambiguous { selector, count, matches } => write!(f, "{count} entities match {selector}: {}", list(matches)),

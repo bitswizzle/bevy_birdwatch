@@ -4,6 +4,10 @@
 //!
 //! Both directions have JSON Schemas, generated from these types and committed under
 //! `schema/`, so clients in other languages can check their messages.
+//!
+//! The enums are `#[non_exhaustive]`, so a release can add a request without breaking
+//! code that matches on them. A change a released client or game could not read changes
+//! [`PROTOCOL`] instead.
 
 use std::{collections::BTreeMap, num::NonZeroU32};
 
@@ -14,6 +18,7 @@ use serde::{Deserialize, Serialize};
 /// game answers, and the game advances only while a request steps it.
 #[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(tag = "command", rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum Request {
     /// Advance the game `frames` frames.
     Step {
@@ -63,8 +68,8 @@ pub enum Request {
     },
     /// Move the pointer over the target and turn the mouse wheel, two frames in all.
     Scroll {
-        /// What to scroll over.
-        target: Selector,
+        /// Where to scroll.
+        target: Target,
         /// Logical pixels the wheel turns sideways, positive to the right, as Bevy's
         /// `MouseWheel` counts them.
         #[serde(default)]
@@ -162,6 +167,7 @@ pub struct Selector {
 /// What a [`Selector`] matches an entity by.
 #[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum By {
     /// The entity's test id.
     Id(String),
@@ -174,8 +180,9 @@ pub enum By {
 /// Where a pointer action goes: a position, or where the entity a selector matches shows.
 #[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(untagged)]
+#[non_exhaustive]
 pub enum Target {
-    /// A position in logical pixels from the top left.
+    /// A position in pixels of a shot, from its top left.
     Position {
         /// Pixels from the left.
         x: f32,
@@ -189,6 +196,7 @@ pub enum Target {
 /// A mouse button.
 #[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum MouseButton {
     /// The left, primary button.
     Left,
@@ -212,7 +220,7 @@ pub struct UiNode {
     /// The text it reads.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
-    /// Its centre and size, `[x, y, width, height]` in logical pixels.
+    /// Its centre and size, `[x, y, width, height]` in pixels of a shot.
     pub rect: [f32; 4],
 }
 

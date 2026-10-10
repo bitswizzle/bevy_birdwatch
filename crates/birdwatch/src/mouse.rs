@@ -13,6 +13,7 @@ use crate::{DriveError, Driver};
 /// the handle holds it only as long as the call. A button change reaches the game on the
 /// next step, wherever the pointer is: with the `picking` feature, picking sees it there
 /// too once a pointer action has placed the pointer.
+#[derive(Debug)]
 pub struct Mouse<'a> {
     driver: &'a mut Driver,
 }

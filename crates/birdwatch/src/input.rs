@@ -25,6 +25,7 @@ struct KeyStroke {
 /// `bw.keyboard().press(KeyCode::Escape)?.step(1)?`. Each method returns the driver, since
 /// the handle holds it only as long as the call. A key change reaches the game on the
 /// next step.
+#[derive(Debug)]
 pub struct Keyboard<'a> {
     driver: &'a mut Driver,
 }

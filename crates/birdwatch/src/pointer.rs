@@ -22,8 +22,11 @@ use bevy::{
 use crate::{headless::OffscreenTarget, select, DriveError, Driver, Select};
 
 /// Where a pointer action points: at an entity a selector finds, or at a position in
-/// logical pixels from the top left.
+/// pixels of a shot from its top left. A shot has the window's physical size, so these are
+/// the window's physical pixels, which match its logical ones unless the game sets a
+/// scale factor.
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub enum Point {
     /// Where the one entity this selector matches shows.
     Selected(Select),
@@ -50,7 +53,7 @@ impl From<Vec2> for Point {
 }
 
 impl Point {
-    /// The call `name` on this point as the report writes it: `click_at(200, 150)` for a
+    /// The call `name` on this point as the report writes it: `click(200, 150)` for a
     /// position, `point_at(name:"Robin")` for a selector.
     fn call_text(&self, name: &str) -> String {
         match self {
@@ -74,29 +77,17 @@ impl std::fmt::Display for Point {
 const DRAG_MOVES: u32 = 4;
 
 impl Driver {
-    /// Clicks the one entity `selector` matches: moves the pointer there, presses, and
-    /// releases the primary button, one step apart, taking three steps. A UI node is
-    /// clicked at its centre, and a world entity where its camera shows it. The press and
-    /// release also reach Bevy's mouse input as the left button, as a real mouse's do, and
-    /// the window's cursor stays on the clicked point afterwards.
+    /// Clicks `point`, a position or the one entity a selector matches: moves the pointer
+    /// there, presses, and releases the primary button, one step apart, taking three steps.
+    /// A UI node is clicked at its centre, and a world entity where its camera shows it.
+    /// The press and release also reach Bevy's mouse input as the left button, as a real
+    /// mouse's do, and the window's cursor stays on the clicked point afterwards.
     ///
-    /// Fails when the selector matches no entity or several, when that entity is not on
+    /// Fails when a selector matches no entity or several, when that entity is not on
     /// screen, or when the app was not built with [`crate::headless`].
-    pub fn click(&mut self, selector: impl Into<Select>) -> Result<&mut Self, DriveError> {
-        let point = Point::Selected(selector.into());
-        self.call(|| format!("click({point})"), |driver| {
-            let at = driver.resolve(&point)?;
-            driver.press_and_release(at, at, 0)
-        })?;
-        Ok(self)
-    }
-
-    /// Clicks at `position`, in logical pixels from the top left, as [`Driver::click`]
-    /// does, left button included, taking three steps. Fails when the app was not built with
-    /// [`crate::headless`].
-    pub fn click_at(&mut self, position: Vec2) -> Result<&mut Self, DriveError> {
-        let point = Point::At(position);
-        self.call(|| point.call_text("click_at"), |driver| {
+    pub fn click(&mut self, point: impl Into<Point>) -> Result<&mut Self, DriveError> {
+        let point = point.into();
+        self.call(|| point.call_text("click"), |driver| {
             let at = driver.resolve(&point)?;
             driver.press_and_release(at, at, 0)
         })?;
@@ -119,15 +110,16 @@ impl Driver {
         Ok(self)
     }
 
-    /// Moves the pointer over the one entity `selector` matches and turns the mouse
-    /// wheel by `delta` pixels, taking two steps, and leaves the window's cursor there.
+    /// Moves the pointer to `point`, a position or a selector's entity, and turns the mouse
+    /// wheel by `delta` pixels, positive up and right as Bevy's `MouseWheel` counts them,
+    /// taking two steps, and leaves the window's cursor there.
     /// The wheel input reaches both picking, as `Pointer<Scroll>`, and Bevy's mouse input,
     /// as a `MouseWheel` message. Bevy's UI does not scroll on wheel input by itself, so
     /// the game's handling decides what moves.
     ///
     /// Fails as [`Driver::click`] does.
-    pub fn scroll(&mut self, selector: impl Into<Select>, delta: Vec2) -> Result<&mut Self, DriveError> {
-        let point = Point::Selected(selector.into());
+    pub fn scroll(&mut self, point: impl Into<Point>, delta: Vec2) -> Result<&mut Self, DriveError> {
+        let point = point.into();
         self.call(|| format!("scroll({point}, ({}, {}))", delta.x, delta.y), |driver| {
             let at = driver.resolve(&point)?;
             driver.move_pointer(at)?;

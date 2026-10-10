@@ -38,7 +38,7 @@ pub struct Driver {
     pub(crate) recording: Option<crate::record::Recording>,
     /// The formats every recording of this driver writes.
     pub(crate) recording_formats: Vec<RecordingFormat>,
-    /// Where the pointer is, in logical pixels, once a pointer action has placed it.
+    /// Where the pointer is, in pixels of a shot, once a pointer action has placed it.
     #[cfg(feature = "picking")]
     pub(crate) pointer_at: Option<Vec2>,
     /// Each probe's value as last read, to record only changes.
@@ -75,6 +75,7 @@ impl Pace {
 }
 
 /// Options for a [`Driver`], from [`Driver::builder`].
+#[derive(Debug)]
 pub struct DriverBuilder {
     app: App,
     frame_time: Duration,

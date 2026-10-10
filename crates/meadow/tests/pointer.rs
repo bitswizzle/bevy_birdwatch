@@ -116,7 +116,7 @@ fn pointer_actions_take_their_documented_steps() -> Result<(), DriveError> {
         Ok(bw.frame() - before)
     };
     assert_eq!(steps(&mut bw, &|bw| bw.click(Select::id("basket")).map(drop))?, 3);
-    assert_eq!(steps(&mut bw, &|bw| bw.click_at(Vec2::new(10.0, 10.0)).map(drop))?, 3);
+    assert_eq!(steps(&mut bw, &|bw| bw.click(Vec2::new(10.0, 10.0)).map(drop))?, 3);
     assert_eq!(steps(&mut bw, &|bw| bw.drag(Select::id("basket"), Vec2::new(10.0, 10.0)).map(drop))?, 7);
     assert_eq!(steps(&mut bw, &|bw| bw.scroll(Select::id("journal-list"), Vec2::new(0.0, -40.0)).map(drop))?, 2);
     assert_eq!(steps(&mut bw, &|bw| bw.point_at(Vec2::new(10.0, 10.0)).map(drop))?, 1);
@@ -151,7 +151,7 @@ fn pointer_actions_appear_in_the_report() -> Result<(), DriveError> {
     let resolved = click["resolved"].as_array().unwrap();
     assert_eq!(resolved.len(), 1);
     assert!(resolved[0].as_str().unwrap().starts_with(&format!("{play} at (")), "resolved: {resolved:?}");
-    let pointed = calls.iter().find(|c| c["call"] == "point_at(30, 40)").expect("the point_at is recorded, written as click_at is");
+    let pointed = calls.iter().find(|c| c["call"] == "point_at(30, 40)").expect("the point_at is recorded, written as a click at a position is");
     assert_eq!(pointed["resolved"][0], "(30, 40)");
     let find = calls.iter().find(|c| c["call"] == "find(id:\"play\")").expect("the find is recorded");
     assert_eq!(find["resolved"][0], play.to_string());
@@ -197,7 +197,7 @@ fn pointing_sets_the_cursor_position() -> Result<(), DriveError> {
 fn the_cursor_stays_where_a_click_left_it() -> Result<(), DriveError> {
     let mut bw = meadow()?;
     bw.step(2)?;
-    bw.click_at(Vec2::new(90.0, 60.0))?.step(10)?;
+    bw.click(Vec2::new(90.0, 60.0))?.step(10)?;
     assert_eq!(cursor(&mut bw), Some(Vec2::new(90.0, 60.0)));
     let journal = bw.find(Select::id("journal"))?;
     let (centre, size) = {
@@ -223,5 +223,20 @@ fn pointing_at_a_bird_hovers_it() -> Result<(), DriveError> {
     assert!(!bw.world().get::<Bird>(robin).unwrap().spotted, "pointing does not click");
     bw.point_at(Vec2::new(5.0, 5.0))?;
     assert!(!bw.world().get::<Bird>(robin).unwrap().hovered);
+    Ok(())
+}
+
+/// Pins clicks under a `UiScale` other than 1: the click lands on the selected button.
+/// Converting node positions with `ComputedNode::inverse_scale_factor` alone divided them
+/// by the `UiScale`, so this click landed up and left of PLAY.
+#[test]
+fn a_click_lands_under_a_ui_scale() -> Result<(), DriveError> {
+    let mut app = meadow::app(headless(DefaultPlugins.build()));
+    app.insert_resource(UiScale(1.5));
+    let mut bw = Driver::new(app)?;
+    bw.step_until(10, |world| world.query::<&Text>().iter(world).any(|text| text.0 == "PLAY"))?;
+    bw.step(1)?;
+    bw.click(Select::text("PLAY"))?;
+    bw.step_until(5, |world| *world.resource::<State<Screen>>().get() == Screen::Playing)?;
     Ok(())
 }

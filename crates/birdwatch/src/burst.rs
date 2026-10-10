@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 
+use bevy::math::UVec2;
 use image::{imageops, Rgba, RgbaImage};
 
 use crate::{error::cannot_write, DriveError, Driver};
@@ -23,11 +24,11 @@ impl Driver {
     ///
     /// Fails as [`Driver::shot`] and [`Driver::step`] do, and when the sheet cannot be
     /// written. Panics when `count` is zero.
-    pub fn save_burst(&mut self, name: &str, every: u32, count: u32, crop: Option<(u32, u32)>) -> Result<PathBuf, DriveError> {
+    pub fn save_burst(&mut self, name: &str, every: u32, count: u32, crop: Option<UVec2>) -> Result<PathBuf, DriveError> {
         assert!(count > 0, "a burst takes at least one shot");
         self.call(
             || match crop {
-                Some((width, height)) => format!("save_burst({name:?}, {every}, {count}, crop {width}x{height})"),
+                Some(size) => format!("save_burst({name:?}, {every}, {count}, crop {}x{})", size.x, size.y),
                 None => format!("save_burst({name:?}, {every}, {count})"),
             },
             |driver| {
@@ -49,8 +50,8 @@ impl Driver {
 }
 
 /// The centre of `shot`, `width` by `height` pixels, or as much of it as there is.
-fn centre(shot: &RgbaImage, (width, height): (u32, u32)) -> RgbaImage {
-    let (width, height) = (width.min(shot.width()), height.min(shot.height()));
+fn centre(shot: &RgbaImage, size: UVec2) -> RgbaImage {
+    let (width, height) = (size.x.min(shot.width()), size.y.min(shot.height()));
     imageops::crop_imm(shot, (shot.width() - width) / 2, (shot.height() - height) / 2, width, height).to_image()
 }
 

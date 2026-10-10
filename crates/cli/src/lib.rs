@@ -80,7 +80,7 @@ enum Commands {
         /// The file name.
         name: String,
     },
-    /// Click a target: a selector, or a position `X,Y` in logical pixels.
+    /// Click a target: a selector, or a position `X,Y` in pixels of a shot.
     Click {
         /// The target, such as `text:PLAY`, `id:play`, `name:Robin`, `text:OK in
         /// id:dialog`, `text:Row nth:2`, or `640,360`.
@@ -95,7 +95,7 @@ enum Commands {
     },
     /// Scroll over a selector's entity with the mouse wheel.
     Scroll {
-        /// What to scroll over.
+        /// Where to scroll: a selector, or a position `X,Y` in pixels of a shot.
         target: String,
         /// Logical pixels the wheel turns, positive up and negative down, as Bevy counts
         /// them.
@@ -248,7 +248,7 @@ fn execute(cli: Cli, p: &mut Printer) -> u8 {
             (Ok(from), Ok(to)) => Request::Drag { from, to },
             (Err(why), _) | (_, Err(why)) => return p.fail(FAILED, &why),
         },
-        Commands::Scroll { target, dy, dx } => match parse_selector(&target) {
+        Commands::Scroll { target, dy, dx } => match parse_target(&target) {
             Ok(target) => Request::Scroll { target, dx, dy },
             Err(why) => return p.fail(FAILED, &why),
         },
@@ -389,7 +389,7 @@ fn words(line: &str) -> Result<Vec<String>, String> {
     Ok(words)
 }
 
-/// The target `text` names: a position `X,Y` in logical pixels, or a selector.
+/// The target `text` names: a position `X,Y` in pixels of a shot, or a selector.
 fn parse_target(text: &str) -> Result<Target, String> {
     if let Some((x, y)) = text.split_once(',')
         && let (Ok(x), Ok(y)) = (x.trim().parse(), y.trim().parse())
