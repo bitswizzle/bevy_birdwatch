@@ -1,0 +1,57 @@
+[package]
+name = "bevy_birdwatch"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "../../README.md"
+description = "Drive a Bevy game frame by frame without a window, for tests and agents"
+keywords = ["bevy", "testing", "gamedev", "headless", "screenshot"]
+categories = ["game-development", "development-tools::testing"]
+# Private until the API settles.
+publish = false
+
+[features]
+default = ["winit", "ui", "picking", "gamepad", "gilrs", "audio"]
+# Lets `headless` keep the OS window out. winit needs a platform backend, such as Bevy's
+# `x11` or `wayland` feature, which a game that opens windows already enables.
+winit = ["bevy/bevy_winit"]
+# Marks the camera Bevy's UI draws through once it no longer targets the window, and
+# lets selectors find UI text and point at UI nodes.
+ui = ["bevy/bevy_ui"]
+# Clicks, drags, and scrolls through Bevy's pointer input and picking.
+picking = ["bevy/bevy_picking"]
+# Virtual gamepads.
+gamepad = ["bevy/gamepad"]
+# Lets `headless` keep gamepads plugged into the machine out of driven runs.
+gilrs = ["gamepad", "bevy/bevy_gilrs"]
+# Opens no audio device in driven runs, and plays their sound through a mixer that
+# recordings keep, in step with the frames.
+audio = ["bevy/bevy_audio"]
+# Recordings also as AV1 video in an MP4, encoded and muxed in pure Rust.
+av1 = ["dep:rav1e", "dep:muxide"]
+# Recordings' MP4 also carries the run's sound as an Opus track, encoded in pure Rust.
+opus = ["av1", "audio", "dep:rusty-opus"]
+# `serve`, which lets the `birdwatch` command line drive a running game.
+serve = ["dep:birdwatch-protocol"]
+
+[dependencies]
+bevy = { workspace = true, features = ["std", "bevy_render", "bevy_log"] }
+# Shots save as PNG through `image`, the version Bevy uses.
+image = { workspace = true }
+# Recordings write animated PNGs through `png` directly, since `image` does not encode
+# animation.
+png = { workspace = true }
+rav1e = { version = "0.8", default-features = false, features = ["threading"], optional = true }
+muxide = { version = "0.2", optional = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+birdwatch-protocol = { workspace = true, optional = true }
+# Pure Rust, so the `opus` feature needs no C toolchain. A probe confirmed ffmpeg's libopus
+# decoder plays its packets muxed by `muxide`.
+rusty-opus = { version = "1.0.1", optional = true }
+
+[package.metadata.docs.rs]
+# winit needs a platform backend to build.
+features = ["bevy/x11"]

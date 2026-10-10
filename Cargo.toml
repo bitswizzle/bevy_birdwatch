@@ -1,59 +1,25 @@
 [workspace]
-members = [".", "meadow", "protocol", "cli"]
+members = ["crates/*"]
 resolver = "3"
 
-[package]
-name = "bevy_birdwatch"
-version = "0.1.0"
+# What every crate here shares; each crate's own manifest says what it is.
+[workspace.package]
 edition = "2024"
 rust-version = "1.97.1"
 license = "MIT OR Apache-2.0"
-description = "Drive a Bevy game frame by frame without a window, for tests and agents"
 repository = "https://github.com/bitswizzle/bevy_birdwatch"
-keywords = ["bevy", "testing", "gamedev", "headless", "screenshot"]
-categories = ["game-development", "development-tools::testing"]
-# Private until the API settles.
-publish = false
 
-[features]
-default = ["winit", "ui", "picking", "gamepad", "gilrs", "audio"]
-# Lets `headless` keep the OS window out. winit needs a platform backend, such as Bevy's
-# `x11` or `wayland` feature, which a game that opens windows already enables.
-winit = ["bevy/bevy_winit"]
-# Marks the camera Bevy's UI draws through once it no longer targets the window, and
-# lets selectors find UI text and point at UI nodes.
-ui = ["bevy/bevy_ui"]
-# Clicks, drags, and scrolls through Bevy's pointer input and picking.
-picking = ["bevy/bevy_picking"]
-# Virtual gamepads.
-gamepad = ["bevy/gamepad"]
-# Lets `headless` keep gamepads plugged into the machine out of driven runs.
-gilrs = ["gamepad", "bevy/bevy_gilrs"]
-# Opens no audio device in driven runs, and plays their sound through a mixer that
-# recordings keep, in step with the frames.
-audio = ["bevy/bevy_audio"]
-# Recordings also as AV1 video in an MP4, encoded and muxed in pure Rust.
-av1 = ["dep:rav1e", "dep:muxide"]
-# Recordings' MP4 also carries the run's sound as an Opus track, encoded in pure Rust.
-opus = ["av1", "audio", "dep:rusty-opus"]
-# `serve`, which lets the `birdwatch` command line drive a running game.
-serve = ["dep:birdwatch-protocol"]
-
-[dependencies]
-bevy = { version = "0.19.1", default-features = false, features = ["std", "bevy_render", "bevy_log"] }
-# Shots save as PNG through `image`, the version Bevy uses.
+[workspace.dependencies]
+bevy_birdwatch = { path = "crates/birdwatch" }
+birdwatch-cli = { path = "crates/cli" }
+birdwatch-protocol = { path = "crates/protocol" }
+# Each crate picks the Bevy features it needs.
+bevy = { version = "0.19.1", default-features = false }
+# PNG through `image`, and animated PNG through `png` directly, the versions Bevy uses.
 image = { version = "0.25", default-features = false, features = ["png"] }
-# Recordings write animated PNGs through `png` directly, since `image` does not encode
-# animation.
 png = "0.18"
-rav1e = { version = "0.8", default-features = false, features = ["threading"], optional = true }
-muxide = { version = "0.2", optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-birdwatch-protocol = { path = "protocol", optional = true }
-# Pure Rust, so the `opus` feature needs no C toolchain. A probe confirmed ffmpeg's libopus
-# decoder plays its packets muxed by `muxide`.
-rusty-opus = { version = "1.0.1", optional = true }
 
 # Encoding a recording in an unoptimised build took over 4 s per frame of 720p AV1 and
 # about 80 ms per frame of animated PNG. These settings apply to this workspace only. A
@@ -85,7 +51,3 @@ opt-level = 3
 # The crate converts every recorded frame from RGB to YUV for AV1, a loop over each pixel.
 [profile.dev.package.bevy_birdwatch]
 opt-level = 3
-
-[package.metadata.docs.rs]
-# winit needs a platform backend to build.
-features = ["bevy/x11"]

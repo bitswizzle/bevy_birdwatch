@@ -72,7 +72,7 @@ fn the_round_starts() -> Result<(), DriveError> {
 `headless` keeps the game's own window size, so shots have the window's resolution.
 
 `meadow` is a small example game that uses every part of the crate, and its tests in
-`meadow/tests` show the API in use. Run it in a window with `cargo run -p meadow`, and its
+`crates/meadow/tests` show the API in use. Run it in a window with `cargo run -p meadow`, and its
 tests with `cargo test -p meadow --features dev`. The `dev` feature links Bevy dynamically
 for fast rebuilds. A machine without a display or GPU needs a
 [software renderer](#run-without-a-display).
@@ -449,7 +449,7 @@ if std::env::args().any(|arg| arg == "--birdwatch") {
 ```
 
 Install the command line from a checkout of this repository with
-`cargo install --path cli`, then:
+`cargo install --path crates/cli`, then:
 
 ```text
 birdwatch start -- cargo run -p my_game -- --birdwatch   # returns once the game serves
@@ -512,7 +512,8 @@ another session. Each command prints a few lines, or the game's answer as JSON w
 | 3 | No game serves the session, or the game went away, as when its watchdog ended a hung step. |
 
 The command line and the game exchange JSON lines over loopback TCP. The JSON Schemas of
-requests, responses, and the session file are in [`protocol/schema/`](protocol/schema).
+requests, responses, and the session file are in
+[`crates/protocol/schema/`](crates/protocol/schema).
 
 ## Reference
 
@@ -556,6 +557,15 @@ Bevy can set the global logger only once per process. The first driven app keeps
 `LogPlugin`, and later apps log through that logger.
 
 ## Contributing
+
+Every crate lives in `crates/`:
+
+| Folder | Crate | What it is |
+|---|---|---|
+| `crates/birdwatch` | `bevy_birdwatch` | The library |
+| `crates/protocol` | `birdwatch-protocol` | The command line's JSON-lines protocol and its schemas |
+| `crates/cli` | `birdwatch-cli` | The `birdwatch` command line |
+| `crates/meadow` | `meadow` | The example game, whose tests exercise the library |
 
 The repository links with [mold](https://github.com/rui314/mold) on Linux, set in
 `.cargo/config.toml`, because Bevy's debug binaries link slowly otherwise. Install mold,
