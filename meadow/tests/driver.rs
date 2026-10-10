@@ -333,3 +333,27 @@ fn a_paced_driver_catches_up_after_a_pause() -> Result<(), DriveError> {
     assert!(started.elapsed() < Duration::from_millis(100), "steps after a pause took {:?}", started.elapsed());
     Ok(())
 }
+
+/// Pins #28: the report sums up its step times, and lists each step that took three frame
+/// times or longer as a stall. A game that sleeps 80 ms on its fourth frame stalls there.
+#[test]
+fn the_report_sums_up_step_times_and_stalls() -> Result<(), DriveError> {
+    let mut app = App::new();
+    app.add_plugins(MinimalPlugins).add_systems(Update, |mut frame: Local<u32>| {
+        *frame += 1;
+        if *frame == 4 { std::thread::sleep(Duration::from_millis(80)); }
+    });
+    let mut bw = Driver::new(app)?;
+    let out = bw.out().to_path_buf();
+    bw.step(10)?;
+    drop(bw);
+    let report: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(out.join("report.json")).unwrap()).unwrap();
+    let stats = &report["summary"]["step_ms"];
+    let stat = |key: &str| stats[key].as_f64().unwrap_or_else(|| panic!("no {key} in {stats}"));
+    assert!(stat("max") >= stat("p99") && stat("p99") >= stat("p95") && stat("p95") >= stat("median"), "{stats}");
+    assert!(stat("max") >= 80.0 && stat("mean") > 0.0, "{stats}");
+    let stalls = report["stalls"].as_array().unwrap();
+    assert!(stalls.iter().any(|stall| stall["frame"] == 4 && stall["ms"].as_f64().unwrap() >= 80.0), "no stall on frame 4: {stalls:?}");
+    assert!(stalls.iter().all(|stall| stall["ms"].as_f64().unwrap() >= 50.0), "a stall under three frame times: {stalls:?}");
+    Ok(())
+}

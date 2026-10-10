@@ -150,7 +150,7 @@ impl DriverBuilder {
         let mut app = self.app;
         let out = self.out.unwrap_or_else(crate::out::default_folder);
         std::fs::create_dir_all(&out).map_err(|e| DriveError::Io(format!("cannot create {}: {e}", out.display())))?;
-        let report = Arc::new(Mutex::new(Report::new()));
+        let report = Arc::new(Mutex::new(Report::new(self.frame_time)));
         let watchdog = Watchdog::start(self.watchdog, report.clone(), out.clone());
         lock(&report).running = Some(Call::new("new()".into(), 0));
         // `App::run` does this before its runner takes over, and a driver replaces the
@@ -345,8 +345,7 @@ impl Driver {
         }
         {
             let mut report = self.report();
-            report.step_ms.push(started.elapsed().as_secs_f32() * 1000.0);
-            report.summary.frames = self.frame;
+            report.record_step(self.frame, started.elapsed().as_secs_f32() * 1000.0);
         }
         if let Some(pace) = &mut self.pace { pace.finish_step(self.frame_time); }
         // Probes run game code, so the watchdog covers them, and they read before the
