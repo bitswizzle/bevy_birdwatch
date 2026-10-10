@@ -3,7 +3,9 @@
 //! [`Request`] as a line, reads one [`Response`] as a line, and closes the connection.
 //!
 //! Both directions have JSON Schemas, generated from these types and committed under
-//! `schema/`, so clients in other languages can check their messages.
+//! `schema/`, so clients in other languages can check their messages. The `schema`
+//! feature derives `schemars::JsonSchema` for the types, which only regenerating the
+//! committed schemas needs.
 //!
 //! The enums are `#[non_exhaustive]`, so a release can add a request without breaking
 //! code that matches on them. A change a released client or game could not read changes
@@ -11,12 +13,12 @@
 
 use std::{collections::BTreeMap, num::NonZeroU32};
 
-use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// What a client asks a served game to do. Every request runs to its end before the
 /// game answers, and the game advances only while a request steps it.
-#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "command", rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum Request {
@@ -151,7 +153,8 @@ pub enum Request {
 /// Which entity an action targets, as birdwatch's `Select` does: one of a test id, a Bevy
 /// `Name`, or a visible UI text, optionally only inside the entity another selector
 /// matches, and optionally the `nth` of several matches, counting from 0.
-#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Selector {
     /// What the entity is matched by.
     #[serde(flatten)]
@@ -165,7 +168,8 @@ pub struct Selector {
 }
 
 /// What a [`Selector`] matches an entity by.
-#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum By {
@@ -178,7 +182,8 @@ pub enum By {
 }
 
 /// Where a pointer action goes: a position, or where the entity a selector matches shows.
-#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(untagged)]
 #[non_exhaustive]
 pub enum Target {
@@ -194,7 +199,8 @@ pub enum Target {
 }
 
 /// A mouse button.
-#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum MouseButton {
@@ -207,7 +213,8 @@ pub enum MouseButton {
 }
 
 /// A visible UI node with a test id, a name, or text, as [`Request::Ui`] lists it.
-#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct UiNode {
     /// How many listed nodes it sits inside.
     pub depth: usize,
@@ -225,7 +232,8 @@ pub struct UiNode {
 }
 
 /// A served game's answer to one [`Request`].
-#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Default)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Response {
     /// The frame the game is on after the request.
     pub frame: u64,
@@ -251,7 +259,8 @@ pub struct Response {
 }
 
 /// A probe's new value and the frame it was read on.
-#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ProbeChange {
     /// The frame the value was read on.
     pub frame: u64,
@@ -263,7 +272,8 @@ pub struct ProbeChange {
 
 /// The file a served game writes as `session.json` in its session folder once it accepts
 /// requests, so a client finds it.
-#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Session {
     /// The loopback address the game accepts requests on, such as `127.0.0.1:40123`.
     pub address: String,

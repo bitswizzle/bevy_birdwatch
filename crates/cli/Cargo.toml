@@ -6,6 +6,9 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 description = "The birdwatch command line, which drives a Bevy game served with bevy_birdwatch"
+readme = "README.md"
+keywords = ["bevy", "testing", "cli", "agent"]
+categories = ["command-line-utilities", "development-tools::testing", "game-development"]
 publish = false
 
 [[bin]]

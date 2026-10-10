@@ -53,5 +53,8 @@ birdwatch-protocol = { workspace = true, optional = true }
 rusty-opus = { version = "1.0.1", optional = true }
 
 [package.metadata.docs.rs]
-# winit needs a platform backend to build.
+# Every feature, so docs.rs lists what each adds, marked by `doc(cfg)`. winit needs a
+# platform backend to build.
+all-features = true
 features = ["bevy/x11"]
+rustdoc-args = ["--cfg", "docsrs"]

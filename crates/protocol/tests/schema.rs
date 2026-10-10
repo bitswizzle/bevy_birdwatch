@@ -1,5 +1,6 @@
-//! Pins the committed JSON Schemas to the protocol's types. Run with `BIRDWATCH_BLESS=1`
-//! to rewrite them after changing the types.
+//! Pins the committed JSON Schemas to the protocol's types. Run it with
+//! `cargo test -p birdwatch-protocol --features schema`, and with `BIRDWATCH_BLESS=1` to
+//! rewrite them after changing the types.
 
 use std::path::Path;
 

@@ -5,14 +5,17 @@ resolver = "3"
 # What every crate here shares; each crate's own manifest says what it is.
 [workspace.package]
 edition = "2024"
-rust-version = "1.97.1"
+rust-version = "1.95"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/bitswizzle/bevy_birdwatch"
 
+# Published crates name their dependencies on each other by version as well as path, which
+# crates.io requires. The three release together, so each version moves with theirs. Each
+# also carries copies of the license files, since a package holds only its own folder.
 [workspace.dependencies]
-bevy_birdwatch = { path = "crates/birdwatch" }
-birdwatch-cli = { path = "crates/cli" }
-birdwatch-protocol = { path = "crates/protocol" }
+bevy_birdwatch = { path = "crates/birdwatch", version = "0.1.0" }
+birdwatch-cli = { path = "crates/cli", version = "0.1.0" }
+birdwatch-protocol = { path = "crates/protocol", version = "0.1.0" }
 # Each crate picks the Bevy features it needs.
 bevy = { version = "0.19.1", default-features = false }
 # PNG through `image`, and animated PNG through `png` directly, the versions Bevy uses.

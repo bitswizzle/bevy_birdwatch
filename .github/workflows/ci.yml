@@ -47,6 +47,8 @@ jobs:
         run: cargo clippy -p bevy_birdwatch --no-default-features -- -D warnings
       - name: Test
         run: cargo test --workspace
+      - name: Test the protocol's committed schemas
+        run: cargo test -p birdwatch-protocol --features schema
       - name: Test AV1 recordings
         # ffprobe, from ffmpeg, checks the video.
         run: cargo test -p meadow --features av1 --test record
@@ -59,3 +61,47 @@ jobs:
             echo "bevy_birdwatch depends on an encoder without the feature that asks for it"
             exit 1
           fi
+
+  # Hosted macOS and Windows runners have no GPU a driven run can render on, so the render
+  # tests stay on Linux's lavapipe. These jobs catch what breaks a platform before any
+  # frame renders: code behind `cfg(windows)` or `cfg(unix)`, and tests of the command
+  # line and the protocol.
+  platforms:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Test without rendering
+        run: |
+          cargo test -p bevy_birdwatch --lib
+          cargo test -p birdwatch-cli --lib
+          cargo test -p birdwatch-protocol --features schema
+
+  # The workspace's `rust-version`, which is Bevy's, so a change that needs a newer Rust
+  # raises it on purpose.
+  msrv:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install system packages
+        # Build scripts link with mold, as .cargo/config.toml selects, and probe Bevy's
+        # Linux dependencies.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends mold pkg-config libudev-dev libasound2-dev libwayland-dev libxkbcommon-dev libx11-dev
+      - uses: dtolnay/rust-toolchain@1.95
+      - uses: Swatinem/rust-cache@v2
+      - name: Check
+        run: cargo check --workspace --all-targets

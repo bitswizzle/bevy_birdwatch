@@ -5,6 +5,8 @@
 //! [`headless`]`(DefaultPlugins.build())` before handing the app to [`Driver::new`].
 
 #![warn(missing_docs)]
+// Marks each item docs.rs shows with the cargo feature it needs.
+#![cfg_attr(docsrs, feature(doc_cfg))]
 
 mod burst;
 mod driver;

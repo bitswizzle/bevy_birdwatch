@@ -2,6 +2,7 @@
 name = "meadow"
 version = "0.0.0"
 edition.workspace = true
+rust-version.workspace = true
 description = "A small game that exercises every part of the birdwatch driver"
 publish = false
 

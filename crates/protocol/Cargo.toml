@@ -6,12 +6,23 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 description = "The JSON-lines protocol between the birdwatch command line and a served Bevy game"
+readme = "README.md"
+keywords = ["bevy", "testing", "protocol", "json"]
+categories = ["game-development", "development-tools::testing"]
 publish = false
+
+[features]
+# Derives JSON Schemas for the types. Only the test that regenerates the committed schemas
+# needs it, so games that serve do not compile schemars.
+schema = ["dep:schemars"]
 
 [dependencies]
 serde = { workspace = true }
-# Generates the JSON Schemas of both directions, committed under `schema/`.
-schemars = "1"
+schemars = { version = "1", optional = true }
+
+[[test]]
+name = "schema"
+required-features = ["schema"]
 
 [dev-dependencies]
 serde_json = { workspace = true }

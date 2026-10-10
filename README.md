@@ -1,7 +1,7 @@
 <div align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/branding/logo-dark.svg">
-    <img src="docs/branding/logo.svg" alt="bevy_birdwatch" width="600" height="200">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/bitswizzle/bevy_birdwatch/main/docs/branding/logo-dark.svg">
+    <img src="https://raw.githubusercontent.com/bitswizzle/bevy_birdwatch/main/docs/branding/logo.svg" alt="bevy_birdwatch" width="600" height="200">
   </picture>
   <p>Drive a Bevy game one frame at a time without a window.</p>
   <h5>
@@ -524,7 +524,7 @@ for an error the command line found itself.
 
 The command line and the game exchange JSON lines over loopback TCP. The JSON Schemas of
 requests, responses, and the session file are in
-[`crates/protocol/schema/`](crates/protocol/schema). The game names its protocol version
+[`crates/protocol/schema/`](https://github.com/bitswizzle/bevy_birdwatch/tree/main/crates/protocol/schema). The game names its protocol version
 in the session file, and a command line of another version refuses it with code 2, except
 for `stop`.
 
@@ -589,5 +589,5 @@ binary to check the logger, a clean exit, and the watchdog.
 
 ## License
 
-Licensed under either the [MIT license](LICENSE-MIT) or the
-[Apache License 2.0](LICENSE-APACHE), at your option.
+Licensed under either the [MIT license](https://github.com/bitswizzle/bevy_birdwatch/blob/main/LICENSE-MIT) or the
+[Apache License 2.0](https://github.com/bitswizzle/bevy_birdwatch/blob/main/LICENSE-APACHE), at your option.
