@@ -63,7 +63,9 @@ fn the_command_line_drives_a_served_game() {
 #[test]
 fn a_game_that_ends_before_serving_fails_to_start() {
     let sessions = sessions("ends");
-    let (code, out) = birdwatch(&sessions, &["start", "--", "false"]);
+    // Any program that exits without serving will do. Windows has no `false`, and the
+    // cargo running the tests exists on every platform.
+    let (code, out) = birdwatch(&sessions, &["start", "--", env!("CARGO"), "--version"]);
     assert_eq!(code, FAILED, "{out}");
     assert!(out.contains("before it served") && out.contains("app.log"), "{out}");
 }
