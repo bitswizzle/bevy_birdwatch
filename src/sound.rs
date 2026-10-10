@@ -99,7 +99,7 @@ impl Voice {
     /// whether its source ran out.
     fn mix_into(&mut self, out: &mut [f32], speed: f32, gain: f32) -> bool {
         let step = f64::from(speed.max(0.0)) * self.rate_ratio;
-        for frame in out.chunks_exact_mut(2) {
+        for frame in out.as_chunks_mut::<2>().0 {
             let t = self.phase as f32;
             frame[0] += (self.behind[0] + (self.ahead[0] - self.behind[0]) * t) * gain;
             frame[1] += (self.behind[1] + (self.ahead[1] - self.behind[1]) * t) * gain;
