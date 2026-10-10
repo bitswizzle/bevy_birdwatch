@@ -51,3 +51,7 @@ _Avoid_: watch, metric, observer
 **Report**:
 The record of a driven run: every driver call with its frame, every probe change, step timings, and the files written.
 _Avoid_: log, summary, trace
+
+**Session**:
+A driven run served to the command line under a name, with a folder that holds its address, log, shots, and report.
+_Avoid_: connection, instance, server

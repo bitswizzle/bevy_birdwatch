@@ -1,0 +1,22 @@
+[package]
+name = "birdwatch-cli"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97.1"
+license = "MIT OR Apache-2.0"
+description = "The birdwatch command line, which drives a Bevy game served with bevy_birdwatch"
+repository = "https://github.com/bitswizzle/bevy_birdwatch"
+publish = false
+
+[[bin]]
+name = "birdwatch"
+path = "src/main.rs"
+
+[lib]
+name = "birdwatch_cli"
+path = "src/lib.rs"
+
+[dependencies]
+birdwatch-protocol = { path = "../protocol" }
+clap = { version = "4", features = ["derive"] }
+serde_json = "1"
