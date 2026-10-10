@@ -110,3 +110,34 @@ fn the_command_line_plays_a_round() {
 
     assert_eq!(birdwatch(&sessions, &["stop"]).0, OK);
 }
+
+/// Pins scripts (#8): `run SCRIPT -- <game>` starts meadow, runs each line as a command,
+/// echoed as `> LINE`, and stops the game at the end, which leaves its report.
+#[test]
+fn a_script_plays_a_round() {
+    let sessions = sessions("script");
+    std::fs::create_dir_all(&sessions).unwrap();
+    let script = sessions.join("round.bw");
+    std::fs::write(&script, "# A round of meadow.\nwait screen=Menu --max 5\n# The menu builds its buttons a frame or more after the screen switches.\nwait text:PLAY --max 10\nclick 'text:PLAY'\nwait screen=Playing --max 10\n\nkey D --frames 5\nshot round\n").unwrap();
+    let (code, out) = birdwatch(&sessions, &["run", script.to_str().unwrap(), "--", env!("CARGO_BIN_EXE_meadow"), "--birdwatch"]);
+    assert_eq!(code, OK, "{out}");
+    assert!(out.contains("> click 'text:PLAY'") && out.contains("> shot round"), "{out}");
+    let folder = sessions.join("default");
+    assert!(folder.join("round.png").exists() && folder.join("report.json").exists(), "{out}");
+    assert!(!folder.join("session.json").exists(), "the script left the game running");
+}
+
+/// Pins a failing script: it stops at the failing line with that command's code, names
+/// the line, and still stops the game it started.
+#[test]
+fn a_failing_script_names_its_line_and_stops_the_game() {
+    let sessions = sessions("failing");
+    std::fs::create_dir_all(&sessions).unwrap();
+    let script = sessions.join("broken.bw");
+    std::fs::write(&script, "step 2\nclick text:NOWHERE\nstep 2\n").unwrap();
+    let (code, out) = birdwatch(&sessions, &["run", script.to_str().unwrap(), "--", env!("CARGO_BIN_EXE_meadow"), "--birdwatch"]);
+    assert_eq!(code, FAILED, "{out}");
+    assert!(out.contains(&format!("{}:2 failed", script.display())), "{out}");
+    assert_eq!(out.matches("> step 2").count(), 1, "the line after the failure ran: {out}");
+    assert!(!sessions.join("default").join("session.json").exists(), "the failed script left the game running");
+}

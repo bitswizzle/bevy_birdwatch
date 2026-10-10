@@ -30,6 +30,15 @@ pub enum Request {
         /// How many frames to step before failing.
         max_frames: u32,
     },
+    /// Step until the selector matches an entity, at most `max_frames` frames, such as
+    /// until a button a click needs has been built. The response's `steps` says how many
+    /// it took.
+    WaitFor {
+        /// What to wait for.
+        target: Selector,
+        /// How many frames to step before failing.
+        max_frames: u32,
+    },
     /// Read every probe now, into the response's `probes`.
     Probes,
     /// Save a shot of the current frame as `<name>.png` in the session's folder, or at
