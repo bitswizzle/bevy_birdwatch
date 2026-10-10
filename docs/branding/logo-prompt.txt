@@ -1,0 +1,11 @@
+Generated with the built-in image_gen tool.
+
+Use case: logo-brand
+Asset type: primary project logo for the open-source Rust crate bevy_birdwatch, for its GitHub README and project branding.
+Primary request: create a polished original logo connecting a bird with observing and capturing game frames. This project drives Bevy games one frame at a time without a window, for automated tests and agents, and takes screenshots.
+Subject: a compact geometric bird in side profile, with a bold circular observing eye. Integrate four simple camera capture-frame corners around the bird into one coherent emblem. Keep the bird friendly, alert and recognizable with a short beak and one simple wing shape. The emblem should be memorable and readable at small sizes.
+Style/medium: restrained flat graphic logo, vector-like hard edges, confident curves, consistent geometry, monochrome charcoal ink.
+Composition/framing: one horizontal logo lockup, emblem on the left and the exact wordmark on the right, aligned and balanced, generous transparent outer margin. Wordmark in a clean rounded lowercase sans-serif, clear and readable, with weight matching the symbol. Emblem should carry enough identity to work independently.
+Text (verbatim): "bevy_birdwatch"
+Scene/backdrop: genuine transparent background, alpha transparency.
+Constraints: one finished logo only. All visible elements in a single solid very dark charcoal color. No existing Bevy logo imitation, no gradients, no shadows, no texture, no 3D, no photographic mockup, no tagline, no extra text, no presentation board, no thin fragile strokes. Exact wordmark spelling with underscore.
