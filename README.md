@@ -478,7 +478,7 @@ birdwatch ui                                 # id:play @ 640,335 220x56 / text:"
 birdwatch click text:PLAY                    # or id:play, name:Robin, 640,360
 birdwatch click "text:OK in id:dialog"       # OK inside the dialog; nth:2 takes the third match
 birdwatch drag id:feather id:basket
-birdwatch scroll id:journal-list 120
+birdwatch scroll id:journal-list -120        # wheel down; positive turns it up, as in Bevy
 birdwatch key D --frames 30                  # KeyCode names, or D, Space, Shift, Esc ...
 birdwatch key W --down                       # held until `key W --up`
 birdwatch mouse left --frames 2
@@ -509,9 +509,11 @@ birdwatch run menu.bw -- cargo run -p my_game
 ### Sessions and exit codes
 
 The game advances only while a command steps it. Its session folder holds its log, shots,
-and report. The folder is `target/birdwatch/sessions/default` unless `--session` names
-another session. Each command prints a few lines, or the game's answer as JSON with
-`--json`.
+and report. The folder is `target/birdwatch/sessions/default` under the working directory
+unless `--session` names another session or `--sessions` another folder for them. Each
+command prints a few lines, and its errors to stderr. With `--json`, every line it prints
+is a JSON object on stdout: the game's answer, what `start` started, or `{"error": ...}`
+for an error the command line found itself.
 
 | Exit code | Meaning |
 |---|---|
@@ -521,7 +523,9 @@ another session. Each command prints a few lines, or the game's answer as JSON w
 
 The command line and the game exchange JSON lines over loopback TCP. The JSON Schemas of
 requests, responses, and the session file are in
-[`crates/protocol/schema/`](crates/protocol/schema).
+[`crates/protocol/schema/`](crates/protocol/schema). The game names its protocol version
+in the session file, and a command line of another version refuses it with code 2, except
+for `stop`.
 
 ## Reference
 

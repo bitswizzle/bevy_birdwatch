@@ -5,7 +5,7 @@
 //! Both directions have JSON Schemas, generated from these types and committed under
 //! `schema/`, so clients in other languages can check their messages.
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, num::NonZeroU32};
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -65,10 +65,12 @@ pub enum Request {
     Scroll {
         /// What to scroll over.
         target: Selector,
-        /// Logical pixels to scroll sideways.
+        /// Logical pixels the wheel turns sideways, positive to the right, as Bevy's
+        /// `MouseWheel` counts them.
         #[serde(default)]
         dx: f32,
-        /// Logical pixels to scroll down.
+        /// Logical pixels the wheel turns, positive up and negative down, as Bevy's
+        /// `MouseWheel` counts them.
         dy: f32,
     },
     /// Move the pointer to the target without pressing, one frame.
@@ -124,8 +126,8 @@ pub enum Request {
         name: String,
         /// Frames between shots.
         every: u32,
-        /// How many shots.
-        count: u32,
+        /// How many shots, at least one.
+        count: NonZeroU32,
         /// Keep only each shot's centre, `[width, height]` pixels.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         crop: Option<[u32; 2]>,
@@ -231,7 +233,7 @@ pub struct Response {
     /// For [`Request::Probes`]: every probe's value, by name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub probes: Option<BTreeMap<String, String>>,
-    /// For [`Request::Wait`]: how many frames the wait stepped.
+    /// For [`Request::Wait`] and [`Request::WaitFor`]: how many frames the wait stepped.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub steps: Option<u32>,
     /// For [`Request::Ui`]: the visible UI, depth first, each node after the one it sits
@@ -259,7 +261,17 @@ pub struct Session {
     pub address: String,
     /// The game's process id.
     pub pid: u32,
+    /// The [`PROTOCOL`] version the game speaks. A game from before versioning lacks it,
+    /// which reads as 0.
+    #[serde(default)]
+    pub protocol: u32,
 }
+
+/// The version of this protocol. A client checks a game's [`Session::protocol`] against
+/// its own before it sends anything but [`Request::Stop`], so a command line and a game
+/// built against different releases fail with a clear error rather than a parse error.
+/// It changes with every change to the messages a released client or game could not read.
+pub const PROTOCOL: u32 = 1;
 
 /// The environment variable through which a client tells the game it starts which folder
 /// is its session's. Without it, a game serves the `default` session.

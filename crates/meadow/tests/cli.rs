@@ -2,24 +2,52 @@
 //! because `birdwatch start` started it (#8),
 //! through the command line's own entry point, as an agent's shell would run it.
 
-use std::path::{Path, PathBuf};
+use std::{
+    ops::Deref,
+    path::{Path, PathBuf},
+};
 
 use birdwatch_cli::{run, FAILED, GONE, OK};
 
 /// Runs `birdwatch` with `args` against sessions in `sessions`, returning the exit code
-/// and what it printed.
+/// and what it printed, its errors after its results.
 fn birdwatch(sessions: &Path, args: &[&str]) -> (u8, String) {
-    let mut out = Vec::new();
+    let (mut out, mut err) = (Vec::new(), Vec::new());
     let argv = ["birdwatch", "--sessions", sessions.to_str().unwrap()].into_iter().chain(args.iter().copied()).map(String::from);
-    let code = run(argv, &mut out);
+    let code = run(argv, &mut out, &mut err);
+    out.extend(err);
     (code, String::from_utf8(out).unwrap())
 }
 
-/// A sessions folder of this test's own.
-fn sessions(name: &str) -> PathBuf {
+/// A sessions folder of this test's own. Dropping it stops any game it still serves and
+/// removes it, so a test that failed midway leaves no game running.
+struct Sessions(PathBuf);
+
+impl Deref for Sessions {
+    type Target = Path;
+
+    fn deref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl AsRef<Path> for Sessions {
+    fn as_ref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for Sessions {
+    fn drop(&mut self) {
+        if self.join("default").join("session.json").exists() { birdwatch(self, &["stop"]); }
+        std::fs::remove_dir_all(&self.0).ok();
+    }
+}
+
+fn sessions(name: &str) -> Sessions {
     let dir = std::env::temp_dir().join(format!("birdwatch-cli-{name}-{}", std::process::id()));
     std::fs::remove_dir_all(&dir).ok();
-    dir
+    Sessions(dir)
 }
 
 /// Pins the first commands of #8: start serves meadow in the background, probes reads its
@@ -143,4 +171,68 @@ fn a_failing_script_names_its_line_and_stops_the_game() {
     assert!(out.contains(&format!("{}:2 failed", script.display())), "{out}");
     assert_eq!(out.matches("> step 2").count(), 1, "the line after the failure ran: {out}");
     assert!(!sessions.join("default").join("session.json").exists(), "the failed script left the game running");
+}
+
+/// Pins the scroll sign: `dy` counts as Bevy's `MouseWheel` does, so a negative one turns
+/// the wheel down and moves the journal's list up by as many pixels.
+#[test]
+fn the_command_line_scrolls_down_with_a_negative_dy() {
+    let sessions = sessions("scroll");
+    assert_eq!(birdwatch(&sessions, &["start", "--", env!("CARGO_BIN_EXE_meadow")]).0, OK);
+    birdwatch(&sessions, &["wait", "text:JOURNAL", "--max", "10"]);
+    assert_eq!(birdwatch(&sessions, &["click", "text:JOURNAL"]).0, OK);
+    birdwatch(&sessions, &["wait", "text:\"Entry 1\"", "--max", "10"]);
+    let entry_y = || {
+        let (_, out) = birdwatch(&sessions, &["ui"]);
+        let line = out.lines().find(|line| line.contains("text:\"Entry 1\"")).unwrap_or_else(|| panic!("no first entry: {out}")).to_string();
+        let at = line.rsplit_once("@ ").unwrap().1;
+        at.split([',', ' ']).nth(1).unwrap().parse::<f32>().unwrap()
+    };
+    let before = entry_y();
+    let (code, out) = birdwatch(&sessions, &["scroll", "id:journal-list", "-120"]);
+    assert_eq!(code, OK, "{out}");
+    assert_eq!(entry_y(), before - 120.0);
+}
+
+/// Pins `--json` errors: one the command line finds itself, before any game answers, is
+/// a JSON object too, so an agent parsing the output reads every line.
+#[test]
+fn json_errors_are_json() {
+    let sessions = sessions("json-errors");
+    let (code, out) = birdwatch(&sessions, &["--json", "step", "1"]);
+    assert_eq!(code, GONE, "{out}");
+    let error: serde_json::Value = serde_json::from_str(out.trim()).unwrap_or_else(|e| panic!("not JSON ({e}): {out}"));
+    assert!(error["error"].as_str().is_some_and(|why| why.contains("no game serves")), "{out}");
+}
+
+/// Pins the protocol check: a session announced by a game that speaks another protocol
+/// version, here one from before versioning, fails with code 2 and says so, without
+/// sending the game a request it may not read.
+#[test]
+fn a_game_of_another_protocol_version_is_refused() {
+    let sessions = sessions("version");
+    let dir = sessions.join("default");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("session.json"), r#"{"address":"127.0.0.1:9","pid":1}"#).unwrap();
+    let (code, out) = birdwatch(&sessions, &["step", "1"]);
+    assert_eq!(code, FAILED, "{out}");
+    assert!(out.contains("protocol 0"), "{out}");
+    std::fs::remove_file(dir.join("session.json")).unwrap();
+}
+
+/// Pins a start that times out: it ends the whole process tree it started, as a game run
+/// through `cargo run` is cargo's child. The shell here stands in for cargo, and the
+/// `sleep` it starts for the game.
+#[cfg(unix)]
+#[test]
+fn a_timed_out_start_ends_the_game_s_children() {
+    let sessions = sessions("timeout");
+    std::fs::create_dir_all(&sessions).unwrap();
+    let pid_file = sessions.join("child.pid");
+    let script = format!("sleep 60 & echo $! > {}; wait", pid_file.display());
+    let (code, out) = birdwatch(&sessions, &["start", "--timeout", "1", "--", "sh", "-c", &script]);
+    assert_eq!(code, FAILED, "{out}");
+    let pid = std::fs::read_to_string(&pid_file).unwrap();
+    let alive = std::process::Command::new("kill").args(["-0", pid.trim()]).status().unwrap().success();
+    assert!(!alive, "the game's child {} still runs", pid.trim());
 }

@@ -20,3 +20,7 @@ path = "src/lib.rs"
 birdwatch-protocol = { workspace = true }
 clap = { version = "4", features = ["derive"] }
 serde_json = { workspace = true }
+
+# Ends a timed-out game's whole process group, which std cannot.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

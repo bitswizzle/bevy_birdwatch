@@ -42,7 +42,7 @@
       }
     },
     "steps": {
-      "description": "For [`Request::Wait`]: how many frames the wait stepped.",
+      "description": "For [`Request::Wait`] and [`Request::WaitFor`]: how many frames the wait stepped.",
       "type": [
         "integer",
         "null"

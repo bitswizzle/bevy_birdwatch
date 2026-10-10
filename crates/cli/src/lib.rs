@@ -3,8 +3,8 @@
 //!
 //! `birdwatch start -- <command>` runs the game's command in the background and returns
 //! once it serves. Each later command connects to it, sends one request, and prints the
-//! answer as short lines, or as JSON with `--json`. The exit code is [`OK`], [`FAILED`],
-//! or [`GONE`], as the capture framework birdwatch replaces used them.
+//! answer as short lines, its errors on stderr, or every line as JSON with `--json`. The
+//! exit code is [`OK`], [`FAILED`], or [`GONE`].
 
 use std::{
     io::{BufRead, BufReader, Write},
@@ -14,7 +14,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use birdwatch_protocol::{By, MouseButton, Request, Response, Selector, Session, Target, SESSION_DIR_VAR, SESSION_FILE};
+use birdwatch_protocol::{By, MouseButton, Request, Response, Selector, Session, Target, PROTOCOL, SESSION_DIR_VAR, SESSION_FILE};
 use clap::{Parser, Subcommand};
 
 /// The exit code of a command that did what it asked.
@@ -35,8 +35,8 @@ struct Cli {
     /// The folder sessions live in.
     #[arg(long, global = true, default_value = "target/birdwatch/sessions")]
     sessions: PathBuf,
-    /// Print the game's answer as JSON, one object per line, as the protocol's schema
-    /// describes it.
+    /// Print every line as a JSON object on stdout: the game's answer as the protocol's
+    /// schema describes it, and errors as `{"error": ...}`.
     #[arg(long, global = true)]
     json: bool,
     #[command(subcommand)]
@@ -97,7 +97,8 @@ enum Commands {
     Scroll {
         /// What to scroll over.
         target: String,
-        /// Logical pixels to scroll down, or up when negative.
+        /// Logical pixels the wheel turns, positive up and negative down, as Bevy counts
+        /// them.
         #[arg(allow_negative_numbers = true)]
         dy: f32,
         /// Logical pixels to scroll sideways.
@@ -151,8 +152,8 @@ enum Commands {
         name: String,
         /// Frames between shots.
         every: u32,
-        /// How many shots.
-        count: u32,
+        /// How many shots, at least one.
+        count: std::num::NonZeroU32,
         /// Keep only each shot's centre, as `WIDTHxHEIGHT`.
         #[arg(long)]
         crop: Option<String>,
@@ -178,56 +179,82 @@ enum Commands {
     },
 }
 
-/// Runs the command line `args`, the program name first, writing what it prints to `out`,
-/// and returns the exit code.
-pub fn run(args: impl IntoIterator<Item = String>, out: &mut dyn Write) -> u8 {
-    let cli = match Cli::try_parse_from(args) {
-        Ok(cli) => cli,
+/// Runs the command line `args`, the program name first, and returns the exit code. It
+/// prints its results to `out` and its errors to `err`, except under `--json`, where
+/// every line goes to `out` as a JSON object, errors as `{"error": ...}`.
+pub fn run(args: impl IntoIterator<Item = String>, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
+    let args: Vec<String> = args.into_iter().collect();
+    // Before parsing, so a command line that fails to parse still answers in JSON. A
+    // `--json` after `--` belongs to the game's command.
+    let json = args.iter().take_while(|arg| *arg != "--").any(|arg| arg == "--json");
+    let mut p = Printer { out, err, json };
+    match Cli::try_parse_from(args) {
+        Ok(cli) => execute(cli, &mut p),
+        Err(e) if e.use_stderr() => p.fail(FAILED, e.to_string().trim_end()),
+        // Help and the version are what was asked for.
         Err(e) => {
-            writeln!(out, "{e}").ok();
-            return if e.use_stderr() { FAILED } else { OK };
+            writeln!(p.out, "{e}").ok();
+            OK
         }
-    };
-    execute(cli, out)
+    }
 }
 
-/// Runs the parsed command line `cli`, writing what it prints to `out`, and returns the
-/// exit code.
-fn execute(cli: Cli, out: &mut dyn Write) -> u8 {
+/// Where a command prints: results to `out`, errors to `err`, and both to `out` as JSON
+/// lines under `--json`, so an agent that parses the output reads every line of it.
+struct Printer<'a> {
+    out: &'a mut dyn Write,
+    err: &'a mut dyn Write,
+    json: bool,
+}
+
+impl Printer<'_> {
+    /// Prints `why` as an error and returns `code`.
+    fn fail(&mut self, code: u8, why: &str) -> u8 {
+        if self.json {
+            writeln!(self.out, "{}", serde_json::json!({ "error": why })).ok();
+        } else {
+            writeln!(self.err, "error: {why}").ok();
+        }
+        code
+    }
+}
+
+/// Runs the parsed command line `cli`, printing through `p`, and returns the exit code.
+fn execute(cli: Cli, p: &mut Printer) -> u8 {
     let dir = match std::path::absolute(cli.sessions.join(&cli.session)) {
         Ok(dir) => dir,
-        Err(e) => return fail(out, FAILED, &format!("cannot find the session folder: {e}")),
+        Err(e) => return p.fail(FAILED, &format!("cannot find the session folder: {e}")),
     };
     let request = match cli.command {
-        Commands::Start { timeout, command } => return start(&dir, &command, Duration::from_secs(timeout), out),
-        Commands::Run { script, timeout, command } => return run_script(&cli.sessions, &cli.session, cli.json, &script, &command, Duration::from_secs(timeout), out),
+        Commands::Start { timeout, command } => return start(&dir, &command, Duration::from_secs(timeout), p),
+        Commands::Run { script, timeout, command } => return run_script(&cli.sessions, &cli.session, &dir, &script, &command, Duration::from_secs(timeout), p),
         Commands::Stop => Request::Stop,
         Commands::Step { frames } => Request::Step { frames },
         Commands::Wait { condition, max } if ["id:", "name:", "text:"].iter().any(|kind| condition.starts_with(kind)) => match parse_selector(&condition) {
             Ok(target) => Request::WaitFor { target, max_frames: max },
-            Err(why) => return fail(out, FAILED, &why),
+            Err(why) => return p.fail(FAILED, &why),
         },
         Commands::Wait { condition, max } => match condition.split_once('=') {
             Some((probe, value)) => Request::Wait { probe: probe.to_string(), value: value.to_string(), max_frames: max },
-            None => return fail(out, FAILED, &format!("a wait is PROBE=VALUE or a selector, not {condition:?}")),
+            None => return p.fail(FAILED, &format!("a wait is PROBE=VALUE or a selector, not {condition:?}")),
         },
         Commands::Probes => Request::Probes,
         Commands::Shot { name } => Request::Shot { name },
         Commands::Click { target } => match parse_target(&target) {
             Ok(target) => Request::Click { target },
-            Err(why) => return fail(out, FAILED, &why),
+            Err(why) => return p.fail(FAILED, &why),
         },
         Commands::Drag { from, to } => match (parse_target(&from), parse_target(&to)) {
             (Ok(from), Ok(to)) => Request::Drag { from, to },
-            (Err(why), _) | (_, Err(why)) => return fail(out, FAILED, &why),
+            (Err(why), _) | (_, Err(why)) => return p.fail(FAILED, &why),
         },
         Commands::Scroll { target, dy, dx } => match parse_selector(&target) {
             Ok(target) => Request::Scroll { target, dx, dy },
-            Err(why) => return fail(out, FAILED, &why),
+            Err(why) => return p.fail(FAILED, &why),
         },
         Commands::Point { target } => match parse_target(&target) {
             Ok(target) => Request::Point { target },
-            Err(why) => return fail(out, FAILED, &why),
+            Err(why) => return p.fail(FAILED, &why),
         },
         Commands::Key { key, frames, down, up } => match (down, up) {
             (true, _) => Request::KeyPress { key },
@@ -240,7 +267,7 @@ fn execute(cli: Cli, out: &mut dyn Write) -> u8 {
                 "left" => MouseButton::Left,
                 "right" => MouseButton::Right,
                 "middle" => MouseButton::Middle,
-                other => return fail(out, FAILED, &format!("a mouse button is left, right, or middle, not {other:?}")),
+                other => return p.fail(FAILED, &format!("a mouse button is left, right, or middle, not {other:?}")),
             };
             match (down, up) {
                 (true, _) => Request::MousePress { button },
@@ -252,7 +279,7 @@ fn execute(cli: Cli, out: &mut dyn Write) -> u8 {
         Commands::Burst { name, every, count, crop } => {
             let crop = match crop.as_deref().map(parse_size).transpose() {
                 Ok(crop) => crop,
-                Err(why) => return fail(out, FAILED, &why),
+                Err(why) => return p.fail(FAILED, &why),
             };
             Request::Burst { name, every, count, crop }
         }
@@ -260,22 +287,28 @@ fn execute(cli: Cli, out: &mut dyn Write) -> u8 {
         Commands::Record { name } => Request::Record { name },
     };
     let stopping = request == Request::Stop;
+    // A stop is understood by every version, so a mismatched game can still be ended.
+    if !stopping && let Ok(session) = read_session(&dir) && session.protocol != PROTOCOL {
+        return p.fail(FAILED, &mismatch(&session));
+    }
     let response = match ask(&dir, &request) {
         Ok(response) => response,
-        Err(why) => return fail(out, GONE, &why),
+        Err(why) => return p.fail(GONE, &why),
     };
     if stopping { wait_until_gone(&dir); }
-    print(&response, cli.json, out);
+    print(&response, p);
     if response.error.is_some() { FAILED } else { OK }
 }
 
-/// Runs the script at `path` against the session `session` in `sessions`, starting the
-/// game with `command` first and stopping it after when `command` is not empty. Each line
-/// prints as `> LINE` before its output.
-fn run_script(sessions: &Path, session: &str, json: bool, path: &Path, command: &[String], timeout: Duration, out: &mut dyn Write) -> u8 {
+/// Runs the script at `path` against the session `session` in `sessions`, whose folder is
+/// `dir`, starting the game with `command` first and stopping it after when `command` is
+/// not empty. Each line prints as `> LINE` before its output, or as `{"line": N,
+/// "command": LINE}` under `--json`.
+fn run_script(sessions: &Path, session: &str, dir: &Path, path: &Path, command: &[String], timeout: Duration, p: &mut Printer) -> u8 {
+    let json = p.json;
     let script = match std::fs::read_to_string(path) {
         Ok(script) => script,
-        Err(e) => return fail(out, FAILED, &format!("cannot read {}: {e}", path.display())),
+        Err(e) => return p.fail(FAILED, &format!("cannot read {}: {e}", path.display())),
     };
     let globals = |json: bool| {
         let mut globals = vec!["birdwatch".to_string(), "--sessions".into(), sessions.display().to_string(), "--session".into(), session.to_string()];
@@ -284,27 +317,31 @@ fn run_script(sessions: &Path, session: &str, json: bool, path: &Path, command: 
     };
     let started = !command.is_empty();
     if started {
-        let code = start(&sessions.join(session), command, timeout, out);
+        let code = start(dir, command, timeout, p);
         if code != OK { return code; }
     }
     let mut code = OK;
     for (number, line) in script.lines().enumerate().map(|(index, line)| (index + 1, line.trim())) {
         if line.is_empty() || line.starts_with('#') { continue; }
-        writeln!(out, "> {line}").ok();
+        if json {
+            writeln!(p.out, "{}", serde_json::json!({ "line": number, "command": line })).ok();
+        } else {
+            writeln!(p.out, "> {line}").ok();
+        }
         let parsed = words(line).and_then(|words| Cli::try_parse_from(globals(json).into_iter().chain(words)).map_err(|e| e.to_string()));
         code = match parsed {
-            Ok(Cli { command: Commands::Run { .. } | Commands::Start { .. }, .. }) => fail(out, FAILED, "a script cannot start a game or run another script"),
-            Ok(cli) => execute(cli, out),
-            Err(why) => fail(out, FAILED, why.trim_end()),
+            Ok(Cli { command: Commands::Run { .. } | Commands::Start { .. }, .. }) => p.fail(FAILED, "a script cannot start a game or run another script"),
+            Ok(cli) => execute(cli, p),
+            Err(why) => p.fail(FAILED, why.trim_end()),
         };
         if code != OK {
-            writeln!(out, "error: {}:{number} failed", path.display()).ok();
+            p.fail(code, &format!("{}:{number} failed", path.display()));
             break;
         }
     }
     if started && let Ok(cli) = Cli::try_parse_from(globals(false).into_iter().chain(["stop".to_string()])) {
         // A failed script still stops the game it started, and keeps its own code.
-        let stopped = execute(cli, out);
+        let stopped = execute(cli, p);
         if code == OK { code = stopped; }
     }
     code
@@ -396,55 +433,77 @@ fn parse_size(text: &str) -> Result<[u32; 2], String> {
     }
 }
 
-/// Prints `why` and returns `code`.
-fn fail(out: &mut dyn Write, code: u8, why: &str) -> u8 {
-    writeln!(out, "error: {why}").ok();
-    code
-}
-
 /// Starts `command` as the game of the session in `dir`, its output in `app.log` there,
 /// and waits up to `timeout` for it to announce itself.
-fn start(dir: &Path, command: &[String], timeout: Duration, out: &mut dyn Write) -> u8 {
+fn start(dir: &Path, command: &[String], timeout: Duration, p: &mut Printer) -> u8 {
     if let Ok(session) = read_session(dir)
         && TcpStream::connect(&session.address).is_ok()
     {
-        return fail(out, FAILED, &format!("the session already serves a game at {}, pid {}; stop it first", session.address, session.pid));
+        return p.fail(FAILED, &format!("the session already serves a game at {}, pid {}; stop it first", session.address, session.pid));
     }
-    if let Err(e) = std::fs::create_dir_all(dir) { return fail(out, FAILED, &format!("cannot create {}: {e}", dir.display())); }
+    if let Err(e) = std::fs::create_dir_all(dir) { return p.fail(FAILED, &format!("cannot create {}: {e}", dir.display())); }
     // A file left by a game that died without stopping would announce a dead address.
     std::fs::remove_file(dir.join(SESSION_FILE)).ok();
     let log_path = dir.join("app.log");
     let log = match std::fs::File::create(&log_path) {
         Ok(log) => log,
-        Err(e) => return fail(out, FAILED, &format!("cannot create {}: {e}", log_path.display())),
+        Err(e) => return p.fail(FAILED, &format!("cannot create {}: {e}", log_path.display())),
     };
-    let Ok(log_too) = log.try_clone() else { return fail(out, FAILED, "cannot share the log between stdout and stderr") };
+    let Ok(log_too) = log.try_clone() else { return p.fail(FAILED, "cannot share the log between stdout and stderr") };
     let mut game = Command::new(&command[0]);
     game.args(&command[1..]).env(SESSION_DIR_VAR, dir).stdin(Stdio::null()).stdout(log).stderr(log_too);
     // The game outlives this command, so a Ctrl-C in the terminal that started it does not
-    // reach the game through the terminal's process group.
+    // reach the game through the terminal's process group. Its own group also holds every
+    // process it starts, which `kill_tree` relies on.
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut game, 0);
+    // Windows disables Ctrl-C for a new process group's processes.
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut game, CREATE_NEW_PROCESS_GROUP);
     let mut child = match game.spawn() {
         Ok(child) => child,
-        Err(e) => return fail(out, FAILED, &format!("cannot run {:?}: {e}", command[0])),
+        Err(e) => return p.fail(FAILED, &format!("cannot run {:?}: {e}", command[0])),
     };
     let started = Instant::now();
     loop {
         if let Ok(session) = read_session(dir) {
-            writeln!(out, "serving {} at {}, pid {}", dir.display(), session.address, session.pid).ok();
-            writeln!(out, "log {}", log_path.display()).ok();
+            if session.protocol != PROTOCOL { return p.fail(FAILED, &mismatch(&session)); }
+            if p.json {
+                writeln!(p.out, "{}", serde_json::json!({ "session": dir, "address": session.address, "pid": session.pid, "log": log_path })).ok();
+            } else {
+                writeln!(p.out, "serving {} at {}, pid {}", dir.display(), session.address, session.pid).ok();
+                writeln!(p.out, "log {}", log_path.display()).ok();
+            }
             return OK;
         }
         if let Ok(Some(status)) = child.try_wait() {
-            return fail(out, FAILED, &format!("the game ended with {status} before it served; see {}", log_path.display()));
+            return p.fail(FAILED, &format!("the game ended with {status} before it served; see {}", log_path.display()));
         }
         if started.elapsed() > timeout {
-            child.kill().ok();
-            return fail(out, FAILED, &format!("the game did not serve within {}s; see {}", timeout.as_secs(), log_path.display()));
+            kill_tree(&mut child);
+            return p.fail(FAILED, &format!("the game did not serve within {}s; see {}", timeout.as_secs(), log_path.display()));
         }
         std::thread::sleep(Duration::from_millis(100));
     }
+}
+
+/// Windows' `CREATE_NEW_PROCESS_GROUP` process creation flag.
+#[cfg(windows)]
+const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+
+/// Ends `child` and every process it started. A game started as `cargo run` is cargo's
+/// child, so ending only `child` would leave the game running.
+fn kill_tree(child: &mut std::process::Child) {
+    // `start` made the child lead a process group of its own, which its children join.
+    #[cfg(unix)]
+    if let Ok(group) = i32::try_from(child.id()) {
+        // SAFETY: `kill` reads its two integer arguments only.
+        unsafe { libc::kill(-group, libc::SIGKILL) };
+    }
+    #[cfg(windows)]
+    Command::new("taskkill").args(["/T", "/F", "/PID", &child.id().to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).status().ok();
+    child.kill().ok();
+    child.wait().ok();
 }
 
 /// The session the game in `dir` announced.
@@ -478,17 +537,25 @@ fn wait_until_gone(dir: &Path) {
     }
 }
 
-/// Prints `response` as short lines, or as one JSON line.
-fn print(response: &Response, json: bool, out: &mut dyn Write) {
-    if json {
-        writeln!(out, "{}", serde_json::to_string(response).unwrap_or_default()).ok();
+/// Why the game a session announced cannot be driven by this command line.
+fn mismatch(session: &Session) -> String {
+    format!(
+        "the game at {} speaks birdwatch protocol {}, and this birdwatch speaks {PROTOCOL}; install the birdwatch-cli release that matches the game's bevy_birdwatch, or stop the game with `birdwatch stop`",
+        session.address, session.protocol
+    )
+}
+
+/// Prints `response` as short lines, its error to `err`, or as one JSON line.
+fn print(response: &Response, p: &mut Printer) {
+    if p.json {
+        writeln!(p.out, "{}", serde_json::to_string(response).unwrap_or_default()).ok();
         return;
     }
-    if let Some(error) = &response.error { writeln!(out, "error: {error}").ok(); }
-    writeln!(out, "frame {}", response.frame).ok();
-    if let Some(steps) = response.steps { writeln!(out, "waited {steps} frames").ok(); }
-    for change in &response.changes { writeln!(out, "probe {} = {} (frame {})", change.probe, change.value, change.frame).ok(); }
-    for (probe, value) in response.probes.iter().flatten() { writeln!(out, "{probe} = {value}").ok(); }
+    if let Some(error) = &response.error { writeln!(p.err, "error: {error}").ok(); }
+    writeln!(p.out, "frame {}", response.frame).ok();
+    if let Some(steps) = response.steps { writeln!(p.out, "waited {steps} frames").ok(); }
+    for change in &response.changes { writeln!(p.out, "probe {} = {} (frame {})", change.probe, change.value, change.frame).ok(); }
+    for (probe, value) in response.probes.iter().flatten() { writeln!(p.out, "{probe} = {value}").ok(); }
     for node in response.ui.iter().flatten() {
         let mut line = "  ".repeat(node.depth);
         if let Some(id) = &node.id { line.push_str(&format!("id:{id} ")); }
@@ -496,9 +563,9 @@ fn print(response: &Response, json: bool, out: &mut dyn Write) {
         if let Some(text) = &node.text { line.push_str(&format!("text:{text:?} ")); }
         let [x, y, width, height] = node.rect;
         line.push_str(&format!("@ {x:.0},{y:.0} {width:.0}x{height:.0}"));
-        writeln!(out, "{line}").ok();
+        writeln!(p.out, "{line}").ok();
     }
-    for file in &response.files { writeln!(out, "file {file}").ok(); }
+    for file in &response.files { writeln!(p.out, "file {file}").ok(); }
 }
 
 #[cfg(test)]

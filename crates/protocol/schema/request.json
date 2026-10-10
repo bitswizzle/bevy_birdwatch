@@ -159,13 +159,13 @@
           "const": "scroll"
         },
         "dx": {
-          "description": "Logical pixels to scroll sideways.",
+          "description": "Logical pixels the wheel turns sideways, positive to the right, as Bevy's\n`MouseWheel` counts them.",
           "type": "number",
           "format": "float",
           "default": 0.0
         },
         "dy": {
-          "description": "Logical pixels to scroll down.",
+          "description": "Logical pixels the wheel turns, positive up and negative down, as Bevy's\n`MouseWheel` counts them.",
           "type": "number",
           "format": "float"
         },
@@ -360,10 +360,10 @@
           "const": "burst"
         },
         "count": {
-          "description": "How many shots.",
+          "description": "How many shots, at least one.",
           "type": "integer",
           "format": "uint32",
-          "minimum": 0
+          "minimum": 1
         },
         "crop": {
           "description": "Keep only each shot's centre, `[width, height]` pixels.",

@@ -2,7 +2,7 @@
 //! so an agent explores it through single shell commands instead of compiled tests.
 
 use std::{
-    io::{BufRead, BufReader, Write},
+    io::{BufRead, BufReader, Read, Write},
     net::{TcpListener, TcpStream},
     path::{Path, PathBuf},
 };
@@ -16,7 +16,7 @@ use bevy::{
 };
 #[cfg(feature = "picking")]
 use birdwatch_protocol::Target;
-use birdwatch_protocol::{By, ProbeChange, Request, Response, Selector, Session, SESSION_DIR_VAR, SESSION_FILE};
+use birdwatch_protocol::{By, ProbeChange, Request, Response, Selector, Session, PROTOCOL, SESSION_DIR_VAR, SESSION_FILE};
 
 #[cfg(feature = "picking")]
 use crate::Point;
@@ -72,7 +72,7 @@ fn serve_until_stopped(app: App) -> Result<(), String> {
     let mut driver = Driver::builder(app).out(&dir).build().map_err(|e| e.to_string())?;
     let listener = TcpListener::bind(("127.0.0.1", 0)).map_err(|e| format!("cannot listen: {e}"))?;
     let address = listener.local_addr().map_err(|e| e.to_string())?.to_string();
-    announce(&dir, &Session { address, pid: std::process::id() })?;
+    announce(&dir, &Session { address, pid: std::process::id(), protocol: PROTOCOL })?;
     for stream in listener.incoming() {
         // A client that failed to connect costs this game nothing; the next one may not.
         let Ok(stream) = stream else { continue };
@@ -94,11 +94,20 @@ fn announce(dir: &Path, session: &Session) -> Result<(), String> {
     std::fs::rename(&aside, dir.join(SESSION_FILE)).map_err(|e| format!("cannot announce the session: {e}"))
 }
 
+/// How long a client has to send its request once connected.
+const REQUEST_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// The longest request a game reads, far above any request's real size.
+const MAX_REQUEST: u64 = 1 << 20;
+
 /// Reads one request from `stream`, runs it, and writes the response. Returns whether the
 /// request was to stop. A client that sent no readable request gets an error response.
 fn answer(driver: &mut Driver, stream: TcpStream) -> bool {
+    // The game waits on one client at a time, so one that connects and sends nothing, or
+    // sends without end, would hold it. A client writes its request as it connects.
+    stream.set_read_timeout(Some(REQUEST_LIMIT)).ok();
     let mut line = String::new();
-    let read = BufReader::new(&stream).read_line(&mut line);
+    let read = BufReader::new((&stream).take(MAX_REQUEST)).read_line(&mut line);
     let request = read.map_err(|e| e.to_string()).and_then(|_| serde_json::from_str::<Request>(&line).map_err(|e| format!("not a request: {e}")));
     let (response, stop) = match request {
         Ok(request) => {
@@ -158,7 +167,7 @@ fn run(driver: &mut Driver, request: Request) -> Response {
         Request::MouseRelease { button } => driver.mouse().release(mouse_button(button)).map(|_| ()),
         Request::MouseHold { button, frames } => driver.mouse().hold(mouse_button(button), frames).map(|_| ()),
         Request::Ui => ui(driver).map(|ui| response.ui = Some(ui)),
-        Request::Burst { name, every, count, crop } => driver.save_burst(&name, every, count, crop.map(|[w, h]| (w, h))).map(|_| ()),
+        Request::Burst { name, every, count, crop } => driver.save_burst(&name, every, count.get(), crop.map(|[w, h]| (w, h))).map(|_| ()),
         Request::Record { name } => driver.start_recording(&name).map(|_| ()),
         Request::RecordStop => driver.stop_recording().map(|_| ()),
         Request::Stop => Ok(()),
