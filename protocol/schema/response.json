@@ -49,6 +49,16 @@
       ],
       "format": "uint32",
       "minimum": 0
+    },
+    "ui": {
+      "description": "For [`Request::Ui`]: the visible UI, depth first, each node after the one it sits\nin.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "$ref": "#/$defs/UiNode"
+      }
     }
   },
   "required": [
@@ -78,6 +88,53 @@
         "frame",
         "probe",
         "value"
+      ]
+    },
+    "UiNode": {
+      "description": "A visible UI node with a test id, a name, or text, as [`Request::Ui`] lists it.",
+      "type": "object",
+      "properties": {
+        "depth": {
+          "description": "How many listed nodes it sits inside.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "id": {
+          "description": "Its test id.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "Its Bevy `Name`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "rect": {
+          "description": "Its centre and size, `[x, y, width, height]` in logical pixels.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "float"
+          },
+          "maxItems": 4,
+          "minItems": 4
+        },
+        "text": {
+          "description": "The text it reads.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "depth",
+        "rect"
       ]
     }
   }

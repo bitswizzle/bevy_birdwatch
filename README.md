@@ -356,6 +356,23 @@ birdwatch shot menu                                      # prints the PNG's path
 birdwatch stop                                           # the game writes its report
 ```
 
+To act on the game, `ui` prints the visible UI as a tree of test ids, names, and text,
+each with where it shows, so an agent reads the screen as text before it clicks:
+
+```text
+birdwatch ui                                 # id:play @ 640,335 220x56 / text:"PLAY" ...
+birdwatch click text:PLAY                    # or id:play, name:Robin, 640,360
+birdwatch click "text:OK in id:dialog"       # OK inside the dialog; nth:2 takes the third match
+birdwatch drag id:feather id:basket
+birdwatch scroll id:journal-list 120
+birdwatch key D --frames 30                  # KeyCode names, or D, Space, Shift, Esc ...
+birdwatch key W --down                       # held until `key W --up`
+birdwatch mouse left --frames 2
+birdwatch type "Robin"
+birdwatch burst walk 10 6 --crop 640x360     # six shots ten frames apart, tiled
+birdwatch record clip                        # ... steps ... then `birdwatch record stop`
+```
+
 The game advances only while a command steps it. Its session folder,
 `target/birdwatch/sessions/default` unless `--session` names another, holds its log,
 shots, and report. Each command prints a few lines, or the game's answer as JSON with
