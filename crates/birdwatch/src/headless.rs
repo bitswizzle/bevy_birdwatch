@@ -153,7 +153,7 @@ fn mark_ui_camera(mut commands: Commands, target: Res<OffscreenTarget>, cameras:
 
 /// Sends a screenshot the game takes of the primary window to the offscreen image, since
 /// no window surface exists to read.
-fn redirect_screenshot(add: On<Add, Screenshot>, mut screenshots: Query<&mut Screenshot>, target: Option<Res<OffscreenTarget>>, primary: Query<Entity, With<PrimaryWindow>>) {
+fn redirect_screenshot(add: On<Add<Screenshot>>, mut screenshots: Query<&mut Screenshot>, target: Option<Res<OffscreenTarget>>, primary: Query<Entity, With<PrimaryWindow>>) {
     let (Some(target), Ok(primary), Ok(mut screenshot)) = (target, primary.single(), screenshots.get_mut(add.entity)) else { return };
     if is_primary(&screenshot.0, primary) {
         screenshot.0 = target.render_target();

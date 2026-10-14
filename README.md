@@ -21,7 +21,7 @@ and take shots of what it shows. Every run leaves a report of what happened.
 
 ## Install
 
-bevy_birdwatch targets Bevy 0.19 and follows only the latest Bevy release. The crate is
+bevy_birdwatch targets Bevy 0.20 and follows only the latest Bevy release. The crate is
 not on crates.io yet, so depend on it from Git:
 
 ```toml
@@ -122,6 +122,8 @@ the game as usual.
 A game labels entities that a test should find with a `TestId`:
 
 ```rust
+use bevy::ui_widgets::Button;
+
 commands.spawn((Button, TestId::new("play"), children![Text::new("PLAY")]));
 ```
 
@@ -166,7 +168,7 @@ last action left it, as a real mouse's does.
 The driver clicks a UI node at its centre. It clicks a world entity where the camera that
 draws the entity shows it. Sprites receive clicks only with Bevy's `Pickable` component.
 
-A scroll reaches picking as `Pointer<Scroll>` and Bevy's mouse input as a `MouseWheel`
+A scroll reaches picking as `PointerScroll` and Bevy's mouse input as a `MouseWheel`
 message. Bevy's UI does not scroll on wheel input by itself, so the game's own handling
 decides what moves.
 
@@ -187,7 +189,7 @@ Keys arrive as Bevy's own `KeyboardInput` messages, so `ButtonInput<KeyCode>`,
 `hold(key, n)` takes `n` steps, and the release reaches the game on the following step.
 Keys need no window, so a server app takes them too.
 
-`type_text` sends each character with its text, which Bevy's `EditableText` needs. Letters
+`type_text` sends each character with its text, which Bevy's `TextInput` needs. Letters
 and digits carry their keys. A space carries the space bar, a newline Enter, and a tab Tab.
 An uppercase letter arrives without a Shift press.
 
