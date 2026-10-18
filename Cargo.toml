@@ -5,7 +5,7 @@ resolver = "3"
 # What every crate here shares; each crate's own manifest says what it is.
 [workspace.package]
 edition = "2024"
-rust-version = "1.95"
+rust-version = "1.97.1"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/bitswizzle/bevy_birdwatch"
 
@@ -17,7 +17,7 @@ bevy_birdwatch = { path = "crates/birdwatch", version = "0.1.0" }
 birdwatch-cli = { path = "crates/cli", version = "0.1.0" }
 birdwatch-protocol = { path = "crates/protocol", version = "0.1.0" }
 # Each crate picks the Bevy features it needs.
-bevy = { version = "0.19.1", default-features = false }
+bevy = { version = "0.20.0", default-features = false }
 # PNG through `image`, and animated PNG through `png` directly, the versions Bevy uses.
 image = { version = "0.25", default-features = false, features = ["png"] }
 png = "0.18"

@@ -88,7 +88,7 @@ impl<'a> Keyboard<'a> {
     }
 
     /// Types `text`, one character per step, each pressed and released with the
-    /// character as its text, which a focused text field such as Bevy's `EditableText`
+    /// character as its text, which a focused text field such as Bevy's `TextInput`
     /// inserts. Letters and digits carry their keys, a space the space bar, a newline
     /// Enter, and a tab Tab. An uppercase letter comes without a Shift press, so a game
     /// that reads Shift from `ButtonInput<KeyCode>` does not see it. Fails when a step

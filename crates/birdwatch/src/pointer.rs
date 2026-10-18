@@ -113,7 +113,7 @@ impl Driver {
     /// Moves the pointer to `point`, a position or a selector's entity, and turns the mouse
     /// wheel by `delta` pixels, positive up and right as Bevy's `MouseWheel` counts them,
     /// taking two steps, and leaves the window's cursor there.
-    /// The wheel input reaches both picking, as `Pointer<Scroll>`, and Bevy's mouse input,
+    /// The wheel input reaches both picking, as `PointerScroll`, and Bevy's mouse input,
     /// as a `MouseWheel` message. Bevy's UI does not scroll on wheel input by itself, so
     /// the game's handling decides what moves.
     ///

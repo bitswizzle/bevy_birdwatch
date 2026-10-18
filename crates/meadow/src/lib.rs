@@ -4,7 +4,10 @@
 //! spot by clicking them, and a HUD. Every position is fixed, so a driven run is the
 //! same on every machine.
 
-use bevy::{app::PluginGroupBuilder, audio::Pitch, prelude::*};
+// Bevy 0.20 deprecates the prelude's `Button`, now an alias that cannot be spawned as a
+// value, for the headless widget in `ui_widgets` (bevyengine/bevy#25197). `DefaultPlugins`
+// adds that widget's plugins.
+use bevy::{app::PluginGroupBuilder, audio::Pitch, prelude::*, ui_widgets::{Button, TextInput}};
 use bevy_birdwatch::{AddProbe, TestId};
 
 /// The game built on `plugins`: `DefaultPlugins.build()` for a window, or
@@ -118,13 +121,13 @@ fn spawn_menu(mut commands: Commands) {
         .with_children(|root| {
             root.spawn((Text::new("MEADOW"), TextFont { font_size: FontSize::Px(64.0), ..default() }));
             // A short tone marks the start of a round, which recordings carry (#37).
-            root.spawn(button("PLAY")).observe(|_: On<Pointer<Click>>, mut commands: Commands, mut pitches: ResMut<Assets<Pitch>>, mut next: ResMut<NextState<Screen>>, mut score: ResMut<Score>| {
+            root.spawn(button("PLAY")).observe(|_: On<PointerClick>, mut commands: Commands, mut pitches: ResMut<Assets<Pitch>>, mut next: ResMut<NextState<Screen>>, mut score: ResMut<Score>| {
                 *score = Score::default();
                 next.set(Screen::Playing);
                 commands.spawn((AudioPlayer(pitches.add(Pitch::new(440.0, std::time::Duration::from_millis(500)))), PlaybackSettings::DESPAWN));
             });
-            root.spawn(button("JOURNAL")).observe(|_: On<Pointer<Click>>, mut next: ResMut<NextState<Screen>>| next.set(Screen::Journal));
-            root.spawn(button("QUIT")).observe(|_: On<Pointer<Click>>, mut exit: MessageWriter<AppExit>| { exit.write(AppExit::Success); });
+            root.spawn(button("JOURNAL")).observe(|_: On<PointerClick>, mut next: ResMut<NextState<Screen>>| next.set(Screen::Journal));
+            root.spawn(button("QUIT")).observe(|_: On<PointerClick>, mut exit: MessageWriter<AppExit>| { exit.write(AppExit::Success); });
         });
 }
 
@@ -137,7 +140,7 @@ fn spawn_meadow(mut commands: Commands) {
         // Sprite picking only hits sprites that carry `Pickable`.
         commands
             .spawn((DespawnOnExit(Screen::Playing), Bird::default(), Name::new(name), Pickable::default(), Sprite::from_color(Color::srgb(0.3, 0.5, 0.9), Vec2::splat(40.0)), Transform::from_translation(at.extend(1.0))))
-            .observe(|click: On<Pointer<Click>>, mut birds: Query<(&mut Bird, &mut Sprite)>, mut score: ResMut<Score>| {
+            .observe(|click: On<PointerClick>, mut birds: Query<(&mut Bird, &mut Sprite)>, mut score: ResMut<Score>| {
                 let Ok((mut bird, mut sprite)) = birds.get_mut(click.entity) else { return };
                 if !bird.spotted {
                     bird.spotted = true;
@@ -145,10 +148,10 @@ fn spawn_meadow(mut commands: Commands) {
                     score.birds += 1;
                 }
             })
-            .observe(|over: On<Pointer<Over>>, mut birds: Query<&mut Bird>| {
+            .observe(|over: On<PointerOver>, mut birds: Query<&mut Bird>| {
                 if let Ok(mut bird) = birds.get_mut(over.entity) { bird.hovered = true; }
             })
-            .observe(|out: On<Pointer<Out>>, mut birds: Query<&mut Bird>| {
+            .observe(|out: On<PointerOut>, mut birds: Query<&mut Bird>| {
                 if let Ok(mut bird) = birds.get_mut(out.entity) { bird.hovered = false; }
             });
     }
@@ -186,7 +189,7 @@ fn spawn_journal(mut commands: Commands, mut journal: ResMut<Journal>) {
             BackgroundColor(Color::srgb(0.15, 0.22, 0.15)),
             ChildOf(root),
         ))
-        .observe(|scroll: On<Pointer<Scroll>>, mut lists: Query<&mut ScrollPosition>| {
+        .observe(|scroll: On<PointerScroll>, mut lists: Query<&mut ScrollPosition>| {
             if let Ok(mut position) = lists.get_mut(scroll.entity) { position.y = (position.y - scroll.y).max(0.0); }
         })
         .id();
@@ -196,20 +199,23 @@ fn spawn_journal(mut commands: Commands, mut journal: ResMut<Journal>) {
     let pages = commands.spawn((Node { flex_direction: FlexDirection::Column, row_gap: px(24), ..default() }, ChildOf(root))).id();
     for (id, left) in [("left-panel", true), ("right-panel", false)] {
         let page = commands.spawn((panel(id, left), ChildOf(pages))).id();
-        commands.spawn((button("OK"), ChildOf(page))).observe(move |_: On<Pointer<Click>>, mut journal: ResMut<Journal>| {
+        commands.spawn((button("OK"), ChildOf(page))).observe(move |_: On<PointerClick>, mut journal: ResMut<Journal>| {
             if left { journal.left_oks += 1 } else { journal.right_oks += 1 }
         });
     }
     // A name field, focused by a click, as Bevy's text input needs input focus to edit.
+    // Since Bevy 0.20, `EditableText` holds only the text, and `TextInput` adds the
+    // editing (bevyengine/bevy#24929).
     commands
         .spawn((
             TestId::new("journal-name"),
+            TextInput,
             bevy::text::EditableText::new(""),
             Node { width: px(260), height: px(40), ..default() },
             BackgroundColor(Color::srgb(0.1, 0.15, 0.1)),
             ChildOf(pages),
         ))
-        .observe(|click: On<Pointer<Click>>, mut focus: ResMut<bevy::input_focus::InputFocus>| focus.set(click.entity, bevy::input_focus::FocusCause::Pressed));
+        .observe(|click: On<PointerClick>, mut focus: ResMut<bevy::input_focus::InputFocus>| focus.set(click.entity, bevy::input_focus::FocusCause::Pressed));
     let desk = commands.spawn((Node { flex_direction: FlexDirection::Column, row_gap: px(80), align_items: AlignItems::Center, ..default() }, ChildOf(root))).id();
     // The feather follows the pointer while dragged. It lets hits through to what lies
     // below it, or it would always be the one hovered and the basket never see the drop.
@@ -222,7 +228,7 @@ fn spawn_journal(mut commands: Commands, mut journal: ResMut<Journal>) {
             BackgroundColor(Color::srgb(0.9, 0.9, 0.95)),
             ChildOf(desk),
         ))
-        .observe(|drag: On<Pointer<Drag>>, mut feathers: Query<(&mut Dragged, &mut Node)>| {
+        .observe(|drag: On<PointerDrag>, mut feathers: Query<(&mut Dragged, &mut Node)>| {
             let Ok((mut dragged, mut node)) = feathers.get_mut(drag.entity) else { return };
             dragged.0 += drag.delta;
             node.left = px(dragged.0.x);
@@ -230,7 +236,7 @@ fn spawn_journal(mut commands: Commands, mut journal: ResMut<Journal>) {
         });
     commands
         .spawn((TestId::new("basket"), Node { width: px(120), height: px(80), ..default() }, BackgroundColor(Color::srgb(0.55, 0.4, 0.25)), ChildOf(desk)))
-        .observe(|drop: On<Pointer<DragDrop>>, ids: Query<&TestId>, mut journal: ResMut<Journal>| {
+        .observe(|drop: On<PointerDragDrop>, ids: Query<&TestId>, mut journal: ResMut<Journal>| {
             if ids.get(drop.dropped).is_ok_and(|id| id.as_str() == "feather") { journal.feather_in_basket = true; }
         });
 }
