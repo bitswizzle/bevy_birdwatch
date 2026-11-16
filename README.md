@@ -57,14 +57,14 @@ A test passes `headless(DefaultPlugins.build())` and drives the result:
 
 ```rust
 use bevy::prelude::*;
-use bevy_birdwatch::{headless, DriveError, Driver};
+use bevy_birdwatch::{headless, DriveError, Driver, ShotOptions};
 
 #[test]
 fn the_round_starts() -> Result<(), DriveError> {
     let mut bw = Driver::new(my_game::app(headless(DefaultPlugins.build())))?;
     bw.world_mut().resource_mut::<NextState<Screen>>().set(Screen::Playing);
     bw.step_until(60, |world| *world.resource::<State<Screen>>().get() == Screen::Playing)?;
-    bw.save_shot("round")?;
+    bw.save_shot("round", ShotOptions::default())?;
     Ok(())
 }
 ```
@@ -97,8 +97,8 @@ to exit.
 
 ### Take shots
 
-`shot()` returns an image of the frame the last step rendered, and `save_shot(name)`
-writes it as a PNG. A shot does not advance the game. It waits for render pipelines that
+`shot()` returns an image of the frame the last step rendered, and
+`save_shot(name, options)` writes it as a PNG. A shot does not advance the game. It waits for render pipelines that
 are still compiling, so it shows everything the frame draws. Shaders that have not loaded
 yet arrive only with a later step, so a shot early in a run, or just after something new
 first appears, may miss what they draw. `step_until_drawn(max_frames)` steps until the last
@@ -110,9 +110,44 @@ bw.step_until_drawn(600)?;
 let shot = bw.shot()?;
 ```
 
-`save_burst(name, every, count, crop)` takes `count` shots `every` steps apart and tiles
-them into one PNG, so you can read an animation at a glance. With
-`crop: Some(UVec2::new(width, height))`, each shot keeps only its centre.
+`save_burst(name, every, count, options)` takes `count` shots `every` steps apart and
+tiles them into one PNG, so you can read an animation at a glance.
+
+`ShotOptions` crop a shot and then enlarge it, so a few pixels, such as a door's seam or a
+sprite's outline, can be read at a glance. `ShotOptions::default()` keeps the whole shot.
+Crops are in pixels of a shot, the same pixels a pointer action's position names. A region
+that reaches past the shot fails, and a centre crop keeps the whole shot along a side
+where it asks for more. Enlarging makes each pixel a block of that size, so pixel art
+stays crisp, up to 16384 pixels on a side:
+
+```rust
+let door = ShotOptions::default().crop(Crop::region(310, 495, 100, 170)).scale(3);
+bw.save_shot("door", door)?;                       // 300x510, each pixel a 3x3 block
+bw.save_burst("open", 5, 6, door)?;                // six such tiles
+let centre = ShotOptions::default().crop(Crop::Centre(UVec2::new(640, 360)));
+bw.save_burst("walk", 10, 6, centre)?;             // each shot's centre
+```
+
+### Compare shots
+
+`diff::compare(a, b, tolerance)` finds which pixels differ between two shots of one size,
+so a test can check that an action changed only what it should. It returns how many
+differ, the box around them, and the second shot dimmed to grey with every differing pixel
+in magenta. A pixel differs when any RGBA channel differs by more than `tolerance`, so 0
+asks for an exact match. `diff::image` is the `image` release the shots load with:
+
+```rust
+use bevy_birdwatch::diff;
+
+let before = diff::image::open(bw.save_shot("before", ShotOptions::default())?).unwrap().to_rgba8();
+bw.keyboard().hold(KeyCode::KeyD, 10)?;
+let after = diff::image::open(bw.save_shot("after", ShotOptions::default())?).unwrap().to_rgba8();
+let found = diff::compare(&before, &after, 0).unwrap();
+println!("{} pixels differ in {:?}", found.count, found.bounds);
+found.marked.save("marked.png").unwrap();
+```
+
+The comparison lives in the `birdwatch-diff` crate, which `birdwatch diff` uses too.
 
 Screenshots that the game takes of its primary window read the offscreen image and reach
 the game as usual.
@@ -490,6 +525,30 @@ birdwatch burst walk 10 6 --crop 640x360     # six shots ten frames apart, tiled
 birdwatch record clip                        # ... steps ... then `birdwatch record stop`
 ```
 
+### Crop and compare shots
+
+`shot` and `burst` take `--crop` and `--scale`. `--crop X,Y,WIDTHxHEIGHT` keeps a region,
+in the pixels `click X,Y` takes, and `--crop WIDTHxHEIGHT` keeps the centre. `--scale N`
+then makes each pixel an N by N block. `diff A B` compares two shots in the session
+folder, named as `shot` names them. It needs no running game:
+
+```text
+birdwatch shot door --crop 310,495,100x170 --scale 3    # 300x510, each pixel a 3x3 block
+birdwatch burst open 5 6 --crop 310,495,100x170 --scale 3
+birdwatch diff before after                  # 2048 pixels differ in 624,344,72x32
+                                             # file .../diff-before-after.png
+birdwatch diff before after --tolerance 2    # channels 2 apart still match
+birdwatch diff before after --out walked     # marks into walked.png
+```
+
+`diff` prints `no pixels differ` and exits 0 when the shots match. When some pixels
+differ, it prints their count and the box around them, as `X,Y,WIDTHxHEIGHT` that
+`--crop` takes. It writes the second shot dimmed to grey with those pixels in magenta, as
+`diff-A-B.png` unless `--out` names another file, and exits 2, so a script can check that
+nothing changed. Under `--json` it prints `{"count": 0}`, or the count, the box as
+`[x, y, width, height]`, and the marked image in `files`. Shots of two sizes, and a shot
+that cannot be read, fail with exit code 2.
+
 ### Run a script
 
 A script holds these commands in a file, one per line as typed after `birdwatch`, with `#`
@@ -515,13 +574,13 @@ The game advances only while a command steps it. Its session folder holds its lo
 and report. The folder is `target/birdwatch/sessions/default` under the working directory
 unless `--session` names another session or `--sessions` another folder for them. Each
 command prints a few lines, and its errors to stderr. With `--json`, every line it prints
-is a JSON object on stdout: the game's answer, what `start` started, or `{"error": ...}`
-for an error the command line found itself.
+is a JSON object on stdout: the game's answer, what `start` started, what `diff` found,
+or `{"error": ...}` for an error the command line found itself.
 
 | Exit code | Meaning |
 |---|---|
 | 0 | The command did what it asked. |
-| 2 | The command failed. |
+| 2 | The command failed, or `diff` found pixels that differ. |
 | 3 | No game serves the session, or the game went away, as when its watchdog ended a hung step. |
 
 The command line and the game exchange JSON lines over loopback TCP. The JSON Schemas of
@@ -579,6 +638,7 @@ Every crate lives in `crates/`:
 |---|---|---|
 | `crates/birdwatch` | `bevy_birdwatch` | The library |
 | `crates/protocol` | `birdwatch-protocol` | The command line's JSON-lines protocol and its schemas |
+| `crates/diff` | `birdwatch-diff` | Which pixels differ between two shots, for the library and the command line |
 | `crates/cli` | `birdwatch-cli` | The `birdwatch` command line |
 | `crates/meadow` | `meadow` | The example game, whose tests exercise the library |
 

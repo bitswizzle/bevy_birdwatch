@@ -9,6 +9,7 @@
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
 mod burst;
+mod crop;
 mod driver;
 mod error;
 mod font;
@@ -34,6 +35,7 @@ mod shot;
 mod sound;
 mod watchdog;
 
+pub use crop::{Crop, ShotOptions};
 pub use driver::{Driver, DriverBuilder};
 
 /// `mutex`'s guard, also when a panic poisoned it. A run that panicked is the one whose
@@ -59,3 +61,6 @@ pub use select::{Candidate, Select, TestId};
 pub use sound::{AddRecordedAudioSource, RecordedAudioSink};
 #[cfg(feature = "serve")]
 pub use serve::{serve, serving};
+/// Which pixels differ between two shots, the comparison `birdwatch diff` prints, so a
+/// test can check that an action changed only the region it should.
+pub use birdwatch_diff as diff;

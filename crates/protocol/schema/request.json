@@ -92,16 +92,36 @@
       ]
     },
     {
-      "description": "Save a shot of the current frame as `<name>.png` in the session's folder, or at\n`name` when it has an extension.",
+      "description": "Save a shot of the current frame as `<name>.png` in the session's folder, or at\n`name` when it has an extension, cropped first and then enlarged.",
       "type": "object",
       "properties": {
         "command": {
           "type": "string",
           "const": "shot"
         },
+        "crop": {
+          "description": "The part of the shot to keep, or all of it.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Crop"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "name": {
           "description": "The file name.",
           "type": "string"
+        },
+        "scale": {
+          "description": "How many times to enlarge what is kept, each pixel becoming a block that many\npixels wide and tall, or 1.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 1
         }
       },
       "required": [
@@ -352,7 +372,7 @@
       ]
     },
     {
-      "description": "Take `count` shots `every` frames apart and tile them into one sheet, as\n`<name>.png` in the session folder.",
+      "description": "Take `count` shots `every` frames apart and tile them into one sheet, as\n`<name>.png` in the session folder, each cropped and enlarged as [`Request::Shot`]\ndoes.",
       "type": "object",
       "properties": {
         "command": {
@@ -366,18 +386,15 @@
           "minimum": 1
         },
         "crop": {
-          "description": "Keep only each shot's centre, `[width, height]` pixels.",
-          "type": [
-            "array",
-            "null"
-          ],
-          "items": {
-            "type": "integer",
-            "format": "uint32",
-            "minimum": 0
-          },
-          "maxItems": 2,
-          "minItems": 2
+          "description": "The part of each shot to keep, or all of it.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Crop"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "every": {
           "description": "Frames between shots.",
@@ -388,6 +405,15 @@
         "name": {
           "description": "The file name.",
           "type": "string"
+        },
+        "scale": {
+          "description": "How many times to enlarge what is kept of each shot, or 1.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 1
         }
       },
       "required": [
@@ -443,6 +469,33 @@
     }
   ],
   "$defs": {
+    "Crop": {
+      "description": "Which part of a shot to keep, in pixels of a shot from its top left, the pixels a\n[`Target::Position`] names. A crop with no pixel, or a region that reaches past the\nshot, fails the request.",
+      "anyOf": [
+        {
+          "description": "The centre, `[width, height]` pixels, or the whole shot along a side where it is\nsmaller.",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "maxItems": 2,
+          "minItems": 2
+        },
+        {
+          "description": "The region `[x, y, width, height]`, which must lie inside the shot.",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "maxItems": 4,
+          "minItems": 4
+        }
+      ]
+    },
     "MouseButton": {
       "description": "A mouse button.",
       "oneOf": [

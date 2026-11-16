@@ -8,6 +8,7 @@ use bevy::{app::PluginsState, prelude::*, time::TimeUpdateStrategy};
 
 use crate::{
     lock,
+    crop::ShotOptions,
     record::RecordingFormat,
     report::{Call, Report},
     select::{self, Select},
@@ -262,21 +263,26 @@ impl Driver {
     }
 
     /// Saves a shot of the current frame as `<name>.png` in [`Driver::out`] and returns its
-    /// path. A `name` with an extension keeps it.
-    pub fn save_shot(&mut self, name: &str) -> Result<PathBuf, DriveError> {
+    /// path. A `name` with an extension keeps it. `options` crop and enlarge the shot
+    /// first, and [`ShotOptions::default`] keeps it whole.
+    ///
+    /// Fails as [`Driver::shot`] does, when a crop does not fit the shot, and when the file
+    /// cannot be written.
+    pub fn save_shot(&mut self, name: &str, options: ShotOptions) -> Result<PathBuf, DriveError> {
         self.call(
-            || format!("save_shot({name:?})"),
+            || format!("save_shot({name:?}{})", options.describe()),
             |driver| {
                 let path = driver.png_path(name);
-                driver.write_shot(&path)?;
+                driver.write_shot(&path, options)?;
                 Ok(path)
             },
         )
     }
 
-    /// Takes a shot and saves it as a PNG at `path`, listed in the report once.
-    fn write_shot(&mut self, path: &Path) -> Result<(), DriveError> {
-        let rgba = crate::shot::rgba(self.take_shot()?)?;
+    /// Takes a shot, frames it as `options` say, and saves it as a PNG at `path`, listed in
+    /// the report once.
+    fn write_shot(&mut self, path: &Path, options: ShotOptions) -> Result<(), DriveError> {
+        let rgba = options.apply(crate::shot::rgba(self.take_shot()?)?)?;
         rgba.save(path).map_err(|e| crate::error::cannot_write(path, e))?;
         self.note_files(&[path.to_path_buf()]);
         Ok(())
@@ -297,7 +303,7 @@ impl Driver {
     fn save_failure_shot(&mut self, error: Option<&DriveError>) {
         if matches!(error, Some(DriveError::NoRenderer | DriveError::ShotTimeout(_))) || crate::shot::check_renderer(&self.app).is_err() { return; }
         let path = self.out.join("failure.png");
-        let _ = self.write_shot(&path);
+        let _ = self.write_shot(&path, ShotOptions::default());
     }
 
     /// A shot, watched like a step, since it renders.

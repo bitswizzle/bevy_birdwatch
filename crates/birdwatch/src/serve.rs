@@ -2,6 +2,7 @@
 //! so an agent explores it through single shell commands instead of compiled tests.
 
 use std::{
+    num::NonZeroU32,
     io::{BufRead, BufReader, Read, Write},
     net::{TcpListener, TcpStream},
     path::{Path, PathBuf},
@@ -20,7 +21,7 @@ use birdwatch_protocol::{By, ProbeChange, Request, Response, Selector, Session, 
 
 #[cfg(feature = "picking")]
 use crate::Point;
-use crate::{DriveError, Driver, Select};
+use crate::{Crop, DriveError, Driver, Select, ShotOptions};
 
 /// Whether `birdwatch start` started this process to serve, which a game's `main` asks to
 /// choose between [`serve`] and its usual run. `start` names the session folder in
@@ -145,7 +146,7 @@ fn run(driver: &mut Driver, request: Request) -> Response {
             response.probes = Some(crate::probe::read_all(driver.world()));
             Ok(())
         }
-        Request::Shot { name } => driver.save_shot(&name).map(|_| ()),
+        Request::Shot { name, crop, scale } => shot_options(crop, scale).and_then(|options| driver.save_shot(&name, options)).map(|_| ()),
         #[cfg(feature = "picking")]
         Request::Click { target } => point(target).and_then(|target| driver.click(target).map(|_| ())),
         #[cfg(feature = "picking")]
@@ -164,7 +165,7 @@ fn run(driver: &mut Driver, request: Request) -> Response {
         Request::MouseRelease { button } => mouse_button(button).and_then(|button| driver.mouse().release(button)).map(|_| ()),
         Request::MouseHold { button, frames } => mouse_button(button).and_then(|button| driver.mouse().hold(button, frames)).map(|_| ()),
         Request::Ui => ui(driver).map(|ui| response.ui = Some(ui)),
-        Request::Burst { name, every, count, crop } => driver.save_burst(&name, every, count.get(), crop.map(UVec2::from_array)).map(|_| ()),
+        Request::Burst { name, every, count, crop, scale } => shot_options(crop, scale).and_then(|options| driver.save_burst(&name, every, count.get(), options)).map(|_| ()),
         Request::Record { name } => driver.start_recording(&name).map(|_| ()),
         Request::RecordStop => driver.stop_recording().map(|_| ()),
         Request::Stop => Ok(()),
@@ -176,6 +177,17 @@ fn run(driver: &mut Driver, request: Request) -> Response {
     response.changes = report.probes[changes_before..].iter().map(|change| ProbeChange { frame: change.frame, probe: change.probe.clone(), value: change.value.clone() }).collect();
     response.files = report.summary.files[files_before..].to_vec();
     response
+}
+
+/// A request's crop and scale as the driver's shot options.
+fn shot_options(crop: Option<birdwatch_protocol::Crop>, scale: Option<NonZeroU32>) -> Result<ShotOptions, DriveError> {
+    let crop = match crop {
+        None => None,
+        Some(birdwatch_protocol::Crop::Centre(size)) => Some(Crop::Centre(UVec2::from_array(size))),
+        Some(birdwatch_protocol::Crop::Region([x, y, width, height])) => Some(Crop::region(x, y, width, height)),
+        Some(other) => return Err(DriveError::UnsupportedRequest(format!("the crop {other:?}"))),
+    };
+    Ok(ShotOptions { crop, scale: scale.unwrap_or(NonZeroU32::MIN) })
 }
 
 /// `selector` as birdwatch's own selector. A text selector needs the `ui` feature, which

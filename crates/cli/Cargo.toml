@@ -21,6 +21,8 @@ path = "src/lib.rs"
 
 [dependencies]
 birdwatch-protocol = { workspace = true }
+# `diff` compares shots itself, without linking Bevy or asking a game.
+birdwatch-diff = { workspace = true }
 clap = { version = "4", features = ["derive"] }
 serde_json = { workspace = true }
 

@@ -49,10 +49,17 @@ pub enum Request {
     /// Read every probe now, into the response's `probes`.
     Probes,
     /// Save a shot of the current frame as `<name>.png` in the session's folder, or at
-    /// `name` when it has an extension.
+    /// `name` when it has an extension, cropped first and then enlarged.
     Shot {
         /// The file name.
         name: String,
+        /// The part of the shot to keep, or all of it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        crop: Option<Crop>,
+        /// How many times to enlarge what is kept, each pixel becoming a block that many
+        /// pixels wide and tall, or 1.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        scale: Option<NonZeroU32>,
     },
     /// Click the target: move the pointer there, press, and release the left button,
     /// three frames in all.
@@ -127,7 +134,8 @@ pub enum Request {
     /// Read the visible UI, into the response's `ui`.
     Ui,
     /// Take `count` shots `every` frames apart and tile them into one sheet, as
-    /// `<name>.png` in the session folder.
+    /// `<name>.png` in the session folder, each cropped and enlarged as [`Request::Shot`]
+    /// does.
     Burst {
         /// The file name.
         name: String,
@@ -135,9 +143,12 @@ pub enum Request {
         every: u32,
         /// How many shots, at least one.
         count: NonZeroU32,
-        /// Keep only each shot's centre, `[width, height]` pixels.
+        /// The part of each shot to keep, or all of it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        crop: Option<[u32; 2]>,
+        crop: Option<Crop>,
+        /// How many times to enlarge what is kept of each shot, or 1.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        scale: Option<NonZeroU32>,
     },
     /// Start recording every frame stepped from now on as `name`.
     Record {
@@ -148,6 +159,22 @@ pub enum Request {
     RecordStop,
     /// End the game. It writes its report and exits after answering.
     Stop,
+}
+
+/// Which part of a shot to keep, in pixels of a shot from its top left, the pixels a
+/// [`Target::Position`] names. A crop with no pixel, or a region that reaches past the
+/// shot, fails the request.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+// Untagged, so the `[width, height]` that bursts took before regions keeps its meaning.
+#[serde(untagged)]
+#[non_exhaustive]
+pub enum Crop {
+    /// The centre, `[width, height]` pixels, or the whole shot along a side where it is
+    /// smaller.
+    Centre([u32; 2]),
+    /// The region `[x, y, width, height]`, which must lie inside the shot.
+    Region([u32; 4]),
 }
 
 /// Which entity an action targets, as birdwatch's `Select` does: one of a test id, a Bevy
@@ -289,7 +316,7 @@ pub struct Session {
 /// its own before it sends anything but [`Request::Stop`], so a command line and a game
 /// built against different releases fail with a clear error rather than a parse error.
 /// It changes with every change to the messages a released client or game could not read.
-pub const PROTOCOL: u32 = 1;
+pub const PROTOCOL: u32 = 2;
 
 /// The environment variable through which a client tells the game it starts which folder
 /// is its session's. Without it, a game serves the `default` session.
@@ -297,3 +324,23 @@ pub const SESSION_DIR_VAR: &str = "BIRDWATCH_SESSION_DIR";
 
 /// The name of the file a served game announces itself in, inside its session folder.
 pub const SESSION_FILE: &str = "session.json";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Pins the crop's wire forms from #74: two numbers are a centre, as bursts took them
+    /// under protocol 1, and four are a region. Options left at their defaults stay out of
+    /// the request.
+    #[test]
+    fn crops_read_as_centres_or_regions() {
+        let burst: Request = serde_json::from_str(r#"{"command":"burst","name":"walk","every":10,"count":6,"crop":[640,360]}"#).unwrap();
+        assert!(matches!(burst, Request::Burst { crop: Some(Crop::Centre([640, 360])), scale: None, .. }), "{burst:?}");
+        let shot: Request = serde_json::from_str(r#"{"command":"shot","name":"door","crop":[310,495,100,170],"scale":3}"#).unwrap();
+        assert_eq!(shot, Request::Shot { name: "door".into(), crop: Some(Crop::Region([310, 495, 100, 170])), scale: NonZeroU32::new(3) });
+        assert!(serde_json::from_str::<Request>(r#"{"command":"shot","name":"door","crop":[1,2,3]}"#).is_err());
+        assert!(serde_json::from_str::<Request>(r#"{"command":"shot","name":"door","scale":0}"#).is_err());
+        let plain = Request::Shot { name: "menu".into(), crop: None, scale: None };
+        assert_eq!(serde_json::to_string(&plain).unwrap(), r#"{"command":"shot","name":"menu"}"#);
+    }
+}

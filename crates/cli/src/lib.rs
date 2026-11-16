@@ -9,18 +9,19 @@
 use std::{
     io::{BufRead, BufReader, Write},
     net::TcpStream,
+    num::NonZeroU32,
     path::{Path, PathBuf},
     process::{Command, Stdio},
     time::{Duration, Instant},
 };
 
-use birdwatch_protocol::{By, MouseButton, Request, Response, Selector, Session, Target, PROTOCOL, SESSION_DIR_VAR, SESSION_FILE};
+use birdwatch_protocol::{By, Crop, MouseButton, Request, Response, Selector, Session, Target, PROTOCOL, SESSION_DIR_VAR, SESSION_FILE};
 use clap::{Parser, Subcommand};
 
 /// The exit code of a command that did what it asked.
 pub const OK: u8 = 0;
-/// The exit code of a command the game refused or that failed, or a command line that did
-/// not parse.
+/// The exit code of a command the game refused or that failed, a command line that did
+/// not parse, or a `diff` that found pixels that differ.
 pub const FAILED: u8 = 2;
 /// The exit code when no game serves the session, or the game went away mid-command, as
 /// when its watchdog ended a hung step.
@@ -36,7 +37,8 @@ struct Cli {
     #[arg(long, global = true, default_value = "target/birdwatch/sessions")]
     sessions: PathBuf,
     /// Print every line as a JSON object on stdout: the game's answer as the protocol's
-    /// schema describes it, and errors as `{"error": ...}`.
+    /// schema describes it, what `diff` found as `{"count": ...}`, and errors as
+    /// `{"error": ...}`.
     #[arg(long, global = true)]
     json: bool,
     #[command(subcommand)]
@@ -75,10 +77,13 @@ enum Commands {
     },
     /// Print every probe's value now.
     Probes,
-    /// Save a shot of the current frame as `NAME.png` in the session folder.
+    /// Save a shot of the current frame as `NAME.png` in the session folder, such as
+    /// `shot door --crop 310,495,100x170 --scale 3` for that region enlarged three times.
     Shot {
         /// The file name.
         name: String,
+        #[command(flatten)]
+        options: ShotArgs,
     },
     /// Click a target: a selector, or a position `X,Y` in pixels of a shot.
     Click {
@@ -146,17 +151,35 @@ enum Commands {
     },
     /// Print the visible UI as a tree of test ids, names, and text, with where each shows.
     Ui,
-    /// Take COUNT shots EVERY frames apart and tile them into NAME.png.
+    /// Take COUNT shots EVERY frames apart and tile them into NAME.png, each cropped and
+    /// enlarged as `shot` does, such as `burst open 5 6 --crop 310,495,100x170 --scale 3`.
     Burst {
         /// The file name.
         name: String,
         /// Frames between shots.
         every: u32,
         /// How many shots, at least one.
-        count: std::num::NonZeroU32,
-        /// Keep only each shot's centre, as `WIDTHxHEIGHT`.
+        count: NonZeroU32,
+        #[command(flatten)]
+        options: ShotArgs,
+    },
+    /// Compare two shots in the session folder, named as `shot` names them, and print how
+    /// many pixels differ and the box around them, such as `diff before after`. Exits 0
+    /// when none differs, and 2 when some do, after writing an image with them marked. It
+    /// needs no running game.
+    Diff {
+        /// The first shot.
+        a: String,
+        /// The second shot.
+        b: String,
+        /// How far each RGBA channel may differ, 0 to 255, and still match, such as
+        /// `--tolerance 2` for a renderer that shifts colours slightly.
+        #[arg(long, default_value_t = 0)]
+        tolerance: u8,
+        /// Where to write the marked image, named as `shot` names files. It is
+        /// `diff-A-B.png` unless named.
         #[arg(long)]
-        crop: Option<String>,
+        out: Option<String>,
     },
     /// Record every frame stepped from now on as NAME, or `record stop` to write it.
     Record {
@@ -177,6 +200,20 @@ enum Commands {
         #[arg(last = true)]
         command: Vec<String>,
     },
+}
+
+/// How `shot` and `burst` frame each shot.
+#[derive(clap::Args)]
+struct ShotArgs {
+    /// Keep only part of the shot, in pixels of a shot as `click X,Y` takes them: a region
+    /// `X,Y,WIDTHxHEIGHT` such as `310,495,100x170`, or the centre `WIDTHxHEIGHT` such as
+    /// `640x360`.
+    #[arg(long)]
+    crop: Option<String>,
+    /// Enlarge what is kept this many times, each pixel a block that many pixels wide and
+    /// tall, such as `--scale 3`, up to 16384 pixels on a side.
+    #[arg(long)]
+    scale: Option<NonZeroU32>,
 }
 
 /// Runs the command line `args`, the program name first, and returns the exit code. It
@@ -227,6 +264,7 @@ fn execute(cli: Cli, p: &mut Printer) -> u8 {
     };
     let request = match cli.command {
         Commands::Start { timeout, command } => return start(&dir, &command, Duration::from_secs(timeout), p),
+        Commands::Diff { a, b, tolerance, out } => return diff(&dir, &a, &b, tolerance, out.as_deref(), p),
         Commands::Run { script, timeout, command } => return run_script(&cli.sessions, &cli.session, &dir, &script, &command, Duration::from_secs(timeout), p),
         Commands::Stop => Request::Stop,
         Commands::Step { frames } => Request::Step { frames },
@@ -239,7 +277,10 @@ fn execute(cli: Cli, p: &mut Printer) -> u8 {
             None => return p.fail(FAILED, &format!("a wait is PROBE=VALUE or a selector, not {condition:?}")),
         },
         Commands::Probes => Request::Probes,
-        Commands::Shot { name } => Request::Shot { name },
+        Commands::Shot { name, options: ShotArgs { crop, scale } } => match crop.as_deref().map(parse_crop).transpose() {
+            Ok(crop) => Request::Shot { name, crop, scale },
+            Err(why) => return p.fail(FAILED, &why),
+        },
         Commands::Click { target } => match parse_target(&target) {
             Ok(target) => Request::Click { target },
             Err(why) => return p.fail(FAILED, &why),
@@ -276,13 +317,10 @@ fn execute(cli: Cli, p: &mut Printer) -> u8 {
             }
         }
         Commands::Ui => Request::Ui,
-        Commands::Burst { name, every, count, crop } => {
-            let crop = match crop.as_deref().map(parse_size).transpose() {
-                Ok(crop) => crop,
-                Err(why) => return p.fail(FAILED, &why),
-            };
-            Request::Burst { name, every, count, crop }
-        }
+        Commands::Burst { name, every, count, options: ShotArgs { crop, scale } } => match crop.as_deref().map(parse_crop).transpose() {
+            Ok(crop) => Request::Burst { name, every, count, crop, scale },
+            Err(why) => return p.fail(FAILED, &why),
+        },
         Commands::Record { name } if name == "stop" => Request::RecordStop,
         Commands::Record { name } => Request::Record { name },
     };
@@ -427,13 +465,70 @@ fn parse_selector(text: &str) -> Result<Selector, String> {
     Ok(Selector { by, within, nth })
 }
 
-/// The size `WIDTHxHEIGHT` names, as `[width, height]`.
-fn parse_size(text: &str) -> Result<[u32; 2], String> {
-    let (width, height) = text.split_once('x').ok_or_else(|| format!("a size is WIDTHxHEIGHT, not {text:?}"))?;
-    match (width.parse(), height.parse()) {
-        (Ok(width), Ok(height)) => Ok([width, height]),
-        _ => Err(format!("a size is WIDTHxHEIGHT in whole pixels, not {text:?}")),
+/// The crop `text` names: a region `X,Y,WIDTHxHEIGHT`, or the centre `WIDTHxHEIGHT`.
+fn parse_crop(text: &str) -> Result<Crop, String> {
+    let wrong = || format!("a crop is X,Y,WIDTHxHEIGHT or WIDTHxHEIGHT in whole pixels, such as 310,495,100x170, not {text:?}");
+    let parts: Vec<&str> = text.split(',').map(str::trim).collect();
+    let (corner, size) = match parts[..] {
+        [size] => (None, size),
+        [x, y, size] => (Some((x.parse::<u32>().map_err(|_| wrong())?, y.parse::<u32>().map_err(|_| wrong())?)), size),
+        _ => return Err(wrong()),
+    };
+    let (width, height) = size.split_once('x').ok_or_else(wrong)?;
+    let (width, height) = (width.parse::<u32>().map_err(|_| wrong())?, height.parse::<u32>().map_err(|_| wrong())?);
+    if width == 0 || height == 0 { return Err(format!("a crop holds at least one pixel, not {text:?}")); }
+    Ok(match corner {
+        Some((x, y)) => Crop::Region([x, y, width, height]),
+        None => Crop::Centre([width, height]),
+    })
+}
+
+/// Where the file `name` is in the session folder `dir`, as a PNG unless `name` has an
+/// extension, as a served game names shots. An absolute `name` stays as it is.
+fn png_path(dir: &Path, name: &str) -> PathBuf {
+    let path = dir.join(name);
+    if path.extension().is_some() { path } else { path.with_extension("png") }
+}
+
+/// Compares the shots `a` and `b` in the session folder `dir`, as `birdwatch diff` does,
+/// and returns [`OK`] when no pixel differs or [`FAILED`] when some do, or when a shot
+/// cannot be read or the two differ in size.
+fn diff(dir: &Path, a: &str, b: &str, tolerance: u8, out: Option<&str>, p: &mut Printer) -> u8 {
+    let read = |name: &str| {
+        let path = png_path(dir, name);
+        birdwatch_diff::image::open(&path).map(|image| image.to_rgba8()).map_err(|e| format!("cannot read {}: {e}", path.display()))
+    };
+    let (before, after) = match (read(a), read(b)) {
+        (Ok(before), Ok(after)) => (before, after),
+        (Err(why), _) | (_, Err(why)) => return p.fail(FAILED, &why),
+    };
+    let found = match birdwatch_diff::compare(&before, &after, tolerance) {
+        Ok(found) => found,
+        Err(why) => return p.fail(FAILED, &format!("{a} and {b}: {why}")),
+    };
+    let Some(bounds) = found.bounds else {
+        if p.json {
+            writeln!(p.out, "{}", serde_json::json!({ "count": 0 })).ok();
+        } else {
+            writeln!(p.out, "no pixels differ").ok();
+        }
+        return OK;
+    };
+    let stem = |name: &str| Path::new(name).file_stem().map_or_else(|| name.to_string(), |stem| stem.to_string_lossy().into_owned());
+    // The default name gets its extension directly: shot names may hold dots, which
+    // `png_path` would take for an extension.
+    let marked = out.map_or_else(|| dir.join(format!("diff-{}-{}.png", stem(a), stem(b))), |out| png_path(dir, out));
+    // Shots given as absolute paths need no session folder, so it may not exist yet.
+    let written = marked.parent().map_or(Ok(()), std::fs::create_dir_all).map_err(|e| e.to_string()).and_then(|()| found.marked.save(&marked).map_err(|e| e.to_string()));
+    if let Err(e) = written { return p.fail(FAILED, &format!("cannot write {}: {e}", marked.display())); }
+    if p.json {
+        let box_ = [bounds.x, bounds.y, bounds.width, bounds.height];
+        writeln!(p.out, "{}", serde_json::json!({ "count": found.count, "bounds": box_, "files": [marked] })).ok();
+    } else {
+        writeln!(p.out, "{} pixels differ in {bounds}", found.count).ok();
+        writeln!(p.out, "file {}", marked.display()).ok();
     }
+    FAILED
 }
 
 /// Starts `command` as the game of the session in `dir`, its output in `app.log` there,
@@ -606,6 +701,48 @@ mod tests {
     fn targets_are_positions_or_selectors() {
         assert_eq!(parse_target("640, 360").unwrap(), Target::Position { x: 640.0, y: 360.0 });
         assert!(matches!(parse_target("id:play").unwrap(), Target::Selector(_)));
-        assert_eq!(parse_size("640x360").unwrap(), [640, 360]);
+    }
+
+    /// Pins the crop text forms of #74: `X,Y,WIDTHxHEIGHT` is a region, `WIDTHxHEIGHT`
+    /// the centre, and a crop with no pixel or a malformed one is refused.
+    #[test]
+    fn crops_parse_from_their_text_form() {
+        assert_eq!(parse_crop("310,495,100x170").unwrap(), Crop::Region([310, 495, 100, 170]));
+        assert_eq!(parse_crop("640x360").unwrap(), Crop::Centre([640, 360]));
+        for wrong in ["310,495", "310,495,100", "1,2,3,4x5", "-1,0,4x4", "0x10", "1,1,4x0", "axb"] {
+            assert!(parse_crop(wrong).is_err(), "{wrong}");
+        }
+    }
+
+    /// Pins the review findings on #74's `diff`: shots with dots in their names still get
+    /// a marked image named after both, and a diff of two absolute paths works with a
+    /// session folder that does not exist yet.
+    #[test]
+    fn diff_marks_dotted_names_into_a_new_session_folder() {
+        let root = std::env::temp_dir().join(format!("birdwatch-diff-unit-{}", std::process::id()));
+        std::fs::remove_dir_all(&root).ok();
+        std::fs::create_dir_all(&root).unwrap();
+        let (a, b) = (root.join("before.v1.png"), root.join("after.png"));
+        birdwatch_diff::RgbaImage::from_pixel(4, 4, birdwatch_diff::image::Rgba([0, 0, 0, 255])).save(&a).unwrap();
+        birdwatch_diff::RgbaImage::from_pixel(4, 4, birdwatch_diff::image::Rgba([9, 0, 0, 255])).save(&b).unwrap();
+        let dir = root.join("sessions").join("default");
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let mut p = Printer { out: &mut out, err: &mut err, json: false };
+        let code = diff(&dir, a.to_str().unwrap(), b.to_str().unwrap(), 0, None, &mut p);
+        let (out, err) = (String::from_utf8(out).unwrap(), String::from_utf8(err).unwrap());
+        assert_eq!(code, FAILED, "{out}{err}");
+        assert!(out.starts_with("16 pixels differ in 0,0,4x4\n"), "{out}{err}");
+        assert!(dir.join("diff-before.v1-after.png").exists(), "{out}{err}");
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// Pins how `diff` names files: as shots are named in the session folder, a name with
+    /// an extension keeping it.
+    #[test]
+    fn diff_names_files_as_shots_are_named() {
+        let dir = Path::new("/s");
+        assert_eq!(png_path(dir, "before"), Path::new("/s/before.png"));
+        assert_eq!(png_path(dir, "before.jpg"), Path::new("/s/before.jpg"));
+        assert_eq!(png_path(dir, "/elsewhere/a.png"), Path::new("/elsewhere/a.png"));
     }
 }

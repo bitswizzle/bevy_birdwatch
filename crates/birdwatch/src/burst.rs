@@ -2,10 +2,9 @@
 
 use std::path::PathBuf;
 
-use bevy::math::UVec2;
 use image::{imageops, Rgba, RgbaImage};
 
-use crate::{error::cannot_write, DriveError, Driver};
+use crate::{error::cannot_write, DriveError, Driver, ShotOptions};
 
 /// The space around and between a sheet's tiles, in pixels.
 const GUTTER: u32 = 8;
@@ -18,24 +17,20 @@ impl Driver {
     /// the burst steps `(count - 1) × every` frames, and saves them tiled as `<name>.png`
     /// in [`Driver::out`], returning its path. A `name` with an extension keeps it. The
     /// tiles run row by row in a grid as near square as fits them, with an 8-pixel gutter
-    /// around and between them. With `crop`, each shot keeps only its centre, that many
-    /// pixels wide and tall, or the whole shot where it is smaller.
+    /// around and between them. `options` crop and enlarge each shot before it is tiled,
+    /// and the gutter stays 8 pixels.
     ///
-    /// Fails as [`Driver::shot`] and [`Driver::step`] do, and when the sheet cannot be
-    /// written. Panics when `count` is zero.
-    pub fn save_burst(&mut self, name: &str, every: u32, count: u32, crop: Option<UVec2>) -> Result<PathBuf, DriveError> {
+    /// Fails as [`Driver::shot`] and [`Driver::step`] do, when a crop does not fit the
+    /// shot, and when the sheet cannot be written. Panics when `count` is zero.
+    pub fn save_burst(&mut self, name: &str, every: u32, count: u32, options: ShotOptions) -> Result<PathBuf, DriveError> {
         assert!(count > 0, "a burst takes at least one shot");
         self.call(
-            || match crop {
-                Some(size) => format!("save_burst({name:?}, {every}, {count}, crop {}x{})", size.x, size.y),
-                None => format!("save_burst({name:?}, {every}, {count})"),
-            },
+            || format!("save_burst({name:?}, {every}, {count}{})", options.describe()),
             |driver| {
                 let mut shots = Vec::new();
                 for index in 0..count {
                     if index > 0 { driver.step_frames(every)?; }
-                    let rgba = crate::shot::rgba(driver.take_shot()?)?;
-                    shots.push(match crop { Some(size) => centre(&rgba, size), None => rgba });
+                    shots.push(options.apply(crate::shot::rgba(driver.take_shot()?)?)?);
                 }
                 let path = driver.png_path(name);
                 tile(&shots).save(&path).map_err(|e| cannot_write(&path, e))?;
@@ -44,12 +39,6 @@ impl Driver {
             },
         )
     }
-}
-
-/// The centre of `shot`, `width` by `height` pixels, or as much of it as there is.
-fn centre(shot: &RgbaImage, size: UVec2) -> RgbaImage {
-    let (width, height) = (size.x.min(shot.width()), size.y.min(shot.height()));
-    imageops::crop_imm(shot, (shot.width() - width) / 2, (shot.height() - height) / 2, width, height).to_image()
 }
 
 /// The columns and rows of a grid as near square as fits `count` cells, wider than tall

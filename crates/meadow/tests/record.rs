@@ -3,7 +3,7 @@
 use std::{fs::File, io::BufReader, path::Path};
 
 use bevy::prelude::*;
-use bevy_birdwatch::{headless, DriveError, Driver, Lockstep, RecordingFormat, Select};
+use bevy_birdwatch::{headless, Crop, DriveError, Driver, Lockstep, RecordingFormat, Select, ShotOptions};
 
 use meadow::Screen;
 
@@ -267,14 +267,15 @@ fn tile(sheet: &image::RgbaImage, columns: u32, (width, height): (u32, u32), ind
 
 /// Pins #30: a burst of six shots ten steps apart tiles into one 3 by 2 sheet with 8-pixel
 /// gutters, its first tile the frame before the burst stepped and its last the frame it
-/// ended on. A cropped burst keeps each shot's centre.
+/// ended on. A centre crop keeps each shot's centre, and #74's region crop enlarged 3
+/// times tiles six 300 by 510 tiles, the first of them that region of the frame before.
 #[test]
 fn a_burst_tiles_its_shots_into_one_sheet() -> Result<(), DriveError> {
     let mut bw = playing()?;
     bw.step_until_drawn(600)?;
     let first = bw.shot()?;
     bw.keyboard().press(KeyCode::KeyD)?;
-    let path = bw.save_burst("walk", 10, 6, None)?;
+    let path = bw.save_burst("walk", 10, 6, ShotOptions::default())?;
     let last = bw.shot()?;
     assert_eq!(path, bw.out().join("walk.png"));
     let sheet = image::open(&path).unwrap().to_rgba8();
@@ -282,8 +283,15 @@ fn a_burst_tiles_its_shots_into_one_sheet() -> Result<(), DriveError> {
     assert!(tile(&sheet, 3, (1280, 720), 0) == *first.data.as_ref().unwrap(), "the first tile is not the frame before the burst");
     assert!(tile(&sheet, 3, (1280, 720), 5) == *last.data.as_ref().unwrap(), "the last tile is not the frame the burst ended on");
     assert!(tile(&sheet, 3, (1280, 720), 0) != tile(&sheet, 3, (1280, 720), 5), "the player walked, so the tiles differ");
-    let cropped = image::open(bw.save_burst("crop", 5, 2, Some(UVec2::new(640, 360)))?).unwrap().to_rgba8();
+    let cropped = image::open(bw.save_burst("crop", 5, 2, ShotOptions::default().crop(Crop::Centre(UVec2::new(640, 360))))?).unwrap().to_rgba8();
     assert_eq!(cropped.dimensions(), (2 * 640 + 3 * 8, 360 + 2 * 8));
+    let before = image::open(bw.save_shot("before-door", ShotOptions::default())?).unwrap().to_rgba8();
+    let door = ShotOptions::default().crop(Crop::region(310, 495, 100, 170)).scale(3);
+    let doors = image::open(bw.save_burst("door", 5, 6, door)?).unwrap().to_rgba8();
+    assert_eq!(doors.dimensions(), (932, 1044), "3 by 2 tiles of 300 by 510 with 8-pixel gutters");
+    let first = tile(&doors, 3, (300, 510), 0);
+    let expected: Vec<u8> = (0..510).flat_map(|y| (0..300).map(move |x| (x, y))).flat_map(|(x, y)| before.get_pixel(310 + x / 3, 495 + y / 3).0).collect();
+    assert!(first == expected, "the first tile is not the region of the frame before, enlarged");
     Ok(())
 }
 

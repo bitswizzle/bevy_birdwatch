@@ -40,6 +40,8 @@ serve = ["dep:birdwatch-protocol"]
 bevy = { workspace = true, features = ["std", "bevy_render", "bevy_log"] }
 # Shots save as PNG through `image`, the version Bevy uses.
 image = { workspace = true }
+# Re-exported as `diff`, so a game's tests compare shots with the command line's comparison.
+birdwatch-diff = { workspace = true }
 # Recordings write animated PNGs through `png` directly, since `image` does not encode
 # animation.
 png = { workspace = true }

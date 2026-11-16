@@ -1,5 +1,7 @@
 use std::time::Duration;
 
+use bevy::math::{URect, UVec2};
+
 use crate::Candidate;
 
 /// Why a driver call could not do what it was asked.
@@ -77,6 +79,19 @@ pub enum DriveError {
     OffScreen {
         /// The selector, as text.
         selector: String,
+    },    /// A crop holds no pixel, or a region crop reaches past the shot.
+    BadCrop {
+        /// The region the crop asked for, in pixels of the shot.
+        region: URect,
+        /// The shot's width and height.
+        shot: UVec2,
+    },
+    /// Enlarging a shot would make it larger than 16384 pixels on a side.
+    ScaleTooLarge {
+        /// The width and height of what was kept of the shot.
+        size: UVec2,
+        /// The scale asked for.
+        scale: u32,
     },
 }
 
@@ -100,6 +115,13 @@ impl std::fmt::Display for DriveError {
             Self::AlreadyRecording => write!(f, "a recording is already running"),
             Self::NotRecording => write!(f, "no recording is running"),
             Self::OffScreen { selector } => write!(f, "{selector} does not show on screen"),
+            Self::BadCrop { region, shot } => {
+                let what = if region.is_empty() { "holds no pixel of" } else { "reaches past" };
+                write!(f, "the crop {},{},{}x{} {what} the {}x{} shot", region.min.x, region.min.y, region.width(), region.height(), shot.x, shot.y)
+            }
+            Self::ScaleTooLarge { size, scale } => {
+                write!(f, "enlarging the {}x{} shot {scale} times would make it larger than {} pixels on a side", size.x, size.y, crate::crop::MAX_SIDE)
+            }
         }
     }
 }

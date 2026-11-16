@@ -1,0 +1,15 @@
+[package]
+name = "birdwatch-diff"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Which pixels differ between two shots, for bevy_birdwatch and the birdwatch command line"
+readme = "README.md"
+keywords = ["bevy", "testing", "image", "diff"]
+categories = ["game-development", "development-tools::testing", "multimedia::images"]
+publish = false
+
+[dependencies]
+image = { workspace = true }

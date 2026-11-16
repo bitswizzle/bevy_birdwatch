@@ -709,6 +709,7 @@ name = "bevy_birdwatch"
 version = "0.1.0"
 dependencies = [
  "bevy",
+ "birdwatch-diff",
  "birdwatch-protocol",
  "image",
  "muxide",
@@ -2042,10 +2043,18 @@ dependencies = [
 name = "birdwatch-cli"
 version = "0.1.0"
 dependencies = [
+ "birdwatch-diff",
  "birdwatch-protocol",
  "clap",
  "libc",
  "serde_json",
+]
+
+[[package]]
+name = "birdwatch-diff"
+version = "0.1.0"
+dependencies = [
+ "image",
 ]
 
 [[package]]

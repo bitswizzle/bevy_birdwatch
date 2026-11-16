@@ -142,6 +142,70 @@ fn the_command_line_plays_a_round() {
     assert_eq!(birdwatch(&sessions, &["stop"]).0, OK);
 }
 
+/// Pins #74's commands: `shot` and `burst` crop a region and enlarge it, a region past
+/// the shot fails, and `diff` finds nothing between two shots of one frame, exiting 0,
+/// and a box and count once the player walked, exiting 2 with a marked image. Its
+/// tolerance reaches the comparison, and shots of two sizes fail with both.
+#[test]
+fn the_command_line_crops_and_compares_shots() {
+    let sessions = sessions("crop");
+    let (code, out) = birdwatch(&sessions, &["start", "--", env!("CARGO_BIN_EXE_meadow")]);
+    assert_eq!(code, OK, "{out}");
+    assert_eq!(birdwatch(&sessions, &["wait", "text:PLAY", "--max", "10"]).0, OK);
+    assert_eq!(birdwatch(&sessions, &["click", "text:PLAY"]).0, OK);
+    assert_eq!(birdwatch(&sessions, &["wait", "screen=Playing", "--max", "10"]).0, OK);
+    birdwatch(&sessions, &["step", "30"]);
+    let folder = sessions.join("default");
+    let open = |name: &str| image::open(folder.join(name)).unwrap().to_rgba8();
+
+    assert_eq!(birdwatch(&sessions, &["shot", "before"]).0, OK);
+    let (code, out) = birdwatch(&sessions, &["shot", "door", "--crop", "310,495,100x170", "--scale", "3"]);
+    assert_eq!(code, OK, "{out}");
+    let (whole, door) = (open("before.png"), open("door.png"));
+    assert_eq!(door.dimensions(), (300, 510));
+    assert!(door.enumerate_pixels().all(|(x, y, pixel)| pixel == whole.get_pixel(310 + x / 3, 495 + y / 3)), "the crop is not the region, every pixel a 3x3 block");
+
+    let (code, out) = birdwatch(&sessions, &["burst", "open", "5", "6", "--crop", "310,495,100x170", "--scale", "3"]);
+    assert_eq!(code, OK, "{out}");
+    assert_eq!(open("open.png").dimensions(), (932, 1044), "six 300x510 tiles, 3 by 2, with 8-pixel gutters");
+
+    let (code, out) = birdwatch(&sessions, &["shot", "edge", "--crop", "1200,0,100x100"]);
+    assert_eq!(code, FAILED, "{out}");
+    assert!(out.contains("the crop 1200,0,100x100 reaches past the 1280x720 shot"), "{out}");
+
+    birdwatch(&sessions, &["shot", "same"]);
+    let (code, out) = birdwatch(&sessions, &["shot", "again"]);
+    assert_eq!(code, OK, "{out}");
+    let (code, out) = birdwatch(&sessions, &["diff", "same", "again"]);
+    assert_eq!((code, out.as_str()), (OK, "no pixels differ\n"));
+    assert!(!folder.join("diff-same-again.png").exists(), "a diff that found nothing wrote an image");
+
+    birdwatch(&sessions, &["key", "D", "--frames", "10"]);
+    birdwatch(&sessions, &["shot", "after"]);
+    let (code, out) = birdwatch(&sessions, &["diff", "same", "after"]);
+    assert_eq!(code, FAILED, "{out}");
+    let marked = folder.join("diff-same-after.png");
+    assert!(out.lines().next().unwrap().contains(" pixels differ in "), "{out}");
+    assert!(out.contains(&format!("file {}", marked.display())) && marked.exists(), "{out}");
+    let (code, out) = birdwatch(&sessions, &["--json", "diff", "same", "after.png", "--out", "walked"]);
+    assert_eq!(code, FAILED, "{out}");
+    let answer: serde_json::Value = serde_json::from_str(out.trim()).unwrap();
+    assert!(answer["count"].as_u64().unwrap() > 0 && answer["bounds"].as_array().unwrap().len() == 4, "{out}");
+    assert_eq!(answer["files"][0], folder.join("walked.png").display().to_string());
+    assert_eq!(birdwatch(&sessions, &["diff", "same", "after", "--tolerance", "255"]).0, OK, "a tolerance of 255 matches every pixel");
+
+    let (code, out) = birdwatch(&sessions, &["diff", "same", "door"]);
+    assert_eq!(code, FAILED, "{out}");
+    assert!(out.contains("1280x720 and 300x510"), "{out}");
+    let (code, out) = birdwatch(&sessions, &["diff", "same", "missing"]);
+    assert_eq!(code, FAILED, "{out}");
+    assert!(out.contains("cannot read ") && out.contains("missing.png"), "{out}");
+
+    assert_eq!(birdwatch(&sessions, &["stop"]).0, OK);
+    // `diff` reads files only, so it works with no game served.
+    assert_eq!(birdwatch(&sessions, &["diff", "same", "again"]).0, OK);
+}
+
 /// Pins scripts (#8): `run SCRIPT -- <game>` starts meadow, runs each line as a command,
 /// echoed as `> LINE`, and stops the game at the end, which leaves its report.
 #[test]

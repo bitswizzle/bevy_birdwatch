@@ -24,6 +24,10 @@ _Avoid_: delta, timestep
 An image of the current frame, taken without advancing the game.
 _Avoid_: capture, screenshot, snapshot
 
+**Diff**:
+The pixels that differ between two shots of one size: how many, the box around them, and an image with them marked.
+_Avoid_: comparison, delta, change
+
 **Recording**:
 The shots of every step between a start and a stop, kept as one animation.
 _Avoid_: video, clip, burst

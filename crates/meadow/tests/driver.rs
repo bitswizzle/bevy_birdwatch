@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use bevy::prelude::*;
-use bevy_birdwatch::{headless, DriveError, Driver};
+use bevy_birdwatch::{diff, headless, Crop, DriveError, Driver, ShotOptions};
 
 mod common;
 
@@ -147,7 +147,7 @@ fn an_app_without_a_renderer_cannot_take_shots() -> Result<(), DriveError> {
 fn saved_shots_land_in_the_test_s_folder() -> Result<(), DriveError> {
     let mut bw = Driver::new(meadow_app())?;
     bw.step(3)?;
-    let path = bw.save_shot("menu")?;
+    let path = bw.save_shot("menu", ShotOptions::default())?;
     assert_eq!(path.file_name().unwrap(), "menu.png");
     let folder = path.parent().unwrap();
     assert_eq!(folder.file_name().unwrap(), "saved_shots_land_in_the_test_s_folder");
@@ -164,10 +164,51 @@ fn saved_shots_land_in_the_test_s_folder() -> Result<(), DriveError> {
     let chosen = std::env::temp_dir().join(format!("birdwatch-out-{}", std::process::id()));
     let mut third = Driver::builder(meadow_app()).out(&chosen).build()?;
     third.step(1)?;
-    assert_eq!(third.save_shot("x")?, chosen.join("x.png"));
+    assert_eq!(third.save_shot("x", ShotOptions::default())?, chosen.join("x.png"));
     // The driver writes its report into the folder when it drops.
     drop(third);
     std::fs::remove_dir_all(&chosen).ok();
+    Ok(())
+}
+
+/// Pins #74: a saved shot cropped to a region and enlarged 3 times holds that region of
+/// the frame, every pixel a 3 by 3 block, and the report lists the options. A region past
+/// the shot fails and names both.
+#[test]
+fn a_saved_shot_crops_a_region_and_enlarges_it() -> Result<(), DriveError> {
+    let mut bw = Driver::new(meadow_app())?;
+    bw.step(3)?;
+    bw.step_until_drawn(600)?;
+    let whole = diff::image::open(bw.save_shot("whole", ShotOptions::default())?).unwrap().to_rgba8();
+    let door = ShotOptions::default().crop(Crop::region(310, 495, 100, 170)).scale(3);
+    let framed = diff::image::open(bw.save_shot("door", door)?).unwrap().to_rgba8();
+    assert_eq!(framed.dimensions(), (300, 510));
+    for (x, y, pixel) in framed.enumerate_pixels() {
+        assert_eq!(pixel, whole.get_pixel(310 + x / 3, 495 + y / 3), "pixel {x},{y} is not its source pixel's block");
+    }
+    let past = bw.save_shot("past", ShotOptions::default().crop(Crop::region(1200, 0, 100, 100))).unwrap_err();
+    assert_eq!(past.to_string(), "the crop 1200,0,100x100 reaches past the 1280x720 shot");
+    let out = bw.out().to_path_buf();
+    drop(bw);
+    let calls = common::report(&out)["calls"].as_array().unwrap().iter().map(|c| c["call"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    assert!(calls.contains(&"save_shot(\"door\", crop 310,495,100x170, scale 3)".to_string()), "{calls:?}");
+    Ok(())
+}
+
+/// Pins #74's comparison as a game's tests use it: two shots of one frame differ nowhere,
+/// and a step that moves the player changes pixels inside one box.
+#[test]
+fn shots_compare_through_the_library() -> Result<(), DriveError> {
+    let mut bw = common::playing()?;
+    bw.step_until_drawn(600)?;
+    let shoot = |bw: &mut Driver, name: &str| diff::image::open(bw.save_shot(name, ShotOptions::default()).unwrap()).unwrap().to_rgba8();
+    let (before, again) = (shoot(&mut bw, "before"), shoot(&mut bw, "again"));
+    assert!(!diff::compare(&before, &again, 0).unwrap().differs(), "two shots of one frame differ");
+    bw.keyboard().hold(KeyCode::KeyD, 10)?;
+    let after = shoot(&mut bw, "after");
+    let found = diff::compare(&before, &after, 0).unwrap();
+    let bounds = found.bounds.expect("the player walked, so pixels differ");
+    assert!(found.count > 0 && u64::from(bounds.width) * u64::from(bounds.height) >= found.count);
     Ok(())
 }
 
@@ -218,7 +259,7 @@ fn dropping_the_driver_writes_its_report() -> Result<(), DriveError> {
     let mut bw = Driver::new(meadow_app())?;
     let out = bw.out().to_path_buf();
     bw.step(3)?;
-    let shot = bw.save_shot("menu")?;
+    let shot = bw.save_shot("menu", ShotOptions::default())?;
     assert!(bw.step_until(2, |_| false).is_err());
     drop(bw);
 
