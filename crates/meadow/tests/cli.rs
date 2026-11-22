@@ -2,53 +2,11 @@
 //! because `birdwatch start` started it (#8),
 //! through the command line's own entry point, as an agent's shell would run it.
 
-use std::{
-    ops::Deref,
-    path::{Path, PathBuf},
-};
+#[path = "common/cli.rs"]
+mod cli;
 
-use birdwatch_cli::{run, FAILED, GONE, OK};
-
-/// Runs `birdwatch` with `args` against sessions in `sessions`, returning the exit code
-/// and what it printed, its errors after its results.
-fn birdwatch(sessions: &Path, args: &[&str]) -> (u8, String) {
-    let (mut out, mut err) = (Vec::new(), Vec::new());
-    let argv = ["birdwatch", "--sessions", sessions.to_str().unwrap()].into_iter().chain(args.iter().copied()).map(String::from);
-    let code = run(argv, &mut out, &mut err);
-    out.extend(err);
-    (code, String::from_utf8(out).unwrap())
-}
-
-/// A sessions folder of this test's own. Dropping it stops any game it still serves and
-/// removes it, so a test that failed midway leaves no game running.
-struct Sessions(PathBuf);
-
-impl Deref for Sessions {
-    type Target = Path;
-
-    fn deref(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl AsRef<Path> for Sessions {
-    fn as_ref(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for Sessions {
-    fn drop(&mut self) {
-        if self.join("default").join("session.json").exists() { birdwatch(self, &["stop"]); }
-        std::fs::remove_dir_all(&self.0).ok();
-    }
-}
-
-fn sessions(name: &str) -> Sessions {
-    let dir = std::env::temp_dir().join(format!("birdwatch-cli-{name}-{}", std::process::id()));
-    std::fs::remove_dir_all(&dir).ok();
-    Sessions(dir)
-}
+use birdwatch_cli::{FAILED, GONE, OK};
+use cli::{birdwatch, sessions};
 
 /// Pins the first commands of #8: start serves meadow in the background, probes reads its
 /// screen, step advances it, shot saves a PNG, a wait that never holds fails with code 2

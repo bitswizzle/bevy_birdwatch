@@ -6,6 +6,8 @@
 use std::time::{Duration, Instant};
 
 use bevy::{
+    camera::visibility::{CascadesVisibleEntities, CubemapVisibleEntities, VisibleMeshEntities},
+    ecs::{change_detection::Tick, component::Mutable},
     prelude::*,
     render::{
         render_resource::{CachedPipelineState, PipelineCache, PollType},
@@ -176,7 +178,68 @@ fn render_again(app: &mut App) {
     // `time_system` empties, so a second render without a main update would panic. The
     // manual time strategy ignores the value, so dropping it changes nothing.
     if let Some(time) = app.world().get_resource::<bevy::time::TimeReceiver>() { let _ = time.0.try_recv(); }
+    let marks = LightMarks::set(app.world_mut());
     app.update_sub_app_by_label(RenderApp);
+    marks.undo(app.world_mut());
+}
+
+/// Lights' lists of the meshes they shadow, marked changed for one render of the
+/// unchanged main world, with the change ticks they had before.
+///
+/// bevy_pbr's `extract_lights` extracts only lights with a changed component, and strips
+/// the lists of shadowed meshes from the render entity of every light it did not extract.
+/// The shadow pass then panics on any directional, point or spot light that casts
+/// shadows (#76). A step changes these lists, through bevy_light's
+/// `check_dir_light_mesh_visibility` and `check_point_light_mesh_visibility`, so marking
+/// them changed lets the render extract the lights as the step's render did.
+///
+/// The marks are undone after the render. Bevy leaves the lists of a point or spot light
+/// unchanged when it casts no shadows or no camera sees it, so a mark that stayed would
+/// reach a game's `Changed` filters on the next step as a change no step made.
+struct LightMarks {
+    /// The tick the marks were made at.
+    at: Tick,
+    cascades: Vec<(Entity, Tick)>,
+    cubemaps: Vec<(Entity, Tick)>,
+    spots: Vec<(Entity, Tick)>,
+}
+
+impl LightMarks {
+    /// Marks every light's lists changed. The last extraction's `SystemState` advanced the
+    /// main world's tick past the one it ran at, so a mark at the current tick is newer.
+    fn set(world: &mut World) -> Self {
+        let marks = Self { at: world.change_tick(), cascades: mark::<CascadesVisibleEntities>(world), cubemaps: mark::<CubemapVisibleEntities>(world), spots: mark::<VisibleMeshEntities>(world) };
+        // A write during the render, such as from a game's own extract function, then
+        // gets a later tick than the marks, so `undo` keeps it as a change of its own.
+        world.increment_change_tick();
+        marks
+    }
+
+    /// Gives every list its change tick from before the marks, unless the render changed
+    /// it since, which would be a change of its own.
+    fn undo(self, world: &mut World) {
+        unmark::<CascadesVisibleEntities>(world, self.at, self.cascades);
+        unmark::<CubemapVisibleEntities>(world, self.at, self.cubemaps);
+        unmark::<VisibleMeshEntities>(world, self.at, self.spots);
+    }
+}
+
+/// Marks every `C` changed, and returns each one's change tick from before.
+fn mark<C: Component<Mutability = Mutable>>(world: &mut World) -> Vec<(Entity, Tick)> {
+    world.query::<(Entity, &mut C)>().iter_mut(world).map(|(entity, mut c)| {
+        let before = c.last_changed();
+        c.set_changed();
+        (entity, before)
+    }).collect()
+}
+
+/// Gives each `C` in `marked` its change tick from before, if its last change is still
+/// the mark made `at`.
+fn unmark<C: Component<Mutability = Mutable>>(world: &mut World, at: Tick, marked: Vec<(Entity, Tick)>) {
+    let mut query = world.query::<&mut C>();
+    for (entity, before) in marked {
+        if let Ok(mut c) = query.get_mut(world, entity) && c.last_changed() == at { c.set_last_changed(before); }
+    }
 }
 
 /// Waits for the readback of the screenshot on `entity`. Readbacks of screenshots the

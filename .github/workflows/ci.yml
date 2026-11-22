@@ -46,7 +46,12 @@ jobs:
       - name: Clippy without default features
         run: cargo clippy -p bevy_birdwatch --no-default-features -- -D warnings
       - name: Test
-        run: cargo test --workspace
+        run: cargo test --workspace --exclude sunlit
+      - name: Test shots of a 3D game
+        # Sunlit enables Bevy's 3D plugins, and one cargo run unifies Bevy's features across
+        # every package it builds. Their pipeline compiles starved Meadow's 2D tests on this
+        # runner, so Sunlit builds and tests in a run of its own.
+        run: cargo test -p sunlit
       - name: Test the protocol's committed schemas
         run: cargo test -p birdwatch-protocol --features schema
       - name: Test AV1 recordings

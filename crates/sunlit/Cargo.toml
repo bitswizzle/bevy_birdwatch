@@ -1,0 +1,23 @@
+[package]
+name = "sunlit"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+description = "A small 3D scene whose sun casts shadows, for shots of 3D games"
+publish = false
+
+[features]
+# Links Bevy dynamically for fast local rebuilds. CI builds without it.
+dev = ["bevy/dynamic_linking"]
+
+# Bevy's `3d` feature adds its 3D plugins to every app's `DefaultPlugins`, and their
+# pipeline compiles starved Meadow's 2D tests on a single-core CI runner. So this scene is
+# a package of its own, and CI tests it in a cargo run of its own, since one run unifies
+# Bevy's features across every package it builds.
+[dependencies]
+bevy = { workspace = true, features = ["3d"] }
+bevy_birdwatch = { workspace = true, features = ["serve"] }
+
+[dev-dependencies]
+birdwatch-cli = { workspace = true }
+image = { workspace = true }
