@@ -24,11 +24,10 @@ jobs:
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
           df -h /
       - name: Install system packages
-        # mold is the linker .cargo/config.toml selects. The rest are Bevy's Linux
-        # dependencies and the lavapipe driver.
+        # Bevy's Linux dependencies and the lavapipe driver.
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends mold pkg-config libudev-dev libasound2-dev libwayland-dev libxkbcommon-dev libx11-dev mesa-vulkan-drivers ffmpeg
+          sudo apt-get install -y --no-install-recommends pkg-config libudev-dev libasound2-dev libwayland-dev libxkbcommon-dev libx11-dev mesa-vulkan-drivers ffmpeg
       - name: Select the lavapipe driver
         # Driven runs need a GPU adapter but no display. Runners have no GPU, so Mesa's
         # lavapipe software Vulkan driver renders. Debian-based packages name its file
@@ -101,11 +100,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install system packages
-        # Build scripts link with mold, as .cargo/config.toml selects, and probe Bevy's
-        # Linux dependencies.
+        # Build scripts probe Bevy's Linux dependencies.
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends mold pkg-config libudev-dev libasound2-dev libwayland-dev libxkbcommon-dev libx11-dev
+          sudo apt-get install -y --no-install-recommends pkg-config libudev-dev libasound2-dev libwayland-dev libxkbcommon-dev libx11-dev
       - uses: dtolnay/rust-toolchain@1.97.1
       - uses: Swatinem/rust-cache@v2
       - name: Check

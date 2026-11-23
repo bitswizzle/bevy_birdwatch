@@ -1,9 +1,0 @@
-# Fast compiles, after Bevy's setup guide: mold links a debug binary in a fraction of the
-# time ld takes. GCC 12.1+ forwards -fuse-ld=mold to ld.mold; other platforms keep their
-# defaults. Dynamic linking of Bevy is the `dev` feature of each binary crate, never on by
-# default, so a release build stays one shippable executable.
-[target.'cfg(all(target_os = "linux", target_env = "gnu"))']
-linker = "gcc"
-# mold spreads each link over every core by default; a test run links several Bevy
-# binaries at once, and 8 threads each keeps the load bounded without slowing one link.
-rustflags = ["-C", "link-arg=-fuse-ld=mold", "-C", "link-arg=-Wl,--threads=8"]

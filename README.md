@@ -72,8 +72,8 @@ fn the_round_starts() -> Result<(), DriveError> {
 `headless` keeps the game's own window size, so shots have the window's resolution.
 
 `meadow` is a small example game that uses every part of the crate, and its tests in
-`crates/meadow/tests` show the API in use. Run it in a window with `cargo run -p meadow`, and its
-tests with `cargo test -p meadow --features dev`. The `dev` feature links Bevy dynamically
+`crates/meadow/tests` show the API in use. Run it in a window with `cargo run -p meadow --features dev`,
+and its tests with `cargo test -p meadow --features dev`. The `dev` feature links Bevy dynamically
 for fast rebuilds. `sunlit` is a small 3D scene whose sun casts shadows, run the same way
 with `-p sunlit`. A machine without a display or GPU needs a
 [software renderer](#run-without-a-display).
@@ -643,10 +643,6 @@ Every crate lives in `crates/`:
 | `crates/cli` | `birdwatch-cli` | The `birdwatch` command line |
 | `crates/meadow` | `meadow` | The example game, whose tests exercise the library |
 | `crates/sunlit` | `sunlit` | A 3D scene whose sun casts shadows, whose tests exercise shots of 3D games |
-
-The repository links with [mold](https://github.com/rui314/mold) on Linux, set in
-`.cargo/config.toml`, because Bevy's debug binaries link slowly otherwise. Install mold,
-or remove that file locally.
 
 The tests run each driven app on the GPU. They also start child processes of the test
 binary to check the logger, a clean exit, and the watchdog.
