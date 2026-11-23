@@ -1,0 +1,24 @@
+$ birdwatch start -- target/debug/sunlit
+serving sessions-after/default at 127.0.0.1:32785, pid 41934
+log sessions-after/default/app.log
+(exit 0)
+$ birdwatch step 2
+frame 2
+(exit 0)
+$ birdwatch shot early
+frame 2
+file sessions-after/default/early.png
+(exit 0)
+$ birdwatch step 120
+frame 122
+(exit 0)
+$ birdwatch shot sunlit
+frame 122
+file sessions-after/default/sunlit.png
+(exit 0)
+$ birdwatch step 1
+frame 123
+(exit 0)
+$ birdwatch stop
+frame 123
+(exit 0)

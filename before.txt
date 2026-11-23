@@ -1,0 +1,24 @@
+$ birdwatch start -- target/debug/sunlit
+serving sessions-before/default at 127.0.0.1:44973, pid 41279
+log sessions-before/default/app.log
+(exit 0)
+$ birdwatch step 2
+frame 2
+(exit 0)
+$ birdwatch shot early
+error: the game went away without answering; see sessions-before/default/app.log
+(exit 3)
+$ birdwatch step 120
+error: the game at 127.0.0.1:44973 is gone: Connection refused (os error 111)
+(exit 3)
+$ birdwatch shot sunlit
+error: the game at 127.0.0.1:44973 is gone: Connection refused (os error 111)
+(exit 3)
+$ birdwatch step 1
+error: the game at 127.0.0.1:44973 is gone: Connection refused (os error 111)
+(exit 3)
+$ birdwatch stop
+error: the game at 127.0.0.1:44973 is gone: Connection refused (os error 111)
+(exit 3)
+thread 'main' (41279) panicked at ~/.cargo/registry/…/bevy_pbr-0.20.0/src/render/light.rs:3093:18:
+Failed to get directional light visible entities: QueryDoesNotMatch(319v0, ArchetypeId(374))
