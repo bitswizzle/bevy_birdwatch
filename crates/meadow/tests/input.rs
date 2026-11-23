@@ -112,7 +112,7 @@ struct MouseLog(Vec<(&'static str, u32)>);
 
 /// Meadow with a system that logs `ButtonInput<MouseButton>` each frame.
 fn logging_mouse() -> Result<Driver, DriveError> {
-    let mut app = meadow::app(headless(DefaultPlugins.build()));
+    let mut app = meadow::app(headless(DefaultPlugins.build(), default()));
     app.init_resource::<MouseLog>().add_systems(Update, |buttons: Res<ButtonInput<MouseButton>>, mut log: ResMut<MouseLog>, mut frame: Local<u32>| {
         *frame += 1;
         for (button, down, up) in [(MouseButton::Left, "left down", "left up"), (MouseButton::Right, "right down", "right up")] {

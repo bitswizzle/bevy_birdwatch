@@ -21,8 +21,12 @@ The game time one step advances, fixed for the whole driven run.
 _Avoid_: delta, timestep
 
 **Shot**:
-An image of the current frame, taken without advancing the game.
+An image of the frame the last step rendered, read back without rendering again or advancing the game.
 _Avoid_: capture, screenshot, snapshot
+
+**Drawn**:
+Said of a frame when every render pipeline the game queued had compiled: none waited for a shader file still loading, and none had a shader that failed to compile. Bevy does not say which pipelines a frame used, so a failed one counts against every frame.
+_Avoid_: complete, settled, ready
 
 **Diff**:
 The pixels that differ between two shots of one size: how many, the box around them, and an image with them marked.

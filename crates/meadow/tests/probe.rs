@@ -23,7 +23,7 @@ fn changes(report: &serde_json::Value) -> Vec<(u64, String, String)> {
 /// frame 0.
 #[test]
 fn probe_changes_are_recorded_on_their_frame() -> Result<(), DriveError> {
-    let mut bw = Driver::new(meadow::app(headless(DefaultPlugins.build())))?;
+    let mut bw = Driver::new(meadow::app(headless(DefaultPlugins.build(), default())))?;
     let out = bw.out().to_path_buf();
     bw.step(2)?;
     bw.click(Select::id("play"))?;
@@ -46,7 +46,7 @@ fn probe_changes_are_recorded_on_their_frame() -> Result<(), DriveError> {
 /// Pins reading a probe now, and the error for a name the app did not register.
 #[test]
 fn a_probe_reads_its_current_value() -> Result<(), DriveError> {
-    let mut bw = Driver::new(meadow::app(headless(DefaultPlugins.build())))?;
+    let mut bw = Driver::new(meadow::app(headless(DefaultPlugins.build(), default())))?;
     bw.step(1)?;
     assert_eq!(bw.probe("screen")?, "Menu");
     bw.world_mut().resource_mut::<NextState<Screen>>().set(Screen::Playing);

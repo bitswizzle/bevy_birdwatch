@@ -91,7 +91,8 @@ pub(crate) struct Recording {
 pub(crate) struct Frames {
     path: PathBuf,
     /// The frame size, set by the first frame. The offscreen image keeps the size the
-    /// window had at startup, so every frame has it.
+    /// window had at startup, and a frame of another size, from an output attachment the
+    /// game put in place, fails its step.
     size: Option<(u32, u32)>,
     count: u32,
     /// The sound the run played meanwhile, interleaved stereo at 48 kHz, when it plays
@@ -111,9 +112,9 @@ impl Drop for Frames {
 impl Driver {
     /// Starts recording as `name`: every step from now until [`Driver::stop_recording`]
     /// keeps a shot of the frame it rendered, and each step can then also fail as
-    /// [`Driver::shot`] does. A frame that rendered while a render pipeline it needed was
-    /// compiling is shot again once the pipeline is ready. Frames that render before the
-    /// game's shaders have loaded show what the game shows then, often nothing.
+    /// [`Driver::shot`] does. Each frame is kept as it drew, so a frame that lacked a
+    /// shader still loading, in practice the first step's, shows what the game showed
+    /// then.
     ///
     /// Fails while a recording runs, on an app without Bevy's renderer or not built with
     /// [`crate::headless`], and when the scratch file cannot be created in
@@ -152,10 +153,9 @@ impl Driver {
         })
     }
 
-    /// Keeps the frame a recording step rendered, from the shot `requested` before it.
-    pub(crate) fn keep_frame(&mut self, requested: Entity) -> Result<(), DriveError> {
-        let mut frame = shot::receive(&mut self.app, requested)?;
-        if shot::frame_incomplete(&self.app) { frame = shot::retake(&mut self.app)?; }
+    /// Keeps the frame a recording step rendered, as it drew.
+    pub(crate) fn keep_frame(&mut self) -> Result<(), DriveError> {
+        let frame = shot::read_back(&self.app)?;
         let Some(recording) = self.recording.as_mut() else { return Ok(()) };
         // The step's sound comes with its frame, so the two stay in step.
         #[cfg(feature = "audio")]
@@ -179,7 +179,10 @@ impl Driver {
 impl Recording {
     fn push(&mut self, frame: &Image) -> Result<(), DriveError> {
         let size = (frame.width(), frame.height());
-        assert_eq!(*self.frames.size.get_or_insert(size), size, "the offscreen image changed size during recording {:?}", self.name);
+        let first = *self.frames.size.get_or_insert(size);
+        if first != size {
+            return Err(DriveError::Io(format!("a frame of recording {:?} is {}x{}, and its first was {}x{}; a recording keeps one size, and the game's output attachment changed it", self.name, size.0, size.1, first.0, first.1)));
+        }
         // The offscreen image is RGBA8, so its bytes go out as they are. Anything else
         // converts.
         let converted;

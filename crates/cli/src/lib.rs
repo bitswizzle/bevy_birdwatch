@@ -65,11 +65,12 @@ enum Commands {
         /// How many frames.
         frames: u32,
     },
-    /// Step until a probe reads a value, given as `PROBE=VALUE`, or until a selector
-    /// matches, such as a button a click needs.
+    /// Step until a probe reads a value, given as `PROBE=VALUE`, until a selector matches,
+    /// such as a button a click needs, or with `drawn` until the last frame drew with
+    /// every render pipeline it needed.
     Wait {
-        /// The probe and the value to wait for, such as `screen=Menu`, or a selector, such
-        /// as `text:PLAY`.
+        /// The probe and the value to wait for, such as `screen=Menu`, a selector, such as
+        /// `text:PLAY`, or `drawn`.
         condition: String,
         /// How many frames to step before failing.
         #[arg(long, default_value_t = 600)]
@@ -268,13 +269,14 @@ fn execute(cli: Cli, p: &mut Printer) -> u8 {
         Commands::Run { script, timeout, command } => return run_script(&cli.sessions, &cli.session, &dir, &script, &command, Duration::from_secs(timeout), p),
         Commands::Stop => Request::Stop,
         Commands::Step { frames } => Request::Step { frames },
+        Commands::Wait { condition, max } if condition == "drawn" => Request::WaitDrawn { max_frames: max },
         Commands::Wait { condition, max } if SELECTOR_KINDS.iter().any(|kind| condition.starts_with(kind)) => match parse_selector(&condition) {
             Ok(target) => Request::WaitFor { target, max_frames: max },
             Err(why) => return p.fail(FAILED, &why),
         },
         Commands::Wait { condition, max } => match condition.split_once('=') {
             Some((probe, value)) => Request::Wait { probe: probe.to_string(), value: value.to_string(), max_frames: max },
-            None => return p.fail(FAILED, &format!("a wait is PROBE=VALUE or a selector, not {condition:?}")),
+            None => return p.fail(FAILED, &format!("a wait is PROBE=VALUE, a selector, or drawn, not {condition:?}")),
         },
         Commands::Probes => Request::Probes,
         Commands::Shot { name, options: ShotArgs { crop, scale } } => match crop.as_deref().map(parse_crop).transpose() {

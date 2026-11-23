@@ -2,7 +2,9 @@
 //! game's own types, and take shots of what it shows.
 //!
 //! A game builds its app from a plugin group, and a test passes it
-//! [`headless`]`(DefaultPlugins.build())` before handing the app to [`Driver::new`].
+//! [`headless`]`(DefaultPlugins.build(), default())` before handing the app to
+//! [`Driver::new`]. The second argument is the game's `RenderPlugin`, and `default()` for a
+//! game that sets none.
 
 #![warn(missing_docs)]
 // Marks each item docs.rs shows with the cargo feature it needs.

@@ -79,6 +79,26 @@
       ]
     },
     {
+      "description": "Step until the last frame drew with every render pipeline it needed, at most\n`max_frames` frames, as `Driver::step_until_drawn` does. A frame lacks one while a\nshader file it needs has not loaded yet, and after a shader the game queued a\npipeline for failed to compile. The\nresponse's `steps` says how many it took, 0 when the last frame already had them.",
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
+          "const": "wait_drawn"
+        },
+        "max_frames": {
+          "description": "How many frames to step before failing.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "command",
+        "max_frames"
+      ]
+    },
+    {
       "description": "Read every probe now, into the response's `probes`.",
       "type": "object",
       "properties": {

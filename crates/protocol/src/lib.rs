@@ -46,6 +46,15 @@ pub enum Request {
         /// How many frames to step before failing.
         max_frames: u32,
     },
+    /// Step until the last frame drew with every render pipeline it needed, at most
+    /// `max_frames` frames, as `Driver::step_until_drawn` does. A frame lacks one while a
+    /// shader file it needs has not loaded yet, and after a shader the game queued a
+    /// pipeline for failed to compile. The
+    /// response's `steps` says how many it took, 0 when the last frame already had them.
+    WaitDrawn {
+        /// How many frames to step before failing.
+        max_frames: u32,
+    },
     /// Read every probe now, into the response's `probes`.
     Probes,
     /// Save a shot of the current frame as `<name>.png` in the session's folder, or at
@@ -316,7 +325,7 @@ pub struct Session {
 /// its own before it sends anything but [`Request::Stop`], so a command line and a game
 /// built against different releases fail with a clear error rather than a parse error.
 /// It changes with every change to the messages a released client or game could not read.
-pub const PROTOCOL: u32 = 2;
+pub const PROTOCOL: u32 = 3;
 
 /// The environment variable through which a client tells the game it starts which folder
 /// is its session's. Without it, a game serves the `default` session.

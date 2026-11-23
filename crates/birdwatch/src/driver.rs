@@ -234,30 +234,37 @@ impl Driver {
     /// and returns how many steps that took, 0 when all were. A [`Driver::shot`] of that
     /// frame then shows everything it draws. Step once after spawning what the shot should
     /// show: a frame that has not rendered it yet needs no pipeline for it.
+    ///
+    /// Bevy does not say which pipelines a frame used, so every pipeline the game queued
+    /// counts: one whose shader failed to compile keeps every later frame from counting as
+    /// drawn, whether the frame uses it or not, and Bevy's log names the failure.
     /// Fails after `max_frames` steps, on an app without Bevy's renderer or one not built
     /// with [`crate::headless`], and when a step fails as [`Driver::step`] can.
     pub fn step_until_drawn(&mut self, max_frames: u32) -> Result<u32, DriveError> {
-        // Bevy loads shaders in wall time and takes them in only as the game steps, so a
-        // shot cannot wait for them. On Metal the clear colour lands before the sprite
-        // shaders do, so checking for any drawn pixel passed on a frame that held only the
-        // background. Compiling pipelines count too: on CI's software renderer, compiles
-        // stalled until the game stepped, past what a shot waits, so two shots of one
-        // frame differed.
+        // Bevy loads shaders in wall time and takes them in only as the game steps, so the
+        // frame that first needs a shader may lack it. On Metal the clear colour lands
+        // before the sprite shaders do, so checking for any drawn pixel passed on a frame
+        // that held only the background.
         self.call(
             || format!("step_until_drawn({max_frames})"),
             |driver| {
                 crate::shot::check_renderer(&driver.app)?;
-                step_until(driver, max_frames, |driver| !crate::shot::frame_incomplete(&driver.app), |driver| driver.step_frames(1))
+                // Before the first step nothing has drawn, and nothing has asked for a pipeline.
+                step_until(driver, max_frames, |driver| driver.frame > 0 && !crate::shot::frame_incomplete(&driver.app), |driver| driver.step_frames(1))
             },
         )
     }
 
-    /// An image of the frame the last step rendered, taken without advancing the game. It
-    /// waits until the render pipelines the frame needs have compiled, so it shows what a
-    /// step that started with them ready would have drawn. Pipelines that still wait for
-    /// shaders draw nothing until a later step, so a shot early in a run calls
-    /// [`Driver::step_until_drawn`] first. Fails on an app without Bevy's renderer, or one
-    /// not built with [`crate::headless`].
+    /// An image of the frame the last step rendered, read back without rendering again or
+    /// advancing the game, so a shot changes nothing the game sees. A step draws with
+    /// every render pipeline its frame needs once their shaders have loaded. The frame
+    /// that first needs a shader whose file was still loading lacks it, in practice the
+    /// first step's, and its shot logs a warning: [`Driver::step_until_drawn`] steps past
+    /// such frames. Changes made through [`Driver::world_mut`] since the last step show
+    /// only after the next one.
+    ///
+    /// Fails before the first step, since nothing has rendered yet, on an app without
+    /// Bevy's renderer, or one not built with [`crate::headless`].
     pub fn shot(&mut self) -> Result<Image, DriveError> {
         self.call(|| "shot()".into(), |driver| driver.take_shot())
     }
@@ -306,10 +313,10 @@ impl Driver {
         let _ = self.write_shot(&path, ShotOptions::default());
     }
 
-    /// A shot, watched like a step, since it renders.
+    /// A shot, watched like a step, since it waits on the GPU.
     pub(crate) fn take_shot(&mut self) -> Result<Image, DriveError> {
-        let app = &mut self.app;
-        self.watchdog.watch(|| crate::shot::take(app))
+        let (app, rendered) = (&self.app, self.frame > 0);
+        self.watchdog.watch(|| crate::shot::take(app, rendered))
     }
 
     /// The name set with [`DriverBuilder::name`], if any.
@@ -393,22 +400,17 @@ impl Driver {
     pub(crate) fn step_frame(&mut self) -> Result<(), DriveError> {
         if let Some(pace) = &mut self.pace { pace.start_step(); }
         let started = Instant::now();
-        // A recording asks for its shot before the update, so the frame it keeps is
-        // the one this step renders.
-        let requested = if self.recording.is_some() { Some(crate::shot::request(&mut self.app)?) } else { None };
         let app = &mut self.app;
         self.watchdog.watch(|| app.update());
         self.frame += 1;
-        // Keeping the frame waits for its readback from the GPU, which can hang like a
-        // step, so the watchdog covers it.
+        // Keeping the frame waits on the GPU, which can hang like a step, so the watchdog
+        // covers it.
         // A frame that cannot be kept fails the step only after the rest of it, so the
         // report, the probes, and an exit the game asked for still count this frame.
-        let kept = match requested {
-            Some(requested) => {
-                let _watched = self.watchdog.guard();
-                self.keep_frame(requested)
-            }
-            None => Ok(()),
+        let kept = {
+            let _watched = self.watchdog.guard();
+            crate::shot::note_lacking_shaders(&mut self.app);
+            if self.recording.is_some() { self.keep_frame() } else { Ok(()) }
         };
         {
             let mut report = self.report();

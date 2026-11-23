@@ -5,7 +5,7 @@ use bevy::prelude::*;
 
 fn main() -> AppExit {
     if bevy_birdwatch::serving() {
-        bevy_birdwatch::serve(sunlit::app(bevy_birdwatch::headless(DefaultPlugins.build()), true));
+        bevy_birdwatch::serve(sunlit::app(bevy_birdwatch::headless(DefaultPlugins.build(), default()), true));
     }
     sunlit::app(DefaultPlugins.build(), true).run()
 }

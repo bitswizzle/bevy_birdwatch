@@ -7,6 +7,7 @@ use bevy::{
     render::{
         render_resource::{TextureFormat, TextureUsages},
         view::screenshot::Screenshot,
+        RenderPlugin,
     },
     window::{PrimaryWindow, WindowRef},
 };
@@ -15,7 +16,14 @@ use bevy::{
 static LOGGER_CLAIMED: AtomicBool = AtomicBool::new(false);
 
 /// Prepares a game's default plugins for a driven run, and returns them for the game to
-/// build its app with.
+/// build its app with. `render` is the game's `RenderPlugin`, or `RenderPlugin::default()`
+/// for a game that sets none, and takes the place of any `RenderPlugin` in `plugins`.
+///
+/// The run compiles render pipelines synchronously, as `render` with
+/// `synchronous_pipeline_compilation` set, so a step draws with every pipeline its frame
+/// needs once their shaders have loaded, and a shot reads back a complete frame. The game
+/// passes its `RenderPlugin` here because a plugin group cannot be read: setting one in
+/// `plugins` would drop the game's own settings, such as its wgpu backends.
 ///
 /// The run gets no OS window, no pipelined rendering, no gamepads plugged into the machine
 /// (with the `gilrs` feature), and no audio device (with the `audio` feature): sounds play
@@ -29,8 +37,12 @@ static LOGGER_CLAIMED: AtomicBool = AtomicBool::new(false);
 ///
 /// Only the first driven app in a process keeps its `LogPlugin`, since the global logger
 /// can be set once. Later apps log through it.
-pub fn headless(plugins: PluginGroupBuilder) -> PluginGroupBuilder {
+pub fn headless(plugins: PluginGroupBuilder, render: RenderPlugin) -> PluginGroupBuilder {
     let mut plugins = plugins;
+    // Bevy draws each frame without the pipelines still compiling on its task pool, and a
+    // driven step takes milliseconds, so frames drawn asynchronously lacked pipelines for
+    // about 90 steps of a 3D scene (#80).
+    if plugins.contains::<RenderPlugin>() { plugins = plugins.set(RenderPlugin { synchronous_pipeline_compilation: true, ..render }); }
     #[cfg(feature = "winit")]
     { plugins = without::<bevy::winit::WinitPlugin>(plugins); }
     // Pipelined rendering draws frame N while frame N + 1 updates, so a shot taken after
@@ -77,13 +89,17 @@ impl Plugin for OffscreenPlugin {
         // `DefaultPlugins`, gets no offscreen image, and has no camera to redirect.
         let windowed = resource_exists::<OffscreenTarget>;
         app.add_systems(PostUpdate, retarget_cameras.run_if(windowed).before(bevy::camera::CameraUpdateSystems))
-            .add_observer(redirect_screenshot);
+            .add_observer(redirect_screenshot)
+            .add_systems(PreUpdate, crate::shot::await_shaders.after(bevy::asset::handle_internal_asset_events).before(bevy::asset::AssetTrackingSystems));
+        if let Some(render) = app.get_sub_app_mut(bevy::render::RenderApp) {
+            render.add_systems(bevy::render::Render, crate::shot::run_pipeline_queue_again.in_set(bevy::render::RenderSystems::Render).before(bevy::render::renderer::render_system));
+        }
         #[cfg(feature = "ui")]
         app.add_systems(PostUpdate, mark_ui_camera.run_if(windowed).after(retarget_cameras).before(bevy::camera::CameraUpdateSystems));
     }
 
-    /// Creates the image once every plugin is built, before the first step, so a driver
-    /// can shoot or record from frame 0. `WindowPlugin` spawns the primary window while it
+    /// Creates the image once every plugin is built, before the first step, so the first
+    /// step's cameras draw into it. `WindowPlugin` spawns the primary window while it
     /// builds, so the window's size is known here.
     fn finish(&self, app: &mut App) {
         let world = app.world_mut();

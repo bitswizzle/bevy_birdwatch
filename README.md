@@ -36,7 +36,8 @@ A game that serves itself to the [command line](#command-line) calls birdwatch f
 ## Quick start
 
 A driven run needs different default plugins: no OS window, no pipelined rendering, no
-audio device, and cameras that draw into an offscreen image instead of the window. Build
+audio device, render pipelines that compile before the frame that needs them draws, and
+cameras that draw into an offscreen image instead of the window. Build
 the game's app from a plugin group, so a test can hand it changed plugins:
 
 ```rust
@@ -53,7 +54,11 @@ fn main() -> AppExit {
 }
 ```
 
-A test passes `headless(DefaultPlugins.build())` and drives the result:
+A test passes `headless(DefaultPlugins.build(), default())` and drives the result. The
+second argument is the game's `RenderPlugin`, `RenderPlugin::default()` for a game that
+sets none. `headless` puts it in place with synchronous pipeline compilation turned on.
+A plugin group cannot be read, so a `RenderPlugin` set in the group would lose the game's
+own settings, such as its wgpu backends:
 
 ```rust
 use bevy::prelude::*;
@@ -61,7 +66,7 @@ use bevy_birdwatch::{headless, DriveError, Driver, ShotOptions};
 
 #[test]
 fn the_round_starts() -> Result<(), DriveError> {
-    let mut bw = Driver::new(my_game::app(headless(DefaultPlugins.build())))?;
+    let mut bw = Driver::new(my_game::app(headless(DefaultPlugins.build(), default())))?;
     bw.world_mut().resource_mut::<NextState<Screen>>().set(Screen::Playing);
     bw.step_until(60, |world| *world.resource::<State<Screen>>().get() == Screen::Playing)?;
     bw.save_shot("round", ShotOptions::default())?;
@@ -99,17 +104,31 @@ to exit.
 ### Take shots
 
 `shot()` returns an image of the frame the last step rendered, and
-`save_shot(name, options)` writes it as a PNG. A shot does not advance the game. It waits for render pipelines that
-are still compiling, so it shows everything the frame draws. Shaders that have not loaded
-yet arrive only with a later step, so a shot early in a run, or just after something new
-first appears, may miss what they draw. `step_until_drawn(max_frames)` steps until the last
-frame had every render pipeline it needed:
+`save_shot(name, options)` writes it as a PNG. A shot reads that frame back from the
+offscreen image. It does not render again or advance the game, so the game sees nothing
+of it, and changes made through `world_mut()` show only after the next step. A shot before
+the first step fails, since nothing has rendered yet.
+
+A step draws with every render pipeline its frame needs: driven runs compile pipelines
+synchronously, and a step waits for the shader files the frame before it lacked. A frame
+lacks a pipeline when its shader file had not loaded yet, or when the shader failed to
+compile. Bevy does not say which pipelines a frame used, so a shader that failed counts
+against every later frame, and Bevy's log says why it failed. Bevy's own shaders load
+during the first step, so the first frame lacks most of them, and from the second frame on
+the game's shaders are there too, since Bevy starts loading a material's shader when the
+app is built. A shot of a frame that lacked a pipeline logs a warning.
+`step_until_drawn(max_frames)` steps until the last frame had every pipeline it needed:
 
 ```rust
-bw.step(1)?; // render what was just spawned
-bw.step_until_drawn(600)?;
+let mut bw = Driver::new(my_game::app(headless(DefaultPlugins.build(), default())))?;
+bw.step_until_drawn(600)?; // two steps: Bevy's shaders arrive during the first
 let shot = bw.shot()?;
 ```
+
+A game that loads a shader file while it runs, rather than when it is built, can draw a
+frame without it. Loading it with the game, or holding back what uses it until
+`AssetServer::is_loaded_with_dependencies` says so, keeps it out of every frame, as it
+keeps the pop-in out of a windowed run.
 
 `save_burst(name, every, count, options)` takes `count` shots `every` steps apart and
 tiles them into one PNG, so you can read an animation at a glance.
@@ -257,9 +276,8 @@ let files = bw.stop_recording()?;   // walk.png, and walk.mp4 with the `av1` fea
 
 Between the start and the stop, every step keeps a shot of the frame it rendered. A
 recording therefore has one frame per step and plays at the rate the frame time gives, 60
-frames a second by default. When a frame rendered while one of its render pipelines was
-still compiling, the driver shoots that frame again once the pipelines are ready. Frames
-stream to a scratch file, so long recordings do not grow memory. A driver that drops
+frames a second by default. Each frame is kept as it drew, so a recording that starts
+with the run shows a first frame without Bevy's shaders. Frames stream to a scratch file, so long recordings do not grow memory. A driver that drops
 mid-recording still writes the recording.
 
 Recordings are for people reviewing a run. An agent cannot watch a video, so single shots
@@ -491,7 +509,7 @@ when `birdwatch start` started the process, so the game needs no flag of its own
 
 ```rust
 if bevy_birdwatch::serving() {
-    bevy_birdwatch::serve(my_game::app(headless(DefaultPlugins.build())));
+    bevy_birdwatch::serve(my_game::app(headless(DefaultPlugins.build(), default())));
 }
 ```
 
@@ -502,6 +520,7 @@ Install the command line from a checkout of this repository with
 birdwatch start -- cargo run -p my_game   # returns once the game serves
 birdwatch probes                          # every probe's value
 birdwatch wait screen=Menu                # steps until a probe reads a value
+birdwatch wait drawn                      # steps until a frame drew with every pipeline
 birdwatch step 30
 birdwatch shot menu                       # prints the PNG's path
 birdwatch stop                            # the game writes its report

@@ -125,7 +125,7 @@ fn lockstep_waits_on_all_drivers() -> Result<(), DriveError> {
 fn a_lockstep_mixes_rendered_and_render_less_drivers() -> Result<(), DriveError> {
     let address = free_udp_address()?;
     let order = RunOrder::default();
-    let meadow = || Driver::new(meadow::app(headless(DefaultPlugins.build())));
+    let meadow = || Driver::new(meadow::app(headless(DefaultPlugins.build(), default())));
     let mut game = Lockstep::new([server(address, order)?, meadow()?, meadow()?]);
     game.driver(2).world_mut().resource_mut::<NextState<meadow::Screen>>().set(meadow::Screen::Playing);
     game.step(3)?;
@@ -179,7 +179,7 @@ fn a_lent_driver_steps_every_driver_in_order() -> Result<(), DriveError> {
 fn a_click_on_one_driver_steps_the_lockstep() -> Result<(), DriveError> {
     let address = free_udp_address()?;
     let order = RunOrder::default();
-    let meadow = || Driver::new(meadow::app(headless(DefaultPlugins.build())));
+    let meadow = || Driver::new(meadow::app(headless(DefaultPlugins.build(), default())));
     let mut game = Lockstep::new([server(address, order)?, meadow()?, meadow()?]);
     game.step(2)?;
     game.driver(1).click(Select::id("play"))?;
@@ -425,7 +425,7 @@ struct PanicNow;
 #[test]
 fn a_panic_in_a_lent_driver_keeps_every_driver() -> Result<(), DriveError> {
     let game = || {
-        let mut app = meadow::app(headless(DefaultPlugins.build()));
+        let mut app = meadow::app(headless(DefaultPlugins.build(), default()));
         app.add_systems(Update, |now: Option<Res<PanicNow>>| assert!(now.is_none(), "the game panicked on purpose"));
         Driver::new(app)
     };

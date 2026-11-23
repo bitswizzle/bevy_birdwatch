@@ -164,6 +164,32 @@ fn the_command_line_crops_and_compares_shots() {
     assert_eq!(birdwatch(&sessions, &["diff", "same", "again"]).0, OK);
 }
 
+/// Pins #80 on a served game: `wait drawn` steps until a frame drew with every render
+/// pipeline it needed, the second, since Bevy's own shaders reach the renderer only after
+/// the first. A shot of the round then shows the pond, which the game's own shader file
+/// draws.
+#[test]
+fn the_command_line_waits_until_drawn_and_shoots_the_pond() {
+    let sessions = sessions("drawn");
+    let (code, out) = birdwatch(&sessions, &["start", "--", env!("CARGO_BIN_EXE_meadow")]);
+    assert_eq!(code, OK, "{out}");
+    let (code, out) = birdwatch(&sessions, &["wait", "drawn", "--max", "10"]);
+    assert_eq!((code, out.lines().next()), (OK, Some("frame 2")), "{out}");
+    assert_eq!(birdwatch(&sessions, &["wait", "text:PLAY", "--max", "10"]).0, OK);
+    assert_eq!(birdwatch(&sessions, &["click", "text:PLAY"]).0, OK);
+    assert_eq!(birdwatch(&sessions, &["wait", "screen=Playing", "--max", "10"]).0, OK);
+    let (code, out) = birdwatch(&sessions, &["shot", "pond"]);
+    assert_eq!(code, OK, "{out}");
+    let shot = image::open(sessions.join("default").join("pond.png")).unwrap().to_rgba8();
+    // A 1280 by 720 window centred on the meadow: world (x, y) shows at (640 + x, 360 - y).
+    let centre = meadow::POND.center();
+    let [r, g, b, _] = shot.get_pixel((640.0 + centre.x) as u32, (360.0 - centre.y) as u32).0;
+    let pond = meadow::POND_COLOR.to_srgba();
+    let near = |c: u8, s: f32| (c as f32 - s * 255.0).abs() <= 2.0;
+    assert!(near(r, pond.red) && near(g, pond.green) && near(b, pond.blue), "the pond is missing: {r}, {g}, {b}");
+    assert_eq!(birdwatch(&sessions, &["stop"]).0, OK);
+}
+
 /// Pins scripts (#8): `run SCRIPT -- <game>` starts meadow, runs each line as a command,
 /// echoed as `> LINE`, and stops the game at the end, which leaves its report.
 #[test]

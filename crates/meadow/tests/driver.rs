@@ -8,7 +8,7 @@ use bevy_birdwatch::{diff, headless, Crop, DriveError, Driver, ShotOptions};
 mod common;
 
 fn meadow_app() -> App {
-    meadow::app(headless(DefaultPlugins.build()))
+    meadow::app(headless(DefaultPlugins.build(), default()))
 }
 
 fn game_time(bw: &Driver) -> Duration {
@@ -66,6 +66,8 @@ struct GameScreenshot(Option<Image>);
 /// Pins exact shots: a shot taken after a step equals the frame that step rendered, as
 /// the game's own screenshot of the primary window saw it, and taking it does not step.
 /// The game's screenshot also shows that primary-window screenshots reach the game.
+/// Before #80 a shot rendered the frame again once its pipelines had compiled, so it
+/// differed from an incomplete frame the game had shot.
 #[test]
 fn a_shot_shows_the_frame_the_last_step_rendered() -> Result<(), DriveError> {
     use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
@@ -73,22 +75,107 @@ fn a_shot_shows_the_frame_the_last_step_rendered() -> Result<(), DriveError> {
     bw.world_mut().resource_mut::<NextState<meadow::Screen>>().set(meadow::Screen::Playing);
     bw.world_mut().init_resource::<GameScreenshot>();
     bw.step(20)?;
-    // A frame rendered while a pipeline it needs still compiles is incomplete, and the
-    // driver's shot, which waits for them, would differ from it. Under parallel tests the
-    // final blit compiled after frame 21 in about one run in six. This shot settles them.
-    bw.shot()?;
     bw.world_mut().spawn(Screenshot::primary_window()).observe(|captured: On<ScreenshotCaptured>, mut shot: ResMut<GameScreenshot>| shot.0 = Some(captured.image.clone()));
     bw.step(1)?;
     let frame = bw.frame();
     let shot = bw.shot()?;
     assert_eq!(bw.frame(), frame, "a shot must not step");
-    // The game's readback may come back after the driver's, and then reaches the game on
-    // the next step, still holding the frame it was taken of.
+    // The game's readback reaches it through Bevy on a later step, still holding the
+    // frame it was taken of.
     bw.step_until(5, |world| world.resource::<GameScreenshot>().0.is_some())?;
     let game = bw.world_mut().resource_mut::<GameScreenshot>().0.take().unwrap();
     let (game, shot) = (game.data.unwrap(), shot.data.unwrap());
     let differing = game.chunks(4).zip(shot.chunks(4)).filter(|(a, b)| a != b).count();
     assert_eq!(differing, 0, "{differing} pixels differ; game shot has {} zero bytes, driver shot {}", game.iter().filter(|b| **b == 0).count(), shot.iter().filter(|b| **b == 0).count());
+    Ok(())
+}
+
+/// Pins #80's review: a frame the game takes a screenshot of draws into a texture Bevy
+/// puts in place of the offscreen image, and Bevy copies it back only once its screenshot
+/// shader is ready. Until then a shot that read the offscreen image showed the frame
+/// before. The test takes that shader away, so the copy never happens, and the shot of
+/// the frame the player moved in equals the game's screenshot of it, not the frame before.
+#[test]
+fn a_shot_of_a_frame_the_game_screenshot_shows_that_frame() -> Result<(), DriveError> {
+    use bevy::{render::view::screenshot::{Screenshot, ScreenshotCaptured}, shader::Shader};
+    let mut bw = Driver::new(meadow_app())?;
+    bw.world_mut().init_resource::<GameScreenshot>();
+    bw.step_until_drawn(10)?;
+    let blit = bw.world().resource::<AssetServer>().get_path_id("embedded://bevy_render/view/window/screenshot.wesl").expect("Bevy loads its screenshot shader");
+    bw.world_mut().resource_mut::<Assets<Shader>>().remove(blit.typed::<Shader>());
+    bw.world_mut().resource_mut::<NextState<meadow::Screen>>().set(meadow::Screen::Playing);
+    bw.step(2)?;
+    // The player moves in the screenshot's frame, so it differs from the frame before.
+    let mut players = bw.world_mut().query_filtered::<&mut Transform, With<meadow::Player>>();
+    players.single_mut(bw.world_mut()).unwrap().translation.x += 100.0;
+    bw.world_mut().spawn(Screenshot::primary_window()).observe(|captured: On<ScreenshotCaptured>, mut shot: ResMut<GameScreenshot>| shot.0 = Some(captured.image.clone()));
+    bw.step(1)?;
+    let shot = bw.shot()?;
+    bw.step_until(600, |world| {
+        let arrived = world.resource::<GameScreenshot>().0.is_some();
+        if !arrived { std::thread::sleep(Duration::from_millis(10)); }
+        arrived
+    })?;
+    let game = bw.world_mut().resource_mut::<GameScreenshot>().0.take().unwrap();
+    assert_eq!(game.size(), shot.size());
+    let (game, shot) = (game.data.unwrap(), shot.data.unwrap());
+    assert_eq!(game.len(), shot.len());
+    let differing = game.chunks(4).zip(shot.chunks(4)).filter(|(a, b)| a != b).count();
+    assert_eq!(differing, 0, "{differing} pixels differ");
+    Ok(())
+}
+
+/// Puts an output attachment of the game's own in place of the offscreen image on every
+/// frame, as Bevy's `ViewTargetAttachments` lets a game do: `usage`, 720 pixels tall, and
+/// as wide as `widths` says, frame by frame in turn.
+fn own_output_attachment(app: &mut App, usage: bevy::render::render_resource::TextureUsages, widths: &'static [u32]) {
+    use bevy::render::{
+        camera::ExtractedCamera,
+        render_resource::{Extent3d, TextureDescriptor, TextureDimension, TextureFormat},
+        renderer::RenderDevice,
+        texture::OutputColorAttachment,
+        view::{clear_view_attachments, prepare_view_attachments, ViewTargetAttachments},
+        Render, RenderApp, RenderSystems,
+    };
+    let install = move |cameras: Query<&ExtractedCamera>, device: Res<RenderDevice>, mut attachments: ResMut<ViewTargetAttachments>, mut frame: Local<usize>| {
+        let width = widths[*frame % widths.len()];
+        *frame += 1;
+        for target in cameras.iter().filter_map(|camera| camera.target.clone()) {
+            let size = Extent3d { width, height: 720, depth_or_array_layers: 1 };
+            let texture = device.create_texture(&TextureDescriptor { label: None, size, mip_level_count: 1, sample_count: 1, dimension: TextureDimension::D2, format: TextureFormat::Rgba8UnormSrgb, usage, view_formats: &[] });
+            attachments.insert(target, OutputColorAttachment::new(texture.create_view(&default()), TextureFormat::Rgba8UnormSrgb));
+        }
+    };
+    app.sub_app_mut(RenderApp).add_systems(Render, install.in_set(RenderSystems::PrepareViews).after(clear_view_attachments).before(prepare_view_attachments));
+}
+
+/// Pins #80's review: a frame drawn into an output attachment the game made without
+/// `COPY_SRC` cannot be read back, and the shot fails saying so. wgpu rejected the copy,
+/// and the shot returned whatever the buffer held.
+#[test]
+fn a_shot_of_an_output_attachment_without_copy_src_fails() -> Result<(), DriveError> {
+    use bevy::render::render_resource::TextureUsages;
+    let mut app = meadow_app();
+    own_output_attachment(&mut app, TextureUsages::RENDER_ATTACHMENT, &[1280]);
+    let mut bw = Driver::new(app)?;
+    bw.step(2)?;
+    let error = bw.shot().unwrap_err().to_string();
+    assert!(error.contains("without TextureUsages::COPY_SRC"), "{error}");
+    Ok(())
+}
+
+/// Pins #80's review: a recording keeps one frame size, and a frame of another size, from
+/// an output attachment the game put in place, fails its step instead of panicking.
+#[test]
+fn a_recording_frame_of_another_size_fails_its_step() -> Result<(), DriveError> {
+    use bevy::render::render_resource::TextureUsages;
+    let mut app = meadow_app();
+    own_output_attachment(&mut app, TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC, &[1280, 1279]);
+    let mut bw = Driver::new(app)?;
+    bw.start_recording("sizes")?;
+    bw.step(1)?;
+    let error = bw.step(1).unwrap_err().to_string();
+    assert!(error.contains("is 1279x720, and its first was 1280x720"), "{error}");
     Ok(())
 }
 
@@ -102,18 +189,22 @@ fn near(color: [u8; 4], srgb: [f32; 3]) -> bool {
     color.iter().zip(srgb).all(|(&c, s)| (c as f32 - s * 255.0).abs() <= 2.0)
 }
 
-/// Pins settling: Bevy compiles render pipelines on a task pool and draws without them
-/// meanwhile, and driven frames come in milliseconds, so a shot must wait for them. The
-/// prototype lost every sprite at frame 18 in 2 of 25 runs without it. The first shot
-/// once `step_until_drawn` returns shows every sprite. On Metal the clear colour drew
-/// before the sprite shaders loaded, so a frame with any pixel drawn did not mean the
-/// shaders had.
+/// Pins #80: the second step's frame draws with every render pipeline it needs, so its
+/// shot shows every sprite and the pond, which the game's own shader file draws. Driven
+/// runs compile pipelines synchronously, and a step waits for the shader files the frame
+/// before it lacked: the pond first needs its shader on the first step. Bevy compiled
+/// them on a task pool and drew without them meanwhile, and driven frames come in
+/// milliseconds, so Meadow's frames lacked pipelines past step 6, and a prototype lost
+/// every sprite at frame 18 in 2 of 25 runs. The first frame lacks them, since Bevy's
+/// own shaders reach the renderer only after it.
 #[test]
-fn the_first_drawn_shot_shows_every_sprite() -> Result<(), DriveError> {
+fn the_second_frame_shows_every_sprite() -> Result<(), DriveError> {
     let mut bw = Driver::new(meadow_app())?;
     bw.world_mut().resource_mut::<NextState<meadow::Screen>>().set(meadow::Screen::Playing);
     bw.step(1)?;
-    bw.step_until_drawn(600)?;
+    assert!(bw.step_until_drawn(0).is_err(), "the first frame drew before Bevy's shaders loaded");
+    bw.step(1)?;
+    assert_eq!(bw.step_until_drawn(0)?, 0, "the second frame lacked a pipeline");
     let shot = bw.shot()?;
     // A 1280 by 720 window centred on the meadow: world (x, y) shows at (640 + x, 360 - y).
     let at = |world: Vec2| ((640.0 + world.x) as u32, (360.0 - world.y) as u32);
@@ -127,6 +218,41 @@ fn the_first_drawn_shot_shows_every_sprite() -> Result<(), DriveError> {
         let (x, y) = at(seed);
         assert!(near(pixel(&shot, x, y), [0.95, 0.9, 0.3]), "seed at {seed} missing: {:?}", pixel(&shot, x, y));
     }
+    let (x, y) = at(meadow::POND.center());
+    let pond = meadow::POND_COLOR.to_srgba();
+    assert!(near(pixel(&shot, x, y), [pond.red, pond.green, pond.blue]), "pond missing: {:?}", pixel(&shot, x, y));
+    Ok(())
+}
+
+/// Pins #80: a shot reads the stepped frame back and runs no render, so render code that
+/// assumes each render follows a game update, such as Bevy's light extraction (#76) or
+/// its GPU readbacks, sees nothing of it. A counter in the render schedule stays put.
+#[test]
+fn a_shot_renders_nothing() -> Result<(), DriveError> {
+    use std::sync::{atomic::{AtomicUsize, Ordering}, Arc};
+    let renders = Arc::new(AtomicUsize::new(0));
+    let mut app = meadow_app();
+    let counted = renders.clone();
+    app.sub_app_mut(bevy::render::RenderApp).add_systems(bevy::render::Render, move || { counted.fetch_add(1, Ordering::SeqCst); });
+    let mut bw = Driver::new(app)?;
+    bw.step(3)?;
+    assert_eq!(renders.load(Ordering::SeqCst), 3, "a step renders once");
+    bw.shot()?;
+    bw.save_shot("again", ShotOptions::default())?;
+    assert_eq!(renders.load(Ordering::SeqCst), 3, "a shot rendered");
+    Ok(())
+}
+
+/// Pins #80's error for a shot before the first step: nothing has rendered into the
+/// offscreen image yet, and a shot no longer renders one itself.
+#[test]
+fn a_shot_before_the_first_step_fails() -> Result<(), DriveError> {
+    let mut bw = Driver::new(meadow_app())?;
+    let error = bw.shot().unwrap_err();
+    assert_eq!(error, DriveError::NothingRendered);
+    assert_eq!(error.to_string(), "no frame has rendered yet; step once before taking a shot");
+    bw.step(1)?;
+    bw.shot()?;
     Ok(())
 }
 
@@ -450,7 +576,7 @@ fn a_panic_saves_a_failure_shot() {
 #[test]
 fn a_windowless_app_steps_but_takes_no_shots() -> Result<(), DriveError> {
     let mut app = App::new();
-    app.add_plugins(headless(DefaultPlugins.set(WindowPlugin { primary_window: None, exit_condition: bevy::window::ExitCondition::DontExit, ..default() }).build()));
+    app.add_plugins(headless(DefaultPlugins.set(WindowPlugin { primary_window: None, exit_condition: bevy::window::ExitCondition::DontExit, ..default() }).build(), default()));
     let mut bw = Driver::new(app)?;
     bw.step(3)?;
     assert_eq!(bw.shot().unwrap_err(), DriveError::NoWindow);

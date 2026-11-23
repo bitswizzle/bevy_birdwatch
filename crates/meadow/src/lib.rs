@@ -1,17 +1,25 @@
 //! Meadow, a small game that exercises every part of the birdwatch driver.
 //!
 //! A menu with buttons, a player moved by the keyboard that collects seeds, birds you
-//! spot by clicking them, and a HUD. Every position is fixed, so a driven run is the
+//! spot by clicking them, a pond drawn by a shader of the game's own, and a HUD. Every position is fixed, so a driven run is the
 //! same on every machine.
 
 // Bevy 0.20 deprecates the prelude's `Button`, now an alias that cannot be spawned as a
 // value, for the headless widget in `ui_widgets` (bevyengine/bevy#25197). `DefaultPlugins`
 // adds that widget's plugins.
-use bevy::{app::PluginGroupBuilder, audio::Pitch, prelude::*, ui_widgets::{Button, TextInput}};
+use bevy::{
+    app::PluginGroupBuilder,
+    audio::Pitch,
+    prelude::*,
+    render::render_resource::AsBindGroup,
+    shader::ShaderRef,
+    sprite_render::{Material2d, Material2dPlugin},
+    ui_widgets::{Button, TextInput},
+};
 use bevy_birdwatch::{AddProbe, TestId};
 
 /// The game built on `plugins`: `DefaultPlugins.build()` for a window, or
-/// `bevy_birdwatch::headless(DefaultPlugins.build())` for a driven run.
+/// `bevy_birdwatch::headless(DefaultPlugins.build(), default())` for a driven run.
 pub fn app(plugins: PluginGroupBuilder) -> App {
     let mut app = App::new();
     app.add_plugins((plugins, MeadowPlugin));
@@ -79,6 +87,26 @@ pub const SPEED: f32 = 240.0;
 /// Where each seed lies, in world units from the meadow's centre.
 pub const SEEDS: [Vec2; 5] = [Vec2::new(120.0, 0.0), Vec2::new(240.0, 0.0), Vec2::new(0.0, 160.0), Vec2::new(-200.0, -120.0), Vec2::new(300.0, 200.0)];
 
+/// Where the pond lies, in world units from the meadow's centre, and its size.
+pub const POND: Rect = Rect { min: Vec2::new(-240.0, 10.0), max: Vec2::new(-120.0, 70.0) };
+
+/// The pond's colour, in sRGB, as its shader draws it.
+pub const POND_COLOR: Color = Color::srgb(0.2, 0.7, 0.75);
+
+/// The pond's look: a colour its own shader file, `assets/shaders/pond.wesl`, paints.
+#[derive(Asset, TypePath, AsBindGroup, Clone)]
+pub struct PondMaterial {
+    /// The colour the pond shows.
+    #[uniform(0)]
+    pub color: LinearRgba,
+}
+
+impl Material2d for PondMaterial {
+    fn fragment_shader() -> ShaderRef {
+        "shaders/pond.wesl".into()
+    }
+}
+
 /// Each bird's name and position, in world units from the meadow's centre.
 pub const BIRDS: [(&str, Vec2); 3] = [("Robin", Vec2::new(-300.0, 180.0)), ("Wren", Vec2::new(-80.0, -220.0)), ("Finch", Vec2::new(360.0, -160.0))];
 
@@ -87,7 +115,8 @@ pub struct MeadowPlugin;
 
 impl Plugin for MeadowPlugin {
     fn build(&self, app: &mut App) {
-        app.init_state::<Screen>()
+        app.add_plugins(Material2dPlugin::<PondMaterial>::default())
+            .init_state::<Screen>()
             .init_resource::<Score>()
             .init_resource::<Journal>()
             .insert_resource(ClearColor(Color::srgb(0.12, 0.2, 0.12)))
@@ -131,7 +160,14 @@ fn spawn_menu(mut commands: Commands) {
         });
 }
 
-fn spawn_meadow(mut commands: Commands) {
+fn spawn_meadow(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut ponds: ResMut<Assets<PondMaterial>>) {
+    commands.spawn((
+        DespawnOnExit(Screen::Playing),
+        Name::new("Pond"),
+        Mesh2d(meshes.add(Rectangle::from_size(POND.size()))),
+        MeshMaterial2d(ponds.add(PondMaterial { color: POND_COLOR.into() })),
+        Transform::from_translation(POND.center().extend(-1.0)),
+    ));
     commands.spawn((DespawnOnExit(Screen::Playing), Player, Name::new("Player"), Sprite::from_color(Color::srgb(0.9, 0.5, 0.2), Vec2::splat(32.0)), Transform::default()));
     for at in SEEDS {
         commands.spawn((DespawnOnExit(Screen::Playing), Seed, Sprite::from_color(Color::srgb(0.95, 0.9, 0.3), Vec2::splat(12.0)), Transform::from_translation(at.extend(0.0))));

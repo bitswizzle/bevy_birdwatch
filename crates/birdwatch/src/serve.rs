@@ -38,7 +38,7 @@ pub fn serving() -> bool {
 ///
 /// ```ignore
 /// if bevy_birdwatch::serving() {
-///     bevy_birdwatch::serve(my_game::app(bevy_birdwatch::headless(DefaultPlugins.build())));
+///     bevy_birdwatch::serve(my_game::app(bevy_birdwatch::headless(DefaultPlugins.build(), default())));
 /// }
 /// ```
 ///
@@ -142,6 +142,7 @@ fn run(driver: &mut Driver, request: Request) -> Response {
         Request::WaitFor { target, max_frames } => select(target).and_then(|target| {
             driver.step_until(max_frames, |world| crate::select::find_all(world, &target).is_ok_and(|found| !found.is_empty())).map(|steps| response.steps = Some(steps))
         }),
+        Request::WaitDrawn { max_frames } => driver.step_until_drawn(max_frames).map(|steps| response.steps = Some(steps)),
         Request::Probes => {
             response.probes = Some(crate::probe::read_all(driver.world()));
             Ok(())

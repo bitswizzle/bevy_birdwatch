@@ -13,7 +13,7 @@ pub const IN_SHADOW: Vec3 = Vec3::new(-1.6, 0.0, 0.0);
 pub const IN_SUN: Vec3 = Vec3::new(1.6, 0.0, 0.0);
 
 /// The scene built on `plugins`: `DefaultPlugins.build()` for a window, or
-/// `bevy_birdwatch::headless(DefaultPlugins.build())` for a driven run. The sun casts
+/// `bevy_birdwatch::headless(DefaultPlugins.build(), default())` for a driven run. The sun casts
 /// shadows when `shadows` holds.
 pub fn app(plugins: PluginGroupBuilder, shadows: bool) -> App {
     let mut app = App::new();

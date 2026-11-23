@@ -60,13 +60,12 @@ fn a_recording_keeps_every_step_s_frame() -> Result<(), DriveError> {
     Ok(())
 }
 
-/// Pins the re-shot of incomplete frames: a frame that rendered while a render pipeline
-/// it needed still compiled misses what that pipeline draws, so the recording shoots it
-/// again once the pipeline is ready. Recorded from the first step, every frame then equals
-/// a shot taken after the same step, which waits for compiling pipelines the same way.
+/// Pins that a recording keeps each frame as it drew: recorded from the first step, every
+/// frame equals a shot taken after the same step, the first frame too, which lacks Bevy's
+/// shaders. Both read the frame back, and neither renders it again (#80).
 #[test]
 fn recorded_frames_are_as_complete_as_shots() -> Result<(), DriveError> {
-    let mut bw = Driver::new(meadow::app(headless(DefaultPlugins.build())))?;
+    let mut bw = Driver::new(meadow::app(headless(DefaultPlugins.build(), default())))?;
     bw.world_mut().resource_mut::<NextState<Screen>>().set(Screen::Playing);
     bw.start_recording("start")?;
     let mut shots = Vec::new();
@@ -87,7 +86,7 @@ fn recorded_frames_are_as_complete_as_shots() -> Result<(), DriveError> {
 #[test]
 fn a_recording_plays_at_the_frame_rate() -> Result<(), DriveError> {
     for (frame_time, delay) in [(1.0 / 30.0, (1, 30)), (1.0 / 7.5, (133, 1000))] {
-        let mut bw = Driver::builder(meadow::app(headless(DefaultPlugins.build()))).frame_time(std::time::Duration::from_secs_f64(frame_time)).build()?;
+        let mut bw = Driver::builder(meadow::app(headless(DefaultPlugins.build(), default()))).frame_time(std::time::Duration::from_secs_f64(frame_time)).build()?;
         bw.step(2)?;
         bw.start_recording("rate")?;
         bw.step(3)?;
@@ -135,7 +134,7 @@ fn a_recording_also_writes_av1_video() -> Result<(), DriveError> {
 /// it is built.
 #[test]
 fn a_driver_needs_a_recording_format() {
-    let built = Driver::builder(meadow::app(headless(DefaultPlugins.build()))).recording_formats([]).build();
+    let built = Driver::builder(meadow::app(headless(DefaultPlugins.build(), default()))).recording_formats([]).build();
     assert_eq!(built.unwrap_err(), DriveError::NoRecordingFormat);
 }
 
@@ -145,7 +144,7 @@ fn a_driver_needs_a_recording_format() {
 #[test]
 fn a_driver_can_record_mp4_only() -> Result<(), DriveError> {
     use bevy_birdwatch::RecordingFormat;
-    let mut bw = Driver::builder(meadow::app(headless(DefaultPlugins.build()))).recording_formats([RecordingFormat::Mp4]).build()?;
+    let mut bw = Driver::builder(meadow::app(headless(DefaultPlugins.build(), default()))).recording_formats([RecordingFormat::Mp4]).build()?;
     bw.step(2)?;
     bw.start_recording("only")?;
     bw.step(10)?;
@@ -163,7 +162,7 @@ fn lockstep_of_two_views(formats: &[RecordingFormat], names: [Option<&str>; 2]) 
     let mut server = App::new();
     server.add_plugins(MinimalPlugins);
     let view = |name: Option<&str>| {
-        let builder = Driver::builder(meadow::app(headless(DefaultPlugins.build()))).recording_formats(formats.iter().copied());
+        let builder = Driver::builder(meadow::app(headless(DefaultPlugins.build(), default()))).recording_formats(formats.iter().copied());
         match name { Some(name) => builder.name(name), None => builder }.build()
     };
     let mut game = Lockstep::new([Driver::new(server)?, view(names[0])?, view(names[1])?]);
@@ -305,7 +304,7 @@ fn wav_left(bytes: &[u8]) -> Vec<f32> {
 /// Records meadow from the menu through a click on PLAY, which sounds a 440 Hz tone, in
 /// `format`, and returns the file's path.
 fn record_the_play_tone(format: RecordingFormat) -> Result<std::path::PathBuf, DriveError> {
-    let mut bw = Driver::builder(meadow::app(headless(DefaultPlugins.build()))).recording_formats([format]).build()?;
+    let mut bw = Driver::builder(meadow::app(headless(DefaultPlugins.build(), default()))).recording_formats([format]).build()?;
     bw.step(3)?;
     bw.start_recording("tone")?;
     bw.step(5)?;
@@ -348,7 +347,7 @@ fn rising(samples: &[f32]) -> usize {
 fn a_recorded_sound_answers_its_sink() -> Result<(), DriveError> {
     use bevy::audio::{AudioPlayer, AudioSinkPlayback, Pitch, PlaybackSettings};
     use bevy_birdwatch::RecordedAudioSink;
-    let mut bw = Driver::builder(meadow::app(headless(DefaultPlugins.build()))).recording_formats([RecordingFormat::Wav]).build()?;
+    let mut bw = Driver::builder(meadow::app(headless(DefaultPlugins.build(), default()))).recording_formats([RecordingFormat::Wav]).build()?;
     bw.step(1)?;
     let pitch = bw.world_mut().resource_mut::<Assets<bevy::audio::Pitch>>().add(Pitch::new(440.0, std::time::Duration::from_secs(2)));
     let sound = bw.world_mut().spawn((AudioPlayer(pitch), PlaybackSettings::ONCE)).id();

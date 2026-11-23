@@ -28,6 +28,8 @@ pub enum DriveError {
     /// The app was built with [`crate::headless`] but has no primary window, so it has no
     /// offscreen image to take shots of.
     NoWindow,
+    /// No step has rendered a frame yet, so there is nothing to take a shot of.
+    NothingRendered,
     /// The GPU did not return a shot's image within this long.
     ShotTimeout(Duration),
     /// Reading or writing a file failed.
@@ -103,6 +105,7 @@ impl std::fmt::Display for DriveError {
             Self::NoRenderer => write!(f, "the app has no renderer, so it cannot take shots"),
             Self::NotHeadless => write!(f, "the app was not built with headless(), so it has no offscreen image to take shots of"),
             Self::NoWindow => write!(f, "the app has no primary window, so it has nothing to take shots of"),
+            Self::NothingRendered => write!(f, "no frame has rendered yet; step once before taking a shot"),
             Self::ShotTimeout(after) => write!(f, "the GPU returned no shot within {after:?}"),
             Self::Io(why) => write!(f, "{why}"),
             Self::FeatureDisabled { feature, needed_for } => write!(f, "this game's birdwatch was built without the `{feature}` feature, so it cannot {needed_for}"),

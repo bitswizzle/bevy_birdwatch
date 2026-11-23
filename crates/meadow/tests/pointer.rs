@@ -164,7 +164,7 @@ struct CursorLog(Vec<Vec2>);
 
 /// Meadow with a system that logs `CursorMoved`.
 fn logging_cursor_moves() -> Result<Driver, DriveError> {
-    let mut app = meadow::app(headless(DefaultPlugins.build()));
+    let mut app = meadow::app(headless(DefaultPlugins.build(), default()));
     app.init_resource::<CursorLog>().add_systems(Update, |mut moves: MessageReader<CursorMoved>, mut log: ResMut<CursorLog>| {
         log.0.extend(moves.read().map(|moved| moved.position));
     });
@@ -231,7 +231,7 @@ fn pointing_at_a_bird_hovers_it() -> Result<(), DriveError> {
 /// by the `UiScale`, so this click landed up and left of PLAY.
 #[test]
 fn a_click_lands_under_a_ui_scale() -> Result<(), DriveError> {
-    let mut app = meadow::app(headless(DefaultPlugins.build()));
+    let mut app = meadow::app(headless(DefaultPlugins.build(), default()));
     app.insert_resource(UiScale(1.5));
     let mut bw = Driver::new(app)?;
     bw.step_until(10, |world| world.query::<&Text>().iter(world).any(|text| text.0 == "PLAY"))?;

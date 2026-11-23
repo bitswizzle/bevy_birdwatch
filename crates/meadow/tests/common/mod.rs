@@ -10,7 +10,7 @@ use meadow::Screen;
 
 /// A driver on Meadow, built as a game builds its app for a driven run.
 pub fn meadow() -> Result<Driver, DriveError> {
-    Driver::new(meadow::app(headless(DefaultPlugins.build())))
+    Driver::new(meadow::app(headless(DefaultPlugins.build(), default())))
 }
 
 /// A driver on Meadow's round, two steps after it left the menu for it.
