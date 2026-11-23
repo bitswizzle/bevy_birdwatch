@@ -1,0 +1,27 @@
+$ birdwatch start -- cargo run -q -p meadow
+serving ses80-meadow/default at 127.0.0.1:44623, pid 2947712
+log ses80-meadow/default/app.log
+(exit 0)
+$ birdwatch wait drawn --max 10
+frame 2
+waited 2 frames
+(exit 0)
+$ birdwatch wait text:PLAY --max 10
+frame 2
+waited 0 frames
+(exit 0)
+$ birdwatch click text:PLAY
+frame 5
+probe screen = Playing (frame 5)
+(exit 0)
+$ birdwatch wait screen=Playing --max 10
+frame 5
+waited 0 frames
+(exit 0)
+$ birdwatch shot round
+frame 5
+file ses80-meadow/default/round.png
+(exit 0)
+$ birdwatch stop
+frame 5
+(exit 0)

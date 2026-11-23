@@ -1,0 +1,17 @@
+$ birdwatch start -- cargo run -q -p sunlit
+serving ses80-sunlit/default at 127.0.0.1:38419, pid 2955670
+log ses80-sunlit/default/app.log
+(exit 0)
+$ birdwatch step 2
+frame 2
+(exit 0)
+$ birdwatch shot sunlit
+frame 2
+file ses80-sunlit/default/sunlit.png
+(exit 0)
+$ birdwatch step 1
+frame 3
+(exit 0)
+$ birdwatch stop
+frame 3
+(exit 0)
