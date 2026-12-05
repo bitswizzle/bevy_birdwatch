@@ -46,6 +46,21 @@ fn clicking_a_bird_by_name_spots_it() -> Result<(), DriveError> {
     Ok(())
 }
 
+/// Pins #65 for world clicks: the driver places a click through the camera Bevy's picking
+/// casts rays through, so an inactive camera of a higher order does not count. The click
+/// landed where that camera, moved aside, would have shown Robin, and missed.
+#[test]
+fn a_click_ignores_an_inactive_camera() -> Result<(), DriveError> {
+    let mut bw = meadow()?;
+    bw.world_mut().resource_mut::<NextState<Screen>>().set(Screen::Playing);
+    bw.step(2)?;
+    bw.world_mut().spawn((Camera2d, Camera { order: 1, is_active: false, ..default() }, Transform::from_xyz(200.0, 0.0, 0.0)));
+    bw.step(1)?;
+    bw.click(Select::name("Robin"))?;
+    assert_eq!(bw.world().resource::<Score>().birds, 1);
+    Ok(())
+}
+
 /// Pins ambiguity: two visible "OK" texts are an error listing both with their positions,
 /// and scoping the selector to one panel's subtree picks that panel's button.
 #[test]

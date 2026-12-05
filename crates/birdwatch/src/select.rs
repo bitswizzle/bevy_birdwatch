@@ -288,8 +288,9 @@ fn label(world: &World, entity: Entity) -> Option<String> {
 }
 
 /// Where `entity` shows, in pixels of a shot from its top left: a
-/// UI node's centre, or a world entity's position through the highest-order camera that
-/// draws to the image, shares a render layer with it, and has it in view.
+/// UI node's centre, or a world entity's position through the highest-order active camera
+/// that draws to the image, shares a render layer with it, and has it in view. Cameras of
+/// one order go greater `Entity` first, the tie-break Bevy's UI uses to choose its camera.
 pub(crate) fn screen_position(world: &mut World, entity: Entity) -> Option<Vec2> {
     #[cfg(feature = "ui")]
     if let (Some(node), Some(transform)) = (world.get::<ComputedNode>(entity), world.get::<UiGlobalTransform>(entity)) {
@@ -298,12 +299,15 @@ pub(crate) fn screen_position(world: &mut World, entity: Entity) -> Option<Vec2>
     let at = world.get::<GlobalTransform>(entity)?.translation();
     let layers = world.get::<RenderLayers>(entity).cloned().unwrap_or_default();
     let image = world.get_resource::<OffscreenTarget>()?.image.clone();
-    let mut cameras: Vec<(isize, Camera, GlobalTransform)> = world
-        .query::<(&Camera, &GlobalTransform, &RenderTarget, Option<&RenderLayers>)>()
+    let mut cameras: Vec<((isize, Entity), Camera, GlobalTransform)> = world
+        .query::<(Entity, &Camera, &GlobalTransform, &RenderTarget, Option<&RenderLayers>)>()
         .iter(world)
-        .filter(|(_, _, target, _)| matches!(target, RenderTarget::Image(i) if i.handle == image))
-        .filter(|(_, _, _, seen)| seen.cloned().unwrap_or_default().intersects(&layers))
-        .map(|(camera, view, _, _)| (camera.order, camera.clone(), *view))
+        // Bevy's picking casts no rays through an inactive camera (bevy_picking 0.20,
+        // `RayMap::repopulate`), so a click placed through one would hit nothing.
+        .filter(|(_, camera, _, _, _)| camera.is_active)
+        .filter(|(_, _, _, target, _)| matches!(target, RenderTarget::Image(i) if i.handle == image))
+        .filter(|(_, _, _, _, seen)| seen.cloned().unwrap_or_default().intersects(&layers))
+        .map(|(entity, camera, view, _, _)| ((camera.order, entity), camera.clone(), *view))
         .collect();
     cameras.sort_by_key(|(order, _, _)| std::cmp::Reverse(*order));
     cameras.iter().find_map(|(_, camera, view)| {

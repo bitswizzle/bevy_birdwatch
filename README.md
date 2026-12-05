@@ -229,7 +229,8 @@ so a game that aims at the cursor aims where the pointer is. The cursor stays wh
 last action left it, as a real mouse's does.
 
 The driver clicks a UI node at its centre. It clicks a world entity where the camera that
-draws the entity shows it. Sprites receive clicks only with Bevy's `Pickable` component.
+draws the entity shows it. It skips inactive cameras, as Bevy's picking does. Sprites
+receive clicks only with Bevy's `Pickable` component.
 
 A scroll reaches picking as `PointerScroll` and Bevy's mouse input as a `MouseWheel`
 message. Bevy's UI does not scroll on wheel input by itself, so the game's own handling

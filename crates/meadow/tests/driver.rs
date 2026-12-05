@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use bevy::prelude::*;
-use bevy_birdwatch::{diff, headless, Crop, DriveError, Driver, ShotOptions};
+use bevy_birdwatch::{diff, headless, Crop, DriveError, Driver, Select, ShotOptions};
 
 mod common;
 
@@ -753,5 +753,50 @@ fn a_windowless_app_steps_but_takes_no_shots() -> Result<(), DriveError> {
     let mut bw = Driver::new(app)?;
     bw.step(3)?;
     assert_eq!(bw.shot().unwrap_err(), DriveError::NoWindow);
+    Ok(())
+}
+
+/// A camera that draws Meadow's window at `order`, seeing only a red sprite as large as
+/// the window on render layer `layer`, so the cameras below it no longer show. A clear
+/// colour would not hide them: cameras on one target share its texture, and only the
+/// first of them clears it.
+fn camera_over(world: &mut World, order: isize, layer: usize) -> Entity {
+    use bevy::camera::visibility::RenderLayers;
+    world.spawn((Sprite::from_color(Color::srgb(0.8, 0.1, 0.1), Vec2::new(1280.0, 720.0)), RenderLayers::layer(layer)));
+    world.spawn((Camera2d, Camera { order, ..default() }, RenderLayers::layer(layer))).id()
+}
+
+/// The camera Bevy's UI draws `node` through.
+fn ui_camera(bw: &Driver, node: Entity) -> Option<Entity> {
+    bw.world().get::<bevy::ui::ComputedUiTargetCamera>(node)?.get()
+}
+
+/// Pins #65: Bevy's UI moves to a camera spawned with a higher order while the old camera
+/// lives, as it would in a window, and the shot shows the menu over what that camera
+/// draws. Birdwatch once marked the first camera it found for good, so the UI stayed
+/// below the new camera, which covered it. A marker the game puts on the camera birdwatch
+/// chose stays there when a camera of a still higher order comes.
+#[test]
+fn the_ui_follows_a_higher_order_camera() -> Result<(), DriveError> {
+    let mut bw = Driver::new(meadow_app())?;
+    bw.step_until_drawn(10)?;
+    let over = camera_over(bw.world_mut(), 1, 1);
+    bw.step(1)?;
+    let path = bw.save_shot("menu-over-a-higher-camera", ShotOptions::default())?;
+    let play = bw.find(Select::id("play"))?;
+    // Just inside the button's left edge, clear of its label.
+    let (centre, size) = (bw.world().get::<UiGlobalTransform>(play).unwrap().translation, bw.world().get::<ComputedNode>(play).unwrap().size());
+    let shot = image::open(&path).unwrap().to_rgba8();
+    let (x, y) = ((centre.x - size.x / 2.0 + 4.0) as u32, centre.y as u32);
+    let color = shot.get_pixel(x, y).0;
+    assert!(near(color, [0.25, 0.35, 0.25]), "the PLAY button is not drawn at ({x}, {y}): {color:?}");
+    assert_eq!(ui_camera(&bw, play), Some(over));
+
+    bw.world_mut().entity_mut(over).insert(bevy::ui::IsDefaultUiCamera);
+    bw.step(1)?;
+    let higher = camera_over(bw.world_mut(), 2, 2);
+    bw.step(1)?;
+    assert_eq!(ui_camera(&bw, play), Some(over), "the game's marker moved");
+    assert!(bw.world().get::<bevy::ui::IsDefaultUiCamera>(higher).is_none());
     Ok(())
 }

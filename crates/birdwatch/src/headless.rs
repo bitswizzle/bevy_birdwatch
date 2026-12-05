@@ -156,15 +156,56 @@ fn retarget_cameras(target: Res<OffscreenTarget>, primary: Single<Entity, With<P
     }
 }
 
+/// Marks the camera [`mark_ui_camera`] gave Bevy's UI marker to, so it can tell its own
+/// choice from one the game made.
+#[cfg(feature = "ui")]
+#[derive(Component)]
+struct ChosenUiCamera;
+
+/// The cameras that hold Bevy's UI marker, and [`ChosenUiCamera`] where birdwatch chose
+/// them. Bevy reads the marker on cameras alone, so a marker elsewhere does not count.
+#[cfg(feature = "ui")]
+type UiMarkedCameras<'w, 's> = Query<'w, 's, (Ref<'static, bevy::ui::IsDefaultUiCamera>, Option<Ref<'static, ChosenUiCamera>>), With<Camera>>;
+
 /// Bevy's UI draws through the highest-order camera on the primary window unless one is
 /// marked, and after [`retarget_cameras`] none is on it, so the camera the UI would have
-/// chosen gets the marker. A camera the game marked itself keeps it.
+/// chosen gets the marker. Bevy chooses again every frame, so this does too, and a camera
+/// spawned with a higher order takes the UI over while the old one still lives. Bevy's
+/// choice counts inactive cameras, and so does this one, so a game sees the UI it would
+/// see in a window (bevy_ui 0.20, `DefaultUiCamera::get`).
+///
+/// A marker the game placed wins, and this never moves or removes it. The game can place
+/// one on the camera this chose, which leaves the camera with both markers. The game's
+/// insert then changed the UI marker after this placed [`ChosenUiCamera`], so the change
+/// ticks tell the two apart.
 #[cfg(feature = "ui")]
-fn mark_ui_camera(mut commands: Commands, target: Res<OffscreenTarget>, cameras: Query<(Entity, &Camera, &RenderTarget)>, marked: Query<(), With<bevy::ui::IsDefaultUiCamera>>) {
-    if !marked.is_empty() { return; }
+fn mark_ui_camera(
+    mut commands: Commands,
+    target: Res<OffscreenTarget>,
+    ticks: bevy::ecs::system::SystemChangeTick,
+    cameras: Query<(Entity, &Camera, &RenderTarget)>,
+    marked: UiMarkedCameras,
+    chosen_before: Query<(Entity, Option<Ref<bevy::ui::IsDefaultUiCamera>>, Ref<ChosenUiCamera>)>,
+) {
+    use bevy::ui::IsDefaultUiCamera;
+    let placed_by_game = |marker: &Ref<IsDefaultUiCamera>, chosen: Option<&Ref<ChosenUiCamera>>| {
+        chosen.is_none_or(|chosen| marker.last_changed().is_newer_than(chosen.last_changed(), ticks.this_run()))
+    };
+    let game_chose = marked.iter().any(|(marker, chosen)| placed_by_game(&marker, chosen.as_ref()));
     let on_target = |render_target: &RenderTarget| matches!(render_target, RenderTarget::Image(image) if image.handle == target.image);
-    let chosen = cameras.iter().filter(|(_, _, render_target)| on_target(render_target)).max_by_key(|(entity, camera, _)| (camera.order, *entity));
-    if let Some((entity, _, _)) = chosen { commands.entity(entity).insert(bevy::ui::IsDefaultUiCamera); }
+    let chosen = if game_chose { None } else { cameras.iter().filter(|(_, _, render_target)| on_target(render_target)).max_by_key(|(entity, camera, _)| (camera.order, *entity)).map(|(entity, _, _)| entity) };
+    let mut kept = false;
+    for (entity, marker, before) in &chosen_before {
+        let game_marked = marker.as_ref().is_some_and(|marker| placed_by_game(marker, Some(&before)));
+        if Some(entity) == chosen && marker.is_some() {
+            kept = true;
+        } else if game_marked {
+            commands.entity(entity).remove::<ChosenUiCamera>();
+        } else {
+            commands.entity(entity).remove::<(IsDefaultUiCamera, ChosenUiCamera)>();
+        }
+    }
+    if let Some(entity) = chosen && !kept { commands.entity(entity).insert((IsDefaultUiCamera, ChosenUiCamera)); }
 }
 
 /// Sends a screenshot the game takes of the primary window to the offscreen image, since
