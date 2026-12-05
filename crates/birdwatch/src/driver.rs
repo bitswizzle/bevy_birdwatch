@@ -337,13 +337,13 @@ impl Driver {
     /// the current frame, the pixels a pointer action's position names, as 8-bit sRGB
     /// RGBA, the values a saved shot holds.
     ///
-    /// Fails as [`Driver::shot`] does, and with [`DriveError::BadCrop`] for a pixel past
-    /// the shot.
+    /// Fails as [`Driver::shot`] does, an undrawn frame included, and with
+    /// [`DriveError::BadCrop`] for a pixel past the shot.
     pub fn pixel(&mut self, x: u32, y: u32) -> Result<[u8; 4], DriveError> {
         self.call(
             || format!("pixel({x}, {y})"),
             |driver| {
-                let shot = crate::shot::rgba(driver.take_shot()?)?;
+                let shot = crate::shot::rgba(driver.take_shot(false)?)?;
                 let outside = || DriveError::BadCrop { region: URect::new(x, y, x.saturating_add(1), y.saturating_add(1)), shot: UVec2::new(shot.width(), shot.height()) };
                 shot.get_pixel_checked(x, y).map(|pixel| pixel.0).ok_or_else(outside)
             },
@@ -353,7 +353,8 @@ impl Driver {
     /// The colours of a shot of the current frame, cropped as `options` say: each RGBA
     /// channel's mean, spread, and range, such as to check that a region is the colour it
     /// should be, or how strong a texture shows. [`ShotOptions::default`] measures the
-    /// whole shot. The options' scale is ignored, so the pixels counted are the shot's.
+    /// whole shot. The options' scale is ignored, so the pixels counted are the shot's, and
+    /// [`ShotOptions::undrawn`] measures a frame that lacked a render pipeline.
     ///
     /// Fails as [`Driver::shot`] does, and when a crop does not fit the shot.
     pub fn measure(&mut self, options: ShotOptions) -> Result<crate::diff::Measure, DriveError> {
@@ -361,7 +362,7 @@ impl Driver {
         self.call(
             || format!("measure({})", options.describe().trim_start_matches(", ")),
             |driver| {
-                let framed = options.apply(crate::shot::rgba(driver.take_shot()?)?)?;
+                let framed = options.apply(crate::shot::rgba(driver.take_shot(options.undrawn)?)?)?;
                 // A crop that holds no pixel already failed in `apply`.
                 Ok(crate::diff::measure(&framed).expect("a framed shot holds a pixel"))
             },
