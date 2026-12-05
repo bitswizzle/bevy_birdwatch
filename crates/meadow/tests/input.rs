@@ -1,6 +1,6 @@
 //! Keyboard and gamepad input, exercised on Meadow through the public API only.
 
-use bevy::{input::gamepad::GamepadAxis, prelude::*};
+use bevy::{input::{gamepad::GamepadAxis, keyboard::Key, ButtonState}, prelude::*};
 use bevy_birdwatch::{headless, DriveError, Driver, Select};
 use meadow::{Player, Screen, SPEED};
 
@@ -169,5 +169,71 @@ fn a_drag_holds_the_left_button() -> Result<(), DriveError> {
     let log = &bw.world().resource::<MouseLog>().0[before..];
     let [("left down", down), ("left up", up)] = log[..] else { panic!("not one press and one release: {log:?}") };
     assert_eq!(up - down, 5);
+    Ok(())
+}
+
+/// Every key message the game read, in order.
+#[derive(Resource, Default)]
+struct KeyMessages(Vec<bevy::input::keyboard::KeyboardInput>);
+
+/// A game on `MinimalPlugins` with Bevy's input plugin, which logs every key message.
+fn logging_keys() -> Result<Driver, DriveError> {
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, bevy::input::InputPlugin)).init_resource::<KeyMessages>().add_systems(Update, |mut read: MessageReader<bevy::input::keyboard::KeyboardInput>, mut log: ResMut<KeyMessages>| log.0.extend(read.read().cloned()));
+    Driver::new(app)
+}
+
+/// The logical key and text of the last key message the game read, a press in the tests
+/// that call it.
+fn last_key(bw: &Driver) -> (Key, Option<String>) {
+    let message = bw.world().resource::<KeyMessages>().0.last().expect("a key message").clone();
+    (message.logical_key, message.text.map(|text| text.to_string()))
+}
+
+/// Pins #57: function keys have logical keys of their own, so `ButtonInput<Key>` tells
+/// them apart. Before the fix both arrived as one unidentified key, so releasing F1 also
+/// released F2.
+#[test]
+fn held_function_keys_stay_apart_in_logical_input() -> Result<(), DriveError> {
+    let mut bw = logging_keys()?;
+    bw.keyboard().press(KeyCode::F1)?.keyboard().press(KeyCode::F2)?.step(1)?;
+    bw.keyboard().release(KeyCode::F1)?.step(1)?;
+    let keys = bw.world().resource::<ButtonInput<Key>>();
+    assert!(!keys.pressed(Key::F1), "F1 still reads down");
+    assert!(keys.pressed(Key::F2), "releasing F1 released F2");
+    Ok(())
+}
+
+/// Pins #57's punctuation: Comma arrives as the logical key and text `,`, as a US layout
+/// gives it.
+#[test]
+fn punctuation_keys_carry_their_character() -> Result<(), DriveError> {
+    let mut bw = logging_keys()?;
+    bw.keyboard().press(KeyCode::Comma)?.step(1)?;
+    assert_eq!(last_key(&bw), (Key::Character(",".into()), Some(",".into())));
+    Ok(())
+}
+
+/// Pins #57's keypad: with NumLock taken as on, Numpad7 types `7` and reads as the
+/// logical key `7`.
+#[test]
+fn keypad_digits_carry_their_digit() -> Result<(), DriveError> {
+    let mut bw = logging_keys()?;
+    bw.keyboard().press(KeyCode::Numpad7)?.step(1)?;
+    assert_eq!(last_key(&bw), (Key::Character("7".into()), Some("7".into())));
+    assert!(bw.world().resource::<ButtonInput<Key>>().pressed(Key::Character("7".into())));
+    Ok(())
+}
+
+/// Pins the documented rule that `type_text` sends an uppercase letter on its letter key,
+/// with the uppercase character as logical key and text, and without a Shift press.
+#[test]
+fn an_uppercase_letter_arrives_without_shift() -> Result<(), DriveError> {
+    let mut bw = logging_keys()?;
+    bw.keyboard().type_text("W")?;
+    let messages = &bw.world().resource::<KeyMessages>().0;
+    let seen: Vec<_> = messages.iter().map(|m| (m.key_code, m.logical_key.clone(), m.state, m.text.as_ref().map(ToString::to_string))).collect();
+    let w = Key::Character("W".into());
+    assert_eq!(seen, [(KeyCode::KeyW, w.clone(), ButtonState::Pressed, Some("W".into())), (KeyCode::KeyW, w, ButtonState::Released, None)]);
     Ok(())
 }

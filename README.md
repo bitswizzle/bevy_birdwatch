@@ -249,6 +249,10 @@ bw.mouse().hold(MouseButton::Left, 30)?;  // where the pointer is
 
 Keys arrive as Bevy's own `KeyboardInput` messages, so `ButtonInput<KeyCode>`,
 `ButtonInput<Key>`, input focus, and text fields see them as they would from a keyboard.
+Each key carries the logical key and text a US layout gives it without modifiers, and the
+keypad types digits as with NumLock on. Keys whose meaning depends on another layout, such
+as `IntlBackslash` and `Lang1`, and the few keys Bevy's `Key` has no name for arrive as an
+unidentified logical key.
 `hold(key, n)` takes `n` steps, and the release reaches the game on the following step.
 Keys need no window, so a server app takes them too.
 
