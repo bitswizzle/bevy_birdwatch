@@ -1,0 +1,62 @@
+name: Bug report
+description: Something in bevy_birdwatch or the birdwatch command line does not work as documented.
+labels: [bug, needs-triage]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. A small game or test that shows the bug helps most. For a security problem, use **Report a vulnerability** under the Security tab instead.
+  - type: input
+    id: version
+    attributes:
+      label: bevy_birdwatch version
+      description: The version in your Cargo.lock, and the `birdwatch` command line's version if you use it.
+      placeholder: bevy_birdwatch 0.1.0, birdwatch 0.1.0
+    validations:
+      required: true
+  - type: input
+    id: bevy
+    attributes:
+      label: Bevy version
+      placeholder: "0.20.1"
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: Platform and GPU
+      description: Operating system, and the GPU or software driver the driven run renders on, such as lavapipe.
+      placeholder: Ubuntu 24.04, lavapipe
+    validations:
+      required: true
+  - type: dropdown
+    id: surface
+    attributes:
+      label: How you drive the game
+      options:
+        - A Rust test with Driver
+        - The birdwatch command line
+        - A birdwatch script (run)
+        - Lockstep or Link
+    validations:
+      required: true
+  - type: input
+    id: features
+    attributes:
+      label: Cargo features
+      description: The bevy_birdwatch features you enable, if not the defaults.
+  - type: textarea
+    id: repro
+    attributes:
+      label: How to reproduce
+      description: The smallest code, script, or commands that show the bug.
+      render: rust
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected, and what happened
+      description: Include the error, and the relevant part of report.json or a shot if you have them.
+    validations:
+      required: true

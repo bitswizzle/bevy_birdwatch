@@ -746,6 +746,9 @@ Bevy can set the global logger only once per process. The first driven app keeps
 
 ## Contributing
 
+Issues are welcome, and [CONTRIBUTING.md](https://github.com/bitswizzle/bevy_birdwatch/blob/main/CONTRIBUTING.md)
+says how to file them. Pull requests come only from the maintainer for now.
+
 Every crate lives in `crates/`:
 
 | Folder | Crate | What it is |
