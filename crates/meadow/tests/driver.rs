@@ -800,3 +800,58 @@ fn the_ui_follows_a_higher_order_camera() -> Result<(), DriveError> {
     assert!(bw.world().get::<bevy::ui::IsDefaultUiCamera>(higher).is_none());
     Ok(())
 }
+
+/// The camera a game system of [`meadow_marking`] puts Bevy's UI marker on, once, through
+/// `Commands`, on the step after the test inserts it.
+#[derive(Resource)]
+struct MarkUiCamera(Entity);
+
+/// Meadow with a `PostUpdate` system that marks the camera [`MarkUiCamera`] names, placed
+/// in the schedule by `place`.
+fn meadow_marking(place: impl FnOnce(bevy::ecs::schedule::ScheduleConfigs<bevy::ecs::system::ScheduleSystem>) -> bevy::ecs::schedule::ScheduleConfigs<bevy::ecs::system::ScheduleSystem>) -> Result<Driver, DriveError> {
+    let mut app = meadow_app();
+    let mark = |mut commands: Commands, mark: Option<Res<MarkUiCamera>>| {
+        let Some(mark) = mark else { return };
+        commands.entity(mark.0).insert(bevy::ui::IsDefaultUiCamera);
+        commands.remove_resource::<MarkUiCamera>();
+    };
+    app.add_systems(PostUpdate, place(mark.into_configs()));
+    Driver::new(app)
+}
+
+/// Pins #65's review: a game that marks a camera in `PostUpdate` keeps its marker even
+/// when birdwatch moves its own marker to that camera in the same frame. Both inserts once
+/// applied in one command flush with one change tick, so birdwatch took the game's marker
+/// for its own and moved it to the next higher camera.
+#[test]
+fn a_game_marker_placed_with_birdwatchs_own_stays() -> Result<(), DriveError> {
+    let mut bw = meadow_marking(|mark| mark.before(bevy::camera::CameraUpdateSystems))?;
+    bw.step_until_drawn(10)?;
+    let over = camera_over(bw.world_mut(), 1, 1);
+    bw.world_mut().insert_resource(MarkUiCamera(over));
+    bw.step(1)?;
+    let play = bw.find(Select::id("play"))?;
+    assert_eq!(ui_camera(&bw, play), Some(over));
+    let higher = camera_over(bw.world_mut(), 2, 2);
+    bw.step(1)?;
+    assert_eq!(ui_camera(&bw, play), Some(over), "the game's marker moved");
+    assert!(bw.world().get::<bevy::ui::IsDefaultUiCamera>(higher).is_none());
+    Ok(())
+}
+
+/// Pins #65's review: a game that marks another camera after Bevy's camera update but
+/// before the UI resolves its camera gets the UI on that camera in the same frame. Bevy
+/// rejects two marked cameras, and under `headless` no camera is left on the window to
+/// fall back to, so the UI had no camera for that frame while birdwatch's marker stayed.
+#[test]
+fn a_game_marker_placed_late_takes_the_ui_that_frame() -> Result<(), DriveError> {
+    let mut bw = meadow_marking(|mark| mark.after(bevy::camera::CameraUpdateSystems).before(bevy::ui::UiSystems::Prepare))?;
+    bw.step_until_drawn(10)?;
+    let below = bw.world_mut().spawn((Camera2d, Camera { order: -1, ..default() })).id();
+    bw.step(1)?;
+    bw.world_mut().insert_resource(MarkUiCamera(below));
+    bw.step(1)?;
+    let play = bw.find(Select::id("play"))?;
+    assert_eq!(ui_camera(&bw, play), Some(below));
+    Ok(())
+}
