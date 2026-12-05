@@ -23,6 +23,10 @@
   </h5>
 </div>
 
+> [!WARNING]
+> bevy_birdwatch is young and still unstable. Expect breaking changes in its API, script
+> format, report, and command line with every minor release until 1.0.
+
 Tests and agents step a Bevy game, read and change its world with the game's own types,
 and take shots of what it shows. Every run leaves a report of what happened.
 
