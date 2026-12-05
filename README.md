@@ -329,6 +329,8 @@ Recordings have these limits:
 - A frame time that is not one over a whole number of seconds, such as 1/7.5 s, plays at
   a rate rounded to the millisecond, so a long recording's picture drifts from its sound,
   about 9 s per hour at 1/7.5 s. Frame times of 1/30 s, 1/60 s, or 1/144 s are exact.
+  The animated PNG holds each frame at most 65.535 s, so a longer frame time plays
+  faster there.
 - `save_burst` holds every shot in memory until it tiles them, about 3.7 MB per 720p
   shot.
 
