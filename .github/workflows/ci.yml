@@ -4,6 +4,14 @@ on:
   push:
     branches: [main]
   pull_request:
+    # `ready_for_review` runs a draft's checks once it is marked ready.
+    types: [opened, synchronize, reopened, ready_for_review]
+
+# A push to a pull request cancels the run of the head it replaced, which tests code
+# nobody will land. Runs on `main` finish, so every commit there has its result.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -14,6 +22,9 @@ env:
 
 jobs:
   test:
+    # Draft pull requests run no checks, so a series of them can be rebased into one
+    # branch and tested once, as AGENTS.md describes under Merging.
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -71,6 +82,9 @@ jobs:
   # frame renders: code behind `cfg(windows)` or `cfg(unix)`, and tests of the command
   # line and the protocol.
   platforms:
+    # Draft pull requests run no checks, so a series of them can be rebased into one
+    # branch and tested once, as AGENTS.md describes under Merging.
+    if: ${{ !github.event.pull_request.draft }}
     strategy:
       fail-fast: false
       matrix:
@@ -96,6 +110,9 @@ jobs:
   # The workspace's `rust-version`, which is Bevy's, so a change that needs a newer Rust
   # raises it on purpose.
   msrv:
+    # Draft pull requests run no checks, so a series of them can be rebased into one
+    # branch and tested once, as AGENTS.md describes under Merging.
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
