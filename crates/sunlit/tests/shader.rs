@@ -137,9 +137,10 @@ fn a_shader_file_that_loads_late_draws_on_the_next_step() -> Result<(), DriveErr
 
 /// Pins #80's review for a shader that fails to compile: Bevy stops retrying its pipeline
 /// and drops it from the pipelines it waits on, yet no frame draws what it would. So
-/// `step_until_drawn` fails at once, without stepping its frames, and names the compiler's
-/// error, and so does a shot, unless it accepts an undrawn frame. A broken shader once
-/// left only a warning in the log while shots saved pictures without what it draws.
+/// `step_until_drawn` fails after one step, rather than stepping out its frames, and names
+/// the compiler's error, and so does a shot, unless it accepts an undrawn frame. A broken
+/// shader once left only a warning in the log while shots saved pictures without what it
+/// draws. A shader the game then replaces draws again, which the one step allows.
 #[test]
 fn a_broken_shader_fails_shots_and_names_its_error() -> Result<(), DriveError> {
     let mut bw = Driver::new(scene::<Broken>())?;
@@ -148,12 +149,16 @@ fn a_broken_shader_fails_shots_and_names_its_error() -> Result<(), DriveError> {
     bw.step(1)?;
     let frame = bw.frame();
     let Err(DriveError::Undrawn { failed, .. }) = bw.step_until_drawn(600) else { panic!("a broken shader counted as drawn") };
-    assert_eq!(bw.frame(), frame, "step_until_drawn stepped though no step could help");
+    assert_eq!(bw.frame(), frame + 1, "step_until_drawn stepped more than the one step a replaced shader needs");
     assert!(failed.len() == 1 && failed[0].contains("colour"), "the error does not name the undefined `colour`: {failed:?}");
     let error = bw.save_shot("broken", ShotOptions::default()).unwrap_err();
     assert!(matches!(&error, DriveError::Undrawn { failed, .. } if failed.len() == 1), "{error:?}");
     assert!(error.to_string().contains("colour"), "{error}");
     assert!(bw.shot().is_err(), "a plain shot took the undrawn frame");
     assert!(bw.save_shot("broken", ShotOptions::default().undrawn())?.exists());
+    let broken = bw.world().resource::<AssetServer>().get_path_id("broken://broken.wgsl").expect("the broken shader has an id").typed::<Shader>();
+    bw.world_mut().resource_mut::<Assets<Shader>>().insert(broken, Shader::from_wgsl(MAGENTA, "broken://broken.wgsl")).expect("the shader's slot is free");
+    bw.step_until_drawn(10)?;
+    bw.shot()?;
     Ok(())
 }

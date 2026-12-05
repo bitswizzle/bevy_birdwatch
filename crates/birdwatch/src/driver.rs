@@ -52,6 +52,10 @@ pub struct Driver {
     pace: Option<Pace>,
     /// The name set with [`DriverBuilder::name`].
     pub(crate) name: Option<String>,
+    /// What each shot taken with [`ShotOptions::undrawn`] lacked since `serve` last took
+    /// these, for it to warn its client of.
+    #[cfg(feature = "serve")]
+    pub(crate) undrawn_warnings: Vec<String>,
 }
 
 /// Holds a paced driver's game time to wall time: when the driver's first step started,
@@ -192,7 +196,7 @@ impl DriverBuilder {
             let startup = real.startup();
             real.update_with_instant(startup);
         }
-        let mut driver = Driver { app, frame: 0, out, report, depth: 0, watchdog, frame_time: self.frame_time, recording: None, recording_formats: self.recording_formats, #[cfg(feature = "picking")] pointer_at: None, probe_readings: default(), peers: None, pace: self.paced.then(Pace::default), name: self.name };
+        let mut driver = Driver { app, frame: 0, out, report, depth: 0, watchdog, frame_time: self.frame_time, recording: None, recording_formats: self.recording_formats, #[cfg(feature = "picking")] pointer_at: None, probe_readings: default(), peers: None, pace: self.paced.then(Pace::default), name: self.name, #[cfg(feature = "serve")] undrawn_warnings: Vec::new() };
         driver.read_probes();
         Ok(driver)
     }
@@ -275,7 +279,10 @@ impl Driver {
                     if driver.frame > 0 {
                         match crate::shot::lacking(&driver.app) {
                             None => return Ok(taken),
-                            Some(DriveError::Undrawn { failed, waiting }) if !failed.is_empty() => return Err(DriveError::Undrawn { waiting, failed }),
+                            // A shader the game replaced since it failed reaches the renderer,
+                            // and requeues its pipelines, only with the next step, so one
+                            // step goes by before a failure counts as for good.
+                            Some(DriveError::Undrawn { failed, waiting }) if !failed.is_empty() && (taken > 0 || max_frames == 0) => return Err(DriveError::Undrawn { waiting, failed }),
                             Some(lacking) if taken == max_frames => return Err(lacking),
                             Some(_) => {}
                         }
@@ -353,6 +360,8 @@ impl Driver {
     /// A shot, watched like a step, since it waits on the GPU. `undrawn` takes a frame
     /// that lacked a render pipeline rather than failing.
     pub(crate) fn take_shot(&mut self, undrawn: bool) -> Result<Image, DriveError> {
+        #[cfg(feature = "serve")]
+        if undrawn && self.frame > 0 && let Some(lacking) = crate::shot::lacking(&self.app) { self.undrawn_warnings.push(lacking.to_string()); }
         let (app, rendered) = (&self.app, self.frame > 0);
         self.watchdog.watch(|| crate::shot::take(app, rendered, undrawn))
     }

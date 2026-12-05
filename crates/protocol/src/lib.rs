@@ -339,7 +339,7 @@ pub struct Session {
 /// its own before it sends anything but [`Request::Stop`], so a command line and a game
 /// built against different releases fail with a clear error rather than a parse error.
 /// It changes with every change to the messages a released client or game could not read.
-pub const PROTOCOL: u32 = 3;
+pub const PROTOCOL: u32 = 4;
 
 /// The environment variable through which a client tells the game it starts which folder
 /// is its session's. Without it, a game serves the `default` session.
