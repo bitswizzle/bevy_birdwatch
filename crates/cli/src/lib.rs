@@ -188,6 +188,26 @@ enum Commands {
         #[arg(long)]
         out: Option<String>,
     },
+    /// Print the colour of one pixel of a shot in the session folder, named as `shot`
+    /// names it, as 8-bit sRGB RGBA, such as `pixel menu 640,360`. It needs no running
+    /// game.
+    Pixel {
+        /// The shot.
+        shot: String,
+        /// The pixel, `X,Y` in pixels of the shot as `click X,Y` takes them.
+        at: String,
+    },
+    /// Print the colours of a shot in the session folder, or of a region of it: each RGBA
+    /// channel's mean, spread (standard deviation), lowest and highest value, such as
+    /// `measure menu --crop 310,495,100x170`. It needs no running game.
+    Measure {
+        /// The shot.
+        shot: String,
+        /// The part to measure, as `shot --crop` takes it: `X,Y,WIDTHxHEIGHT` or the
+        /// centre `WIDTHxHEIGHT`. The whole shot unless given.
+        #[arg(long)]
+        crop: Option<String>,
+    },
     /// Record every frame stepped from now on as NAME, or `record stop` to write it.
     Record {
         /// The recording's name, or `stop`.
@@ -281,6 +301,8 @@ fn execute(cli: Cli, p: &mut Printer) -> u8 {
     let request = match cli.command {
         Commands::Start { timeout, command } => return start(&dir, &command, Duration::from_secs(timeout), p),
         Commands::Diff { a, b, tolerance, out } => return diff(&dir, &a, &b, tolerance, out.as_deref(), p),
+        Commands::Pixel { shot, at } => return pixel(&dir, &shot, &at, p),
+        Commands::Measure { shot, crop } => return measure(&dir, &shot, crop.as_deref(), p),
         Commands::Run { script, timeout, command } => return run_script(&cli.sessions, &cli.session, &dir, &script, &command, Duration::from_secs(timeout), p),
         Commands::Stop { .. } => Request::Stop,
         Commands::Step { frames } => Request::Step { frames },
@@ -592,11 +614,7 @@ fn png_path(dir: &Path, name: &str) -> PathBuf {
 /// and returns [`OK`] when no pixel differs or [`FAILED`] when some do, or when a shot
 /// cannot be read or the two differ in size.
 fn diff(dir: &Path, a: &str, b: &str, tolerance: u8, out: Option<&str>, p: &mut Printer) -> u8 {
-    let read = |name: &str| {
-        let path = png_path(dir, name);
-        birdwatch_diff::image::open(&path).map(|image| image.to_rgba8()).map_err(|e| format!("cannot read {}: {e}", path.display()))
-    };
-    let (before, after) = match (read(a), read(b)) {
+    let (before, after) = match (read_shot(dir, a), read_shot(dir, b)) {
         (Ok(before), Ok(after)) => (before, after),
         (Err(why), _) | (_, Err(why)) => return p.fail(FAILED, &why),
     };
@@ -627,6 +645,71 @@ fn diff(dir: &Path, a: &str, b: &str, tolerance: u8, out: Option<&str>, p: &mut 
         writeln!(p.out, "file {}", marked.display()).ok();
     }
     FAILED
+}
+
+/// Reads the shot `name` in the session folder `dir`, as `shot` names files.
+fn read_shot(dir: &Path, name: &str) -> Result<birdwatch_diff::RgbaImage, String> {
+    let path = png_path(dir, name);
+    birdwatch_diff::image::open(&path).map(|image| image.to_rgba8()).map_err(|e| format!("cannot read {}: {e}", path.display()))
+}
+
+/// Prints the colour of the pixel `at`, `X,Y`, of the shot `name` in `dir`.
+fn pixel(dir: &Path, name: &str, at: &str, p: &mut Printer) -> u8 {
+    let shot = match read_shot(dir, name) {
+        Ok(shot) => shot,
+        Err(why) => return p.fail(FAILED, &why),
+    };
+    let Some((x, y)) = at.split_once(',').and_then(|(x, y)| Some((x.trim().parse::<u32>().ok()?, y.trim().parse::<u32>().ok()?))) else {
+        return p.fail(FAILED, &format!("a pixel is X,Y in whole pixels, such as 640,360, not {at:?}"));
+    };
+    let Some(&birdwatch_diff::image::Rgba(rgba)) = shot.get_pixel_checked(x, y) else {
+        return p.fail(FAILED, &format!("the pixel {x},{y} lies past the {}x{} shot", shot.width(), shot.height()));
+    };
+    if p.json {
+        writeln!(p.out, "{}", serde_json::json!({ "at": [x, y], "rgba": rgba })).ok();
+    } else {
+        let [r, g, b, a] = rgba;
+        writeln!(p.out, "{x},{y} = {r} {g} {b} {a} (#{r:02x}{g:02x}{b:02x}{a:02x})").ok();
+    }
+    OK
+}
+
+/// Prints the colours of the shot `name` in `dir`, cropped as `crop` says.
+fn measure(dir: &Path, name: &str, crop: Option<&str>, p: &mut Printer) -> u8 {
+    let shot = match read_shot(dir, name) {
+        Ok(shot) => shot,
+        Err(why) => return p.fail(FAILED, &why),
+    };
+    let (width, height) = shot.dimensions();
+    let region = match crop.map(parse_crop).transpose() {
+        Err(why) => return p.fail(FAILED, &why),
+        Ok(None) => [0, 0, width, height],
+        // As a served shot crops: the centre keeps the whole shot along a side where it
+        // asks for more.
+        Ok(Some(Crop::Centre([w, h]))) => {
+            let (w, h) = (w.min(width), h.min(height));
+            [(width - w) / 2, (height - h) / 2, w, h]
+        }
+        Ok(Some(Crop::Region(region))) => region,
+        Ok(Some(_)) => return p.fail(FAILED, "this birdwatch does not know that crop"),
+    };
+    let [x, y, w, h] = region;
+    if x.checked_add(w).is_none_or(|right| right > width) || y.checked_add(h).is_none_or(|bottom| bottom > height) {
+        return p.fail(FAILED, &format!("the crop {x},{y},{w}x{h} reaches past the {width}x{height} shot"));
+    }
+    let kept = birdwatch_diff::image::imageops::crop_imm(&shot, x, y, w, h).to_image();
+    let Some(found) = birdwatch_diff::measure(&kept) else { return p.fail(FAILED, "the crop holds no pixel") };
+    if p.json {
+        writeln!(p.out, "{}", serde_json::json!({ "pixels": found.pixels, "region": region, "mean": found.mean, "spread": found.spread, "min": found.min, "max": found.max })).ok();
+    } else {
+        let row = |values: [f64; 4]| values.map(|v| format!("{v:.1}")).join(" ");
+        writeln!(p.out, "{} pixels in {x},{y},{w}x{h}", found.pixels).ok();
+        writeln!(p.out, "mean   {}", row(found.mean)).ok();
+        writeln!(p.out, "spread {}", row(found.spread)).ok();
+        writeln!(p.out, "min    {}", found.min.map(|v| v.to_string()).join(" ")).ok();
+        writeln!(p.out, "max    {}", found.max.map(|v| v.to_string()).join(" ")).ok();
+    }
+    OK
 }
 
 /// Starts `command` as the game of the session in `dir`, its output in `app.log` there,

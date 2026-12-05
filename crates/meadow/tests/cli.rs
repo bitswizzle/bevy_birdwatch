@@ -162,6 +162,21 @@ fn the_command_line_crops_and_compares_shots() {
     assert_eq!(birdwatch(&sessions, &["stop"]).0, OK);
     // `diff` reads files only, so it works with no game served.
     assert_eq!(birdwatch(&sessions, &["diff", "same", "again"]).0, OK);
+
+    // So do `pixel` and `measure`, which read the same pixels the PNG holds.
+    let (code, out) = birdwatch(&sessions, &["pixel", "before", "320,180"]);
+    let [r, g, b, a] = whole.get_pixel(320, 180).0;
+    assert_eq!((code, out), (OK, format!("320,180 = {r} {g} {b} {a} (#{r:02x}{g:02x}{b:02x}{a:02x})\n")));
+    let (code, out) = birdwatch(&sessions, &["--json", "measure", "before", "--crop", "310,495,100x170"]);
+    assert_eq!(code, OK, "{out}");
+    let measured: serde_json::Value = serde_json::from_str(out.trim()).unwrap();
+    assert_eq!((measured["pixels"].as_u64(), measured["region"].clone()), (Some(17000), serde_json::json!([310, 495, 100, 170])), "{out}");
+    let door = bevy_birdwatch::diff::measure(&image::imageops::crop_imm(&whole, 310, 495, 100, 170).to_image()).unwrap();
+    assert_eq!(measured["mean"][1].as_f64(), Some(door.mean[1]), "{out}");
+    let (code, out) = birdwatch(&sessions, &["measure", "before"]);
+    assert!(code == OK && out.starts_with("921600 pixels in 0,0,1280x720\nmean   "), "{out}");
+    assert_eq!(birdwatch(&sessions, &["pixel", "before", "1280,0"]).0, FAILED);
+    assert_eq!(birdwatch(&sessions, &["measure", "before", "--crop", "1200,0,100x10"]).0, FAILED);
 }
 
 /// Pins #80 on a served game: `wait drawn` steps until a frame drew with every render

@@ -333,6 +333,40 @@ impl Driver {
         )
     }
 
+    /// The colour of the pixel `x` pixels from the left and `y` from the top of a shot of
+    /// the current frame, the pixels a pointer action's position names, as 8-bit sRGB
+    /// RGBA, the values a saved shot holds.
+    ///
+    /// Fails as [`Driver::shot`] does, and with [`DriveError::BadCrop`] for a pixel past
+    /// the shot.
+    pub fn pixel(&mut self, x: u32, y: u32) -> Result<[u8; 4], DriveError> {
+        self.call(
+            || format!("pixel({x}, {y})"),
+            |driver| {
+                let shot = crate::shot::rgba(driver.take_shot()?)?;
+                let outside = || DriveError::BadCrop { region: URect::new(x, y, x.saturating_add(1), y.saturating_add(1)), shot: UVec2::new(shot.width(), shot.height()) };
+                shot.get_pixel_checked(x, y).map(|pixel| pixel.0).ok_or_else(outside)
+            },
+        )
+    }
+
+    /// The colours of a shot of the current frame, cropped as `options` say: each RGBA
+    /// channel's mean, spread, and range, such as to check that a region is the colour it
+    /// should be, or how strong a texture shows. [`ShotOptions::default`] measures the
+    /// whole shot, and enlarging changes nothing measured.
+    ///
+    /// Fails as [`Driver::shot`] does, and when a crop does not fit the shot.
+    pub fn measure(&mut self, options: ShotOptions) -> Result<crate::diff::Measure, DriveError> {
+        self.call(
+            || format!("measure({})", options.describe().trim_start_matches(", ")),
+            |driver| {
+                let framed = options.apply(crate::shot::rgba(driver.take_shot()?)?)?;
+                // A crop that holds no pixel already failed in `apply`.
+                Ok(crate::diff::measure(&framed).expect("a framed shot holds a pixel"))
+            },
+        )
+    }
+
     /// Takes a shot, frames it as `options` say, and saves it as a PNG at `path`, listed in
     /// the report once.
     fn write_shot(&mut self, path: &Path, options: ShotOptions) -> Result<(), DriveError> {

@@ -1,5 +1,6 @@
 //! Which pixels differ between two shots: how many, the box around them, and an image
-//! with them marked.
+//! with them marked. Also the colours of a region of one shot: their mean, spread, and
+//! range per channel.
 //!
 //! Both shots of a diff come from the same renderer, usually from one run, so the
 //! comparison is per pixel and per channel rather than perceptual. Perceptual crates such
@@ -100,6 +101,48 @@ pub fn compare(a: &RgbaImage, b: &RgbaImage, tolerance: u8) -> Result<Diff, Size
     Ok(Diff { count, bounds, marked })
 }
 
+/// The colours of a set of pixels: their mean and spread per RGBA channel, and the darkest
+/// and brightest value each channel takes, so a test can check a region's colour or how
+/// strong a texture is without reading every pixel.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct Measure {
+    /// How many pixels were measured.
+    pub pixels: u64,
+    /// Each channel's mean, 0 to 255, in R, G, B, A order.
+    pub mean: [f64; 4],
+    /// Each channel's population standard deviation, 0 for a flat colour.
+    pub spread: [f64; 4],
+    /// Each channel's lowest value.
+    pub min: [u8; 4],
+    /// Each channel's highest value.
+    pub max: [u8; 4],
+}
+
+/// Measures every pixel of `shot`. Crop it first, such as with
+/// [`image::imageops::crop_imm`], to measure a region. Channels are the stored sRGB
+/// values, as a PNG of the shot holds them. Returns `None` for an image with no pixel.
+pub fn measure(shot: &RgbaImage) -> Option<Measure> {
+    let pixels = u64::from(shot.width()) * u64::from(shot.height());
+    if pixels == 0 { return None; }
+    let (mut sum, mut squares, mut min, mut max) = ([0u64; 4], [0u64; 4], [u8::MAX; 4], [0u8; 4]);
+    for pixel in shot.pixels() {
+        for (channel, &value) in pixel.0.iter().enumerate() {
+            let v = u64::from(value);
+            sum[channel] += v;
+            squares[channel] += v * v;
+            min[channel] = min[channel].min(value);
+            max[channel] = max[channel].max(value);
+        }
+    }
+    // Sums of whole numbers stay exact in u64 for any image `image` can hold, so the
+    // variance is computed from them once, without a float's running error.
+    let n = pixels as f64;
+    let mean = sum.map(|s| s as f64 / n);
+    let spread = std::array::from_fn(|c| (squares[c] as f64 / n - mean[c] * mean[c]).max(0.0).sqrt());
+    Some(Measure { pixels, mean, spread, min, max })
+}
+
 /// `pixel` as an opaque grey at [`DIMMED_PERCENT`] of its brightness, weighted as
 /// Rec. 601 luma weighs the channels.
 fn dimmed(pixel: &Rgba<u8>) -> Rgba<u8> {
@@ -112,6 +155,20 @@ fn dimmed(pixel: &Rgba<u8>) -> Rgba<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Pins the measure: a flat colour has no spread, a half black, half white shot has a
+    /// mean of 127.5 and a spread of 127.5 in each colour channel, and an empty image has
+    /// no measure.
+    #[test]
+    fn a_measure_gives_mean_spread_and_range() {
+        let flat = measure(&plain([10, 20, 30, 255])).unwrap();
+        assert_eq!((flat.pixels, flat.mean, flat.spread), (1200, [10.0, 20.0, 30.0, 255.0], [0.0; 4]));
+        let halves = RgbaImage::from_fn(4, 2, |x, _| if x < 2 { Rgba([0, 0, 0, 255]) } else { Rgba([255, 255, 255, 255]) });
+        let both = measure(&halves).unwrap();
+        assert_eq!((both.mean, both.spread), ([127.5, 127.5, 127.5, 255.0], [127.5, 127.5, 127.5, 0.0]));
+        assert_eq!((both.min, both.max), ([0, 0, 0, 255], [255; 4]));
+        assert_eq!(measure(&RgbaImage::new(0, 3)), None);
+    }
 
     /// A 40 by 30 shot of one colour.
     fn plain(colour: [u8; 4]) -> RgbaImage {

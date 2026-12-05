@@ -894,3 +894,27 @@ fn a_game_marker_placed_late_takes_the_ui_that_frame() -> Result<(), DriveError>
     assert_eq!(ui_camera(&bw, play), Some(below));
     Ok(())
 }
+
+/// Pins the pixel and region readings: a pixel of the pond reads its colour, a region
+/// inside it measures that colour with no spread, a region across its edge spreads, and
+/// a pixel or crop past the shot fails. The pond's colour comes from the game's own
+/// shader, so the frame must have drawn.
+#[test]
+fn pixels_and_regions_read_the_pond_s_colour() -> Result<(), DriveError> {
+    let mut bw = common::playing()?;
+    bw.step_until_drawn(10)?;
+    // A 1280 by 720 window centred on the meadow: world (x, y) shows at (640 + x, 360 - y).
+    let centre = meadow::POND.center();
+    let (x, y) = ((640.0 + centre.x) as u32, (360.0 - centre.y) as u32);
+    let pond = meadow::POND_COLOR.to_srgba().to_u8_array();
+    let near = |a: [u8; 4], b: [u8; 4]| a.iter().zip(b).all(|(&a, b)| a.abs_diff(b) <= 2);
+    assert!(near(bw.pixel(x, y)?, pond), "{:?} is not the pond's {pond:?}", bw.pixel(x, y)?);
+    let inside = bw.measure(ShotOptions::default().crop(Crop::region(x - 40, y - 20, 80, 40)))?;
+    assert_eq!((inside.pixels, inside.spread), (3200, [0.0; 4]));
+    assert!(near(inside.mean.map(|v| v.round() as u8), pond), "{inside:?}");
+    let across = bw.measure(ShotOptions::default().crop(Crop::region(x - 100, y - 20, 80, 40)))?;
+    assert!(across.spread[1] > 10.0, "a region across the pond's edge does not spread: {across:?}");
+    assert!(matches!(bw.pixel(1280, 0), Err(DriveError::BadCrop { .. })));
+    assert!(matches!(bw.measure(ShotOptions::default().crop(Crop::region(1200, 0, 100, 10))), Err(DriveError::BadCrop { .. })));
+    Ok(())
+}

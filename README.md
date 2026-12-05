@@ -187,6 +187,23 @@ found.marked.save("marked.png").unwrap();
 
 The comparison lives in the `birdwatch-diff` crate, which `birdwatch diff` uses too.
 
+### Read pixels
+
+`pixel(x, y)` returns the colour of one pixel of a shot of the current frame, as 8-bit
+sRGB RGBA, the values a saved PNG holds. `measure(options)` returns the colours of a shot,
+cropped as the options say: each channel's mean, spread (standard deviation), lowest and
+highest value. A test checks a region's colour, or how strong a texture shows, without
+reading every pixel:
+
+```rust
+let [r, g, b, _] = bw.pixel(460, 320)?;
+assert!(b > r, "the pond is not blue: {r} {g} {b}");
+let pond = bw.measure(ShotOptions::default().crop(Crop::region(420, 300, 80, 40)))?;
+assert!(pond.spread.iter().all(|&s| s < 1.0), "the pond is not one flat colour");
+```
+
+`diff::measure` measures any image, such as a shot loaded from a PNG.
+
 Screenshots that the game takes of its primary window read the offscreen image and reach
 the game as usual.
 
@@ -575,7 +592,7 @@ birdwatch burst walk 10 6 --crop 640x360     # six shots ten frames apart, tiled
 birdwatch record clip                        # ... steps ... then `birdwatch record stop`
 ```
 
-### Crop and compare shots
+### Crop, compare, and measure shots
 
 `shot` and `burst` fail with code 2 on a frame that drew without some render pipeline,
 and print why, a shader's compile error included. `--undrawn` takes the shot anyway and
@@ -593,6 +610,18 @@ birdwatch diff before after                  # 2048 pixels differ in 624,344,72x
                                              # file .../diff-before-after.png
 birdwatch diff before after --tolerance 2    # channels 2 apart still match
 birdwatch diff before after --out walked     # marks into walked.png
+```
+
+`pixel SHOT X,Y` prints one pixel's RGBA values, and `measure SHOT` prints each channel's
+mean, spread, lowest and highest value, of the whole shot or of a region given with
+`--crop`. Like `diff`, both read shots in the session folder and need no running game:
+
+```text
+birdwatch pixel door 330,520                 # 330,520 = 51 178 191 255 (#33b2bfff)
+birdwatch measure door --crop 310,495,100x170
+                                             # 17000 pixels in 310,495,100x170
+                                             # mean   51.0 178.0 191.0 255.0
+                                             # spread 0.0 0.0 0.0 0.0 ...
 ```
 
 `diff` prints `no pixels differ` and exits 0 when the shots match. When some pixels
