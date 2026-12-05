@@ -152,9 +152,10 @@ impl Lockstep {
         let (frame_time, formats) = (first.frame_time, first.recording_formats.clone());
         let named = views.iter().any(|&view| self.drivers[view].name.is_some());
         let labels: Option<Vec<String>> = named.then(|| views.iter().map(|&view| self.drivers[view].name.clone().unwrap_or_else(|| format!("driver {view}"))).collect());
-        let files = record::write_stitched(&name, parts, labels.as_deref(), self.drivers[0].out(), frame_time, &formats)?;
+        let mut files = Vec::new();
+        let written = record::write_stitched(&name, parts, labels.as_deref(), self.drivers[0].out(), frame_time, &formats, &mut files);
         self.drivers[0].note_files(&files);
-        Ok(files)
+        written.map(|()| files)
     }
 
     /// One frame of every driver, in order, with the links pumped around them.

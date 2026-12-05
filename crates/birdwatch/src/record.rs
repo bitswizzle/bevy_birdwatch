@@ -147,9 +147,11 @@ impl Driver {
     pub fn stop_recording(&mut self) -> Result<Vec<PathBuf>, DriveError> {
         self.call(|| "stop_recording()".into(), |driver| {
             let recording = driver.recording.take().ok_or(DriveError::NotRecording)?;
-            let files = recording.finish(driver.out(), driver.frame_time, &driver.recording_formats)?;
+            let mut files = Vec::new();
+            let written = recording.finish(driver.out(), driver.frame_time, &driver.recording_formats, &mut files);
+            // The formats written before one failed are on disk, so the report lists them.
             driver.note_files(&files);
-            Ok(files)
+            written.map(|()| files)
         })
     }
 
@@ -169,10 +171,10 @@ impl Driver {
     /// not lost, and lists its files in the report.
     pub(crate) fn finish_recording_on_drop(&mut self) {
         let Some(recording) = self.recording.take() else { return };
-        match recording.finish(self.out(), self.frame_time, &self.recording_formats) {
-            Ok(files) => self.note_files(&files),
-            Err(e) => warn!("cannot write the recording: {e}"),
-        }
+        let mut files = Vec::new();
+        let written = recording.finish(self.out(), self.frame_time, &self.recording_formats, &mut files);
+        self.note_files(&files);
+        if let Err(e) = written { warn!("cannot write the recording: {e}"); }
     }
 }
 
@@ -200,10 +202,10 @@ impl Recording {
 
     /// Writes the recording's files into `out` in `formats`, removes the scratch file, and
     /// returns the paths written.
-    fn finish(self, out: &Path, frame_time: Duration, formats: &[RecordingFormat]) -> Result<Vec<PathBuf>, DriveError> {
+    fn finish(self, out: &Path, frame_time: Duration, formats: &[RecordingFormat], files: &mut Vec<PathBuf>) -> Result<(), DriveError> {
         let name = self.name.clone();
         let frames = self.into_frames()?;
-        write_formats(&frames, &name, out, frame_time, formats)
+        write_formats(&frames, &name, out, frame_time, formats, files)
     }
 
     /// Ends the recording and returns its frames, still in their scratch file, for a
@@ -215,10 +217,11 @@ impl Recording {
     }
 }
 
-/// Writes `frames` into `out` as `name` in each of `formats`, none when there is no frame.
-fn write_formats(frames: &Frames, name: &str, out: &Path, frame_time: Duration, formats: &[RecordingFormat]) -> Result<Vec<PathBuf>, DriveError> {
-    let mut files = Vec::new();
-    if frames.count == 0 { return Ok(files); }
+/// Writes `frames` into `out` as `name` in each of `formats`, none when there is no frame,
+/// adding each file to `files` once it is written. Stops at the first format that fails,
+/// and `files` then holds the ones written before it.
+fn write_formats(frames: &Frames, name: &str, out: &Path, frame_time: Duration, formats: &[RecordingFormat], files: &mut Vec<PathBuf>) -> Result<(), DriveError> {
+    if frames.count == 0 { return Ok(()); }
     let rate = FrameRate::of(frame_time);
     for &format in formats {
         let file = out.join(format!("{name}.{}", format.extension()));
@@ -236,7 +239,7 @@ fn write_formats(frames: &Frames, name: &str, out: &Path, frame_time: Duration, 
         written.map_err(|e| cannot_write(&file, e))?;
         files.push(file);
     }
-    Ok(files)
+    Ok(())
 }
 
 /// Writes `parts`, recordings of the same steps, as one video named `name` in `out`, in
@@ -244,8 +247,9 @@ fn write_formats(frames: &Frames, name: &str, out: &Path, frame_time: Duration, 
 /// given, as near square as fits them, row by row, each centred in a cell the size of
 /// the largest view, with a [`DIVIDER`]-pixel line between cells. With `labels`, one per
 /// part, each cell gets a bar above its view with its label. The video ends with the
-/// shortest part. `parts` must not be empty.
-pub(crate) fn write_stitched(name: &str, parts: Vec<Frames>, labels: Option<&[String]>, out: &Path, frame_time: Duration, formats: &[RecordingFormat]) -> Result<Vec<PathBuf>, DriveError> {
+/// shortest part. `parts` must not be empty. Adds each written file to `files`, as
+/// [`write_formats`] does.
+pub(crate) fn write_stitched(name: &str, parts: Vec<Frames>, labels: Option<&[String]>, out: &Path, frame_time: Duration, formats: &[RecordingFormat], files: &mut Vec<PathBuf>) -> Result<(), DriveError> {
     // The first part's own scratch file can sit in `out` under the recording's name.
     let path = out.join(format!(".{name}.stitched.frames"));
     let stitched = stitch(&parts, labels, &path).map_err(|e| {
@@ -253,7 +257,7 @@ pub(crate) fn write_stitched(name: &str, parts: Vec<Frames>, labels: Option<&[St
         std::fs::remove_file(&path).ok();
         cannot_write(&path, e)
     })?;
-    write_formats(&stitched, name, out, frame_time, formats)
+    write_formats(&stitched, name, out, frame_time, formats, files)
 }
 
 /// Composes `parts` frame by frame into a scratch file at `path`, as [`write_stitched`]

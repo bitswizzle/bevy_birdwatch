@@ -132,7 +132,7 @@ fn answer(driver: &mut Driver, stream: TcpStream) -> bool {
 fn run(driver: &mut Driver, request: Request) -> Response {
     let (changes_before, files_before) = {
         let report = driver.report();
-        (report.probes.len(), report.summary.files.len())
+        (report.probes.len(), report.written.len())
     };
     let mut response = Response::default();
     let result = match request {
@@ -179,7 +179,7 @@ fn run(driver: &mut Driver, request: Request) -> Response {
     response.error = result.err().map(|e| e.to_string());
     let report = driver.report();
     response.changes = report.probes[changes_before..].iter().map(|change| ProbeChange { frame: change.frame, probe: change.probe.clone(), value: change.value.clone() }).collect();
-    response.files = report.summary.files[files_before..].to_vec();
+    response.files = report.written[files_before..].to_vec();
     response
 }
 

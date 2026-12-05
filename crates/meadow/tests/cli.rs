@@ -458,3 +458,40 @@ fn a_script_s_own_stop_is_not_sent_twice() {
     game.join().unwrap();
     std::fs::remove_file(sessions.join("default").join("session.json")).ok();
 }
+
+/// Pins #50: every request lists the files it wrote, also a file written again under the
+/// same name, and a recording whose WAV cannot be written still lists the animated PNG
+/// written before it. The report lists each path once.
+#[test]
+fn every_request_lists_the_files_it_wrote() {
+    let sessions = sessions("files");
+    assert_eq!(birdwatch(&sessions, &["start", "--", env!("CARGO_BIN_EXE_meadow")]).0, OK);
+    let folder = sessions.join("default");
+    birdwatch(&sessions, &["step", "2"]);
+    let shot = format!("file {}", folder.join("same.png").display());
+    for _ in 0..2 {
+        let (code, out) = birdwatch(&sessions, &["shot", "same"]);
+        assert_eq!(code, OK, "{out}");
+        assert!(out.contains(&shot), "a shot written again lists no file: {out}");
+    }
+    for _ in 0..2 {
+        birdwatch(&sessions, &["record", "clip"]);
+        birdwatch(&sessions, &["step", "2"]);
+        let (code, out) = birdwatch(&sessions, &["record", "stop"]);
+        assert_eq!(code, OK, "{out}");
+        assert!(out.contains(&format!("file {}", folder.join("clip.png").display())), "a recording written again lists no file: {out}");
+    }
+
+    std::fs::create_dir_all(folder.join("broken.wav")).unwrap();
+    birdwatch(&sessions, &["record", "broken"]);
+    birdwatch(&sessions, &["step", "2"]);
+    let (code, out) = birdwatch(&sessions, &["record", "stop"]);
+    assert_eq!(code, FAILED, "{out}");
+    assert!(out.contains("broken.wav") && out.contains(&format!("file {}", folder.join("broken.png").display())), "{out}");
+
+    assert_eq!(birdwatch(&sessions, &["stop"]).0, OK);
+    let report: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(folder.join("report.json")).unwrap()).unwrap();
+    let files = report["summary"]["files"].as_array().unwrap();
+    assert_eq!(files.iter().filter(|file| file.as_str().unwrap().ends_with("same.png")).count(), 1, "{files:?}");
+    assert!(files.iter().any(|file| file.as_str().unwrap().ends_with("broken.png")), "{files:?}");
+}

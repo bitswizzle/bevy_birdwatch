@@ -18,6 +18,11 @@ pub(crate) struct Report {
     pub(crate) stalls: Vec<Stall>,
     /// The wall time of every step in milliseconds, in step order.
     pub(crate) step_ms: Vec<f32>,
+    /// Every file the driver wrote, in order, a file written twice listed twice, for
+    /// `serve` to answer each request with the files it wrote. The summary's `files`
+    /// lists each path once, so it cannot say what one request wrote (#50).
+    #[serde(skip)]
+    pub(crate) written: Vec<String>,
     /// The call running now, for the watchdog to name.
     #[serde(skip)]
     pub(crate) running: Option<Call>,

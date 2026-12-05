@@ -364,7 +364,8 @@ impl Driver {
         // A file written again under the same name is listed once.
         let mut report = self.report();
         for file in files.iter().map(|file| file.display().to_string()) {
-            if !report.summary.files.contains(&file) { report.summary.files.push(file); }
+            if !report.summary.files.contains(&file) { report.summary.files.push(file.clone()); }
+            report.written.push(file);
         }
     }
 
