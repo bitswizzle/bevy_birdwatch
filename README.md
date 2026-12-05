@@ -4,6 +4,13 @@
     <img src="https://raw.githubusercontent.com/bitswizzle/bevy_birdwatch/main/docs/branding/logo.svg" alt="bevy_birdwatch" width="600" height="200">
   </picture>
   <p>Drive a Bevy game one frame at a time without a window.</p>
+  <p>
+    <a href="https://github.com/bitswizzle/bevy_birdwatch#license"><img src="https://img.shields.io/badge/license-MIT%2FApache-blue.svg" alt="License: MIT or Apache 2.0"></a>
+    <a href="https://crates.io/crates/bevy_birdwatch"><img src="https://img.shields.io/crates/v/bevy_birdwatch.svg" alt="crates.io"></a>
+    <a href="https://docs.rs/bevy_birdwatch"><img src="https://docs.rs/bevy_birdwatch/badge.svg" alt="docs.rs"></a>
+    <a href="https://github.com/bitswizzle/bevy_birdwatch/actions/workflows/ci.yml"><img src="https://github.com/bitswizzle/bevy_birdwatch/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+    <a href="https://github.com/bitswizzle/bevy_birdwatch#install"><img src="https://img.shields.io/badge/Bevy%20tracking-released%20version-lightblue" alt="Bevy tracking: released version"></a>
+  </p>
   <h5>
     <a href="#install">Install</a> &middot;
     <a href="#quick-start">Quick start</a> &middot;
