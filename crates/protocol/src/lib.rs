@@ -49,8 +49,9 @@ pub enum Request {
     /// Step until the last frame drew with every render pipeline it needed, at most
     /// `max_frames` frames, as `Driver::step_until_drawn` does. A frame lacks one while a
     /// shader file it needs has not loaded yet, and after a shader the game queued a
-    /// pipeline for failed to compile. The
-    /// response's `steps` says how many it took, 0 when the last frame already had them.
+    /// pipeline for failed to compile. A failed shader fails the request at once with the
+    /// compiler's error, since no later frame can draw it. The response's `steps` says
+    /// how many it took, 0 when the last frame already had them.
     WaitDrawn {
         /// How many frames to step before failing.
         max_frames: u32,
@@ -58,7 +59,8 @@ pub enum Request {
     /// Read every probe now, into the response's `probes`.
     Probes,
     /// Save a shot of the current frame as `<name>.png` in the session's folder, or at
-    /// `name` when it has an extension, cropped first and then enlarged.
+    /// `name` when it has an extension, cropped first and then enlarged. Fails when the
+    /// frame drew without some render pipeline the game queued, unless `undrawn`.
     Shot {
         /// The file name.
         name: String,
@@ -69,6 +71,10 @@ pub enum Request {
         /// pixels wide and tall, or 1.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         scale: Option<NonZeroU32>,
+        /// Take the shot of a frame that drew without some render pipeline, rather than
+        /// fail. The response's `warnings` then says what the frame lacked.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        undrawn: bool,
     },
     /// Click the target: move the pointer there, press, and release the left button,
     /// three frames in all.
@@ -158,6 +164,10 @@ pub enum Request {
         /// How many times to enlarge what is kept of each shot, or 1.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         scale: Option<NonZeroU32>,
+        /// Take shots of frames that drew without some render pipeline, as
+        /// [`Request::Shot`]'s `undrawn` does.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        undrawn: bool,
     },
     /// Start recording every frame stepped from now on as `name`.
     Record {
@@ -282,6 +292,10 @@ pub struct Response {
     /// Files the request wrote, as absolute paths.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<String>,
+    /// What the request did that the client should know of though it succeeded, such as
+    /// a shot it was asked to take of a frame that lacked a render pipeline.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
     /// For [`Request::Probes`]: every probe's value, by name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub probes: Option<BTreeMap<String, String>>,
@@ -346,10 +360,10 @@ mod tests {
         let burst: Request = serde_json::from_str(r#"{"command":"burst","name":"walk","every":10,"count":6,"crop":[640,360]}"#).unwrap();
         assert!(matches!(burst, Request::Burst { crop: Some(Crop::Centre([640, 360])), scale: None, .. }), "{burst:?}");
         let shot: Request = serde_json::from_str(r#"{"command":"shot","name":"door","crop":[310,495,100,170],"scale":3}"#).unwrap();
-        assert_eq!(shot, Request::Shot { name: "door".into(), crop: Some(Crop::Region([310, 495, 100, 170])), scale: NonZeroU32::new(3) });
+        assert_eq!(shot, Request::Shot { name: "door".into(), crop: Some(Crop::Region([310, 495, 100, 170])), scale: NonZeroU32::new(3), undrawn: false });
         assert!(serde_json::from_str::<Request>(r#"{"command":"shot","name":"door","crop":[1,2,3]}"#).is_err());
         assert!(serde_json::from_str::<Request>(r#"{"command":"shot","name":"door","scale":0}"#).is_err());
-        let plain = Request::Shot { name: "menu".into(), crop: None, scale: None };
+        let plain = Request::Shot { name: "menu".into(), crop: None, scale: None, undrawn: false };
         assert_eq!(serde_json::to_string(&plain).unwrap(), r#"{"command":"shot","name":"menu"}"#);
     }
 }

@@ -121,17 +121,25 @@ A step draws with every render pipeline its frame needs: driven runs compile pip
 synchronously, and a step waits for the shader files the frame before it lacked. A frame
 lacks a pipeline when its shader file had not loaded yet, or when the shader failed to
 compile. Bevy does not say which pipelines a frame used, so a shader that failed counts
-against every later frame, and Bevy's log says why it failed. Bevy's own shaders load
-during the first step, so the first frame lacks most of them, and from the second frame on
-the game's shaders are there too, since Bevy starts loading a material's shader when the
-app is built. A shot of a frame that lacked a pipeline logs a warning.
-`step_until_drawn(max_frames)` steps until the last frame had every pipeline it needed:
+against every later frame. Bevy's own shaders load during the first step, so the first
+frame lacks most of them, and from the second frame on the game's shaders are there too,
+since Bevy starts loading a material's shader when the app is built.
+
+A shot of a frame that lacked a pipeline fails with `DriveError::Undrawn`, which names how
+many pipelines still waited and why each shader that failed to compile failed, as Bevy's
+shader compiler says. `step_until_drawn(max_frames)` steps until the last frame had every
+pipeline it needed. It fails at once, with the same error, when a shader failed to compile,
+since no later frame can draw it:
 
 ```rust
 let mut bw = Driver::new(my_game::app(headless(DefaultPlugins.build(), default())))?;
 bw.step_until_drawn(600)?; // two steps: Bevy's shaders arrive during the first
 let shot = bw.shot()?;
 ```
+
+`ShotOptions::default().undrawn()` takes the shot anyway, with a warning in the log, such
+as to see what a broken shader leaves out. Recordings keep every frame as it drew, and
+`failure.png` shows the frame as it stood.
 
 A game that loads a shader file while it runs, rather than when it is built, can draw a
 frame without it. Loading it with the game, or holding back what uses it until
@@ -541,7 +549,7 @@ birdwatch probes                          # every probe's value
 birdwatch wait screen=Menu                # steps until a probe reads a value
 birdwatch wait drawn                      # steps until a frame drew with every pipeline
 birdwatch step 30
-birdwatch shot menu                       # prints the PNG's path
+birdwatch shot menu                       # prints the PNG's path, or fails on an undrawn frame
 birdwatch stop                            # returns once the game wrote its report
 ```
 
@@ -567,7 +575,11 @@ birdwatch record clip                        # ... steps ... then `birdwatch rec
 
 ### Crop and compare shots
 
-`shot` and `burst` take `--crop` and `--scale`. `--crop X,Y,WIDTHxHEIGHT` keeps a region,
+`shot` and `burst` fail with code 2 on a frame that drew without some render pipeline,
+and print why, a shader's compile error included. `--undrawn` takes the shot anyway and
+prints the same as a warning, which `--json` puts in the response's `warnings`.
+
+`shot` and `burst` also take `--crop` and `--scale`. `--crop X,Y,WIDTHxHEIGHT` keeps a region,
 in the pixels `click X,Y` takes, and `--crop WIDTHxHEIGHT` keeps the centre. `--scale N`
 then makes each pixel an N by N block. `diff A B` compares two shots in the session
 folder, named as `shot` names them. It needs no running game:

@@ -183,15 +183,17 @@ fn a_shot_of_a_frame_the_game_screenshot_shows_that_frame() -> Result<(), DriveE
     players.single_mut(bw.world_mut()).unwrap().translation.x += 100.0;
     bw.world_mut().spawn(Screenshot::primary_window()).observe(|captured: On<ScreenshotCaptured>, mut shot: ResMut<GameScreenshot>| shot.0 = Some(captured.image.clone()));
     bw.step(1)?;
-    let shot = bw.shot()?;
+    // The screenshot shader is gone, so the frame lacks its pipeline, and the shot takes
+    // it anyway.
+    let shot = image::open(bw.save_shot("moved", ShotOptions::default().undrawn())?).unwrap().to_rgba8();
     bw.step_until(600, |world| {
         let arrived = world.resource::<GameScreenshot>().0.is_some();
         if !arrived { std::thread::sleep(Duration::from_millis(10)); }
         arrived
     })?;
     let game = bw.world_mut().resource_mut::<GameScreenshot>().0.take().unwrap();
-    assert_eq!(game.size(), shot.size());
-    let (game, shot) = (game.data.unwrap(), shot.data.unwrap());
+    assert_eq!((game.width(), game.height()), shot.dimensions());
+    let (game, shot) = (game.data.unwrap(), shot.into_raw());
     assert_eq!(game.len(), shot.len());
     let differing = game.chunks(4).zip(shot.chunks(4)).filter(|(a, b)| a != b).count();
     assert_eq!(differing, 0, "{differing} pixels differ");
@@ -317,7 +319,9 @@ fn a_shot_renders_nothing() -> Result<(), DriveError> {
 }
 
 /// Pins #80's error for a shot before the first step: nothing has rendered into the
-/// offscreen image yet, and a shot no longer renders one itself.
+/// offscreen image yet, and a shot no longer renders one itself. The first frame draws
+/// before Bevy's own shaders have loaded, so a shot of it fails too, naming the pipelines
+/// that still waited, unless it accepts an undrawn frame. Once a frame drew, shots work.
 #[test]
 fn a_shot_before_the_first_step_fails() -> Result<(), DriveError> {
     let mut bw = Driver::new(meadow_app())?;
@@ -325,6 +329,11 @@ fn a_shot_before_the_first_step_fails() -> Result<(), DriveError> {
     assert_eq!(error, DriveError::NothingRendered);
     assert_eq!(error.to_string(), "no frame has rendered yet; step once before taking a shot");
     bw.step(1)?;
+    let error = bw.shot().unwrap_err();
+    assert!(matches!(error, DriveError::Undrawn { waiting, ref failed } if waiting > 0 && failed.is_empty()), "{error:?}");
+    assert!(error.to_string().contains("which step_until_drawn waits for"), "{error}");
+    bw.save_shot("first", ShotOptions::default().undrawn())?;
+    bw.step_until_drawn(10)?;
     bw.shot()?;
     Ok(())
 }
@@ -362,7 +371,7 @@ fn saved_shots_land_in_the_test_s_folder() -> Result<(), DriveError> {
 
     let chosen = std::env::temp_dir().join(format!("birdwatch-out-{}", std::process::id()));
     let mut third = Driver::builder(meadow_app()).out(&chosen).build()?;
-    third.step(1)?;
+    third.step_until_drawn(10)?;
     assert_eq!(third.save_shot("x", ShotOptions::default())?, chosen.join("x.png"));
     // The driver writes its report into the folder when it drops.
     drop(third);

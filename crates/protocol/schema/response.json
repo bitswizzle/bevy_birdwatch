@@ -59,6 +59,13 @@
       "items": {
         "$ref": "#/$defs/UiNode"
       }
+    },
+    "warnings": {
+      "description": "What the request did that the client should know of though it succeeded, such as\na shot it was asked to take of a frame that lacked a render pipeline.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
     }
   },
   "required": [

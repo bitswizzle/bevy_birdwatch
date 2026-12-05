@@ -79,7 +79,7 @@
       ]
     },
     {
-      "description": "Step until the last frame drew with every render pipeline it needed, at most\n`max_frames` frames, as `Driver::step_until_drawn` does. A frame lacks one while a\nshader file it needs has not loaded yet, and after a shader the game queued a\npipeline for failed to compile. The\nresponse's `steps` says how many it took, 0 when the last frame already had them.",
+      "description": "Step until the last frame drew with every render pipeline it needed, at most\n`max_frames` frames, as `Driver::step_until_drawn` does. A frame lacks one while a\nshader file it needs has not loaded yet, and after a shader the game queued a\npipeline for failed to compile. A failed shader fails the request at once with the\ncompiler's error, since no later frame can draw it. The response's `steps` says\nhow many it took, 0 when the last frame already had them.",
       "type": "object",
       "properties": {
         "command": {
@@ -112,7 +112,7 @@
       ]
     },
     {
-      "description": "Save a shot of the current frame as `<name>.png` in the session's folder, or at\n`name` when it has an extension, cropped first and then enlarged.",
+      "description": "Save a shot of the current frame as `<name>.png` in the session's folder, or at\n`name` when it has an extension, cropped first and then enlarged. Fails when the\nframe drew without some render pipeline the game queued, unless `undrawn`.",
       "type": "object",
       "properties": {
         "command": {
@@ -142,6 +142,10 @@
           ],
           "format": "uint32",
           "minimum": 1
+        },
+        "undrawn": {
+          "description": "Take the shot of a frame that drew without some render pipeline, rather than\nfail. The response's `warnings` then says what the frame lacked.",
+          "type": "boolean"
         }
       },
       "required": [
@@ -434,6 +438,10 @@
           ],
           "format": "uint32",
           "minimum": 1
+        },
+        "undrawn": {
+          "description": "Take shots of frames that drew without some render pipeline, as\n[`Request::Shot`]'s `undrawn` does.",
+          "type": "boolean"
         }
       },
       "required": [

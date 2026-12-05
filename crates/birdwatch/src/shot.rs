@@ -22,7 +22,7 @@ use bevy::{
         view::ViewTargetAttachments,
         RenderApp,
     },
-    shader::Shader,
+    shader::{Shader, ShaderCacheError},
 };
 
 use crate::{headless::OffscreenTarget, DriveError};
@@ -33,14 +33,15 @@ const READBACK_LIMIT: Duration = Duration::from_secs(10);
 /// How long a step waits for the shader files the frame before it lacked.
 const SHADER_LIMIT: Duration = Duration::from_secs(10);
 
-/// Reads back the frame `app` last rendered, warning when that frame lacked a render
-/// pipeline. `rendered` says whether any step has rendered yet.
-pub(crate) fn take(app: &App, rendered: bool) -> Result<Image, DriveError> {
+/// Reads back the frame `app` last rendered. `rendered` says whether any step has
+/// rendered yet. Fails with [`DriveError::Undrawn`] when that frame lacked a render
+/// pipeline, unless `undrawn` accepts such a frame, which then logs a warning.
+pub(crate) fn take(app: &App, rendered: bool, undrawn: bool) -> Result<Image, DriveError> {
     check_renderer(app)?;
     if !rendered { return Err(DriveError::NothingRendered); }
-    let missing = missing_pipelines(app);
-    if missing > 0 {
-        warn!("the frame lacked {missing} render pipelines whose shaders had not loaded yet or failed to compile, so the shot may miss what they draw; step_until_drawn steps until a frame has them all, and Bevy's log says why a shader failed");
+    if let Some(lacking) = lacking(app) {
+        if !undrawn { return Err(lacking); }
+        warn!("{lacking}");
     }
     read_back(app)
 }
@@ -112,19 +113,28 @@ pub(crate) fn read_back(app: &App) -> Result<Image, DriveError> {
     Ok(Image::new(Extent3d { depth_or_array_layers: 1, ..size }, TextureDimension::D2, pixels, format, RenderAssetUsages::MAIN_WORLD))
 }
 
-/// Whether the frame `app` last rendered may lack something: some render pipeline it
-/// queued was not ready when it drew.
-pub(crate) fn frame_incomplete(app: &App) -> bool {
-    missing_pipelines(app) > 0
-}
-
-/// How many render pipelines the game queued that the frame `app` last rendered could not
-/// use: ones still waiting for a shader, and ones whose shader failed for good, which Bevy
-/// stops retrying and drops from its waiting pipelines. A waiting pipeline that compiled
-/// before the frame drew stays among the waiting ones until the next render, so only the
-/// pipeline's state counts.
-fn missing_pipelines(app: &App) -> usize {
-    app.get_sub_app(RenderApp).map_or(0, |render| render.world().resource::<PipelineCache>().pipelines().filter(|p| !matches!(p.state, CachedPipelineState::Ok(_))).count())
+/// The render pipelines the game queued that the frame `app` last rendered could not use,
+/// as a [`DriveError::Undrawn`], or `None` when it could use all of them. A pipeline is
+/// waiting while its shader file loads or it compiles, and failed once its shader failed
+/// to compile, which Bevy does not retry (`PipelineCache::process_pipeline`). A waiting
+/// pipeline that compiled before the frame drew stays among Bevy's waiting ones until the
+/// next render, so only the pipeline's state counts.
+pub(crate) fn lacking(app: &App) -> Option<DriveError> {
+    let render = app.get_sub_app(RenderApp)?;
+    let (mut waiting, mut failed) = (0, Vec::<String>::new());
+    for pipeline in render.world().resource::<PipelineCache>().pipelines() {
+        match &pipeline.state {
+            CachedPipelineState::Ok(_) => {}
+            CachedPipelineState::Err(error @ (ShaderCacheError::ProcessShaderError(_) | ShaderCacheError::CreateShaderModule(_))) => {
+                // One broken shader fails every pipeline built from it, so each error is
+                // listed once.
+                let error = error.to_string().trim_end().to_string();
+                if !failed.contains(&error) { failed.push(error); }
+            }
+            _ => waiting += 1,
+        }
+    }
+    (waiting > 0 || !failed.is_empty()).then_some(DriveError::Undrawn { waiting, failed })
 }
 
 /// Runs the pipeline queue a second time before the frame draws, so a pipeline whose

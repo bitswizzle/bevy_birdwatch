@@ -523,3 +523,28 @@ fn a_trickling_client_does_not_hold_the_game() {
     assert!(started.elapsed() < std::time::Duration::from_secs(10), "the step waited {:?} behind the trickling client", started.elapsed());
     trickle.join().unwrap();
 }
+
+/// Pins the command line's side of undrawn shots: a shot of the first frame, which drew
+/// before Bevy's shaders loaded, fails with code 2 and says so, `--undrawn` takes it with
+/// a warning, also under `--json`, and after `wait drawn` a plain shot works.
+#[test]
+fn a_shot_of_an_undrawn_frame_fails_unless_accepted() {
+    let sessions = sessions("undrawn");
+    assert_eq!(birdwatch(&sessions, &["start", "--", env!("CARGO_BIN_EXE_meadow")]).0, OK);
+    birdwatch(&sessions, &["step", "1"]);
+    let (code, out) = birdwatch(&sessions, &["shot", "first"]);
+    assert_eq!(code, FAILED, "{out}");
+    assert!(out.contains("error: the frame drew without some of its render pipelines") && out.contains("--undrawn"), "{out}");
+    assert!(!sessions.join("default").join("first.png").exists(), "a failed shot left a file");
+
+    let (code, out) = birdwatch(&sessions, &["shot", "first", "--undrawn"]);
+    assert_eq!(code, OK, "{out}");
+    assert!(out.contains("warning: the frame drew without") && out.contains("file "), "{out}");
+    let (code, out) = birdwatch(&sessions, &["--json", "burst", "tiles", "1", "2", "--undrawn"]);
+    assert_eq!(code, OK, "{out}");
+    let answer: serde_json::Value = serde_json::from_str(out.trim()).unwrap();
+    assert!(answer["warnings"][0].as_str().is_some_and(|w| w.contains("drew without")), "{out}");
+
+    assert_eq!(birdwatch(&sessions, &["wait", "drawn", "--max", "10"]).0, OK);
+    assert_eq!(birdwatch(&sessions, &["shot", "drawn"]).0, OK);
+}

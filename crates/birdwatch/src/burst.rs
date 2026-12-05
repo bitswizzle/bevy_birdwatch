@@ -30,7 +30,7 @@ impl Driver {
                 let mut shots = Vec::new();
                 for index in 0..count {
                     if index > 0 { driver.step_frames(every)?; }
-                    shots.push(options.apply(crate::shot::rgba(driver.take_shot()?)?)?);
+                    shots.push(options.apply(crate::shot::rgba(driver.take_shot(options.undrawn)?)?)?);
                 }
                 let path = driver.png_path(name);
                 tile(&shots).save(&path).map_err(|e| cannot_write(&path, e))?;

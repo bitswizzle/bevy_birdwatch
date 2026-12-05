@@ -32,6 +32,20 @@ pub enum DriveError {
     NothingRendered,
     /// The GPU did not return a shot's image within this long.
     ShotTimeout(Duration),
+    /// The frame a shot would show drew without some render pipeline the game queued, so
+    /// the shot would miss what it draws. Bevy does not say which pipelines a frame used,
+    /// so every pipeline the game queued counts.
+    /// [`ShotOptions::undrawn`](crate::ShotOptions::undrawn) takes the shot anyway.
+    Undrawn {
+        /// Pipelines still waiting for a shader file to load or to compile. A later step
+        /// draws with them, which [`Driver::step_until_drawn`](crate::Driver::step_until_drawn)
+        /// waits for.
+        waiting: usize,
+        /// Why each shader that failed to compile failed, once per error, as Bevy's shader
+        /// compiler says. Bevy does not try such a shader again, so every later frame
+        /// lacks what it draws.
+        failed: Vec<String>,
+    },
     /// Reading or writing a file failed.
     Io(String),
     /// A client of [`crate::serve`] asked for something this game's birdwatch was built
@@ -107,6 +121,12 @@ impl std::fmt::Display for DriveError {
             Self::NoWindow => write!(f, "the app has no primary window, so it has nothing to take shots of"),
             Self::NothingRendered => write!(f, "no frame has rendered yet; step once before taking a shot"),
             Self::ShotTimeout(after) => write!(f, "the GPU returned no shot within {after:?}"),
+            Self::Undrawn { waiting, failed } => {
+                write!(f, "the frame drew without some of its render pipelines, so a shot would miss what they draw")?;
+                if *waiting > 0 { write!(f, "; {waiting} still waited for a shader file or compiled, which step_until_drawn waits for")?; }
+                if !failed.is_empty() { write!(f, "; {} shader(s) failed to compile, and no later frame will have them:\n{}", failed.len(), failed.join("\n"))?; }
+                write!(f, "\nShotOptions::undrawn(), or --undrawn on the command line, takes the shot anyway")
+            }
             Self::Io(why) => write!(f, "{why}"),
             Self::FeatureDisabled { feature, needed_for } => write!(f, "this game's birdwatch was built without the `{feature}` feature, so it cannot {needed_for}"),
             Self::UnsupportedRequest(what) => write!(f, "this game's birdwatch does not know {what}; update bevy_birdwatch to the command line's release"),

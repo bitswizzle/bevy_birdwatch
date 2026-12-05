@@ -254,9 +254,12 @@ impl Driver {
     ///
     /// Bevy does not say which pipelines a frame used, so every pipeline the game queued
     /// counts: one whose shader failed to compile keeps every later frame from counting as
-    /// drawn, whether the frame uses it or not, and Bevy's log names the failure.
-    /// Fails after `max_frames` steps, on an app without Bevy's renderer or one not built
-    /// with [`crate::headless`], and when a step fails as [`Driver::step`] can.
+    /// drawn, whether the frame uses it or not.
+    ///
+    /// Fails with [`DriveError::Undrawn`] at once when a shader failed to compile, naming
+    /// why, since no later frame can draw it, and after `max_frames` steps with pipelines
+    /// still waiting. Fails on an app without Bevy's renderer or one not built with
+    /// [`crate::headless`], and when a step fails as [`Driver::step`] can.
     pub fn step_until_drawn(&mut self, max_frames: u32) -> Result<u32, DriveError> {
         // Bevy loads shaders in wall time and takes them in only as the game steps, so the
         // frame that first needs a shader may lack it. On Metal the clear colour lands
@@ -266,8 +269,21 @@ impl Driver {
             || format!("step_until_drawn({max_frames})"),
             |driver| {
                 crate::shot::check_renderer(&driver.app)?;
-                // Before the first step nothing has drawn, and nothing has asked for a pipeline.
-                step_until(driver, max_frames, |driver| driver.frame > 0 && !crate::shot::frame_incomplete(&driver.app), |driver| driver.step_frames(1))
+                for taken in 0..=max_frames {
+                    // Before the first step nothing has drawn, and nothing has asked for a
+                    // pipeline.
+                    if driver.frame > 0 {
+                        match crate::shot::lacking(&driver.app) {
+                            None => return Ok(taken),
+                            Some(DriveError::Undrawn { failed, waiting }) if !failed.is_empty() => return Err(DriveError::Undrawn { waiting, failed }),
+                            Some(lacking) if taken == max_frames => return Err(lacking),
+                            Some(_) => {}
+                        }
+                    }
+                    if taken < max_frames { driver.step_frames(1)?; }
+                }
+                // Only an app that never stepped gets here, with no steps allowed.
+                Err(DriveError::NeverHeld { max_frames })
             },
         )
     }
@@ -276,14 +292,16 @@ impl Driver {
     /// advancing the game, so a shot changes nothing the game sees. A step draws with
     /// every render pipeline its frame needs once their shaders have loaded. The frame
     /// that first needs a shader whose file was still loading lacks it, in practice the
-    /// first step's, and its shot logs a warning: [`Driver::step_until_drawn`] steps past
-    /// such frames. Changes made through [`Driver::world_mut`] since the last step show
-    /// only after the next one.
+    /// first step's, and a shot of it fails: [`Driver::step_until_drawn`] steps past such
+    /// frames. Changes made through [`Driver::world_mut`] since the last step show only
+    /// after the next one.
     ///
+    /// Fails with [`DriveError::Undrawn`] when the frame drew without some render
+    /// pipeline, which [`Driver::save_shot`] with [`ShotOptions::undrawn`] takes anyway.
     /// Fails before the first step, since nothing has rendered yet, on an app without
     /// Bevy's renderer, or one not built with [`crate::headless`].
     pub fn shot(&mut self) -> Result<Image, DriveError> {
-        self.call(|| "shot()".into(), |driver| driver.take_shot())
+        self.call(|| "shot()".into(), |driver| driver.take_shot(false))
     }
 
     /// Saves a shot of the current frame as `<name>.png` in [`Driver::out`] and returns its
@@ -306,7 +324,7 @@ impl Driver {
     /// Takes a shot, frames it as `options` say, and saves it as a PNG at `path`, listed in
     /// the report once.
     fn write_shot(&mut self, path: &Path, options: ShotOptions) -> Result<(), DriveError> {
-        let rgba = options.apply(crate::shot::rgba(self.take_shot()?)?)?;
+        let rgba = options.apply(crate::shot::rgba(self.take_shot(options.undrawn)?)?)?;
         rgba.save(path).map_err(|e| crate::error::cannot_write(path, e))?;
         self.note_files(&[path.to_path_buf()]);
         Ok(())
@@ -327,13 +345,16 @@ impl Driver {
     fn save_failure_shot(&mut self, error: Option<&DriveError>) {
         if matches!(error, Some(DriveError::NoRenderer | DriveError::ShotTimeout(_))) || crate::shot::check_renderer(&self.app).is_err() { return; }
         let path = self.out.join("failure.png");
-        let _ = self.write_shot(&path, ShotOptions::default());
+        // A failure is worth seeing even on a frame that lacked a pipeline, which may be
+        // the failure itself.
+        let _ = self.write_shot(&path, ShotOptions::default().undrawn());
     }
 
-    /// A shot, watched like a step, since it waits on the GPU.
-    pub(crate) fn take_shot(&mut self) -> Result<Image, DriveError> {
+    /// A shot, watched like a step, since it waits on the GPU. `undrawn` takes a frame
+    /// that lacked a render pipeline rather than failing.
+    pub(crate) fn take_shot(&mut self, undrawn: bool) -> Result<Image, DriveError> {
         let (app, rendered) = (&self.app, self.frame > 0);
-        self.watchdog.watch(|| crate::shot::take(app, rendered))
+        self.watchdog.watch(|| crate::shot::take(app, rendered, undrawn))
     }
 
     /// The name set with [`DriverBuilder::name`], if any.

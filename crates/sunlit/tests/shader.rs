@@ -14,7 +14,7 @@ use bevy::{
     render::render_resource::AsBindGroup,
     shader::ShaderRef,
 };
-use bevy_birdwatch::{headless, DriveError, Driver};
+use bevy_birdwatch::{headless, DriveError, Driver, ShotOptions};
 
 /// A shader that paints everything magenta. It imports nothing, so the file alone is all
 /// the frame waits for.
@@ -136,14 +136,24 @@ fn a_shader_file_that_loads_late_draws_on_the_next_step() -> Result<(), DriveErr
 }
 
 /// Pins #80's review for a shader that fails to compile: Bevy stops retrying its pipeline
-/// and drops it from the pipelines it waits on, yet no frame draws what it would, so no
-/// frame counts as drawn and `step_until_drawn` gives up.
+/// and drops it from the pipelines it waits on, yet no frame draws what it would. So
+/// `step_until_drawn` fails at once, without stepping its frames, and names the compiler's
+/// error, and so does a shot, unless it accepts an undrawn frame. A broken shader once
+/// left only a warning in the log while shots saved pictures without what it draws.
 #[test]
-fn a_broken_shader_keeps_frames_from_counting_as_drawn() -> Result<(), DriveError> {
+fn a_broken_shader_fails_shots_and_names_its_error() -> Result<(), DriveError> {
     let mut bw = Driver::new(scene::<Broken>())?;
     bw.step_until_drawn(10)?;
     add_cube(&mut bw, Broken {});
     bw.step(1)?;
-    assert_eq!(bw.step_until_drawn(5).unwrap_err(), DriveError::NeverHeld { max_frames: 5 });
+    let frame = bw.frame();
+    let Err(DriveError::Undrawn { failed, .. }) = bw.step_until_drawn(600) else { panic!("a broken shader counted as drawn") };
+    assert_eq!(bw.frame(), frame, "step_until_drawn stepped though no step could help");
+    assert!(failed.len() == 1 && failed[0].contains("colour"), "the error does not name the undefined `colour`: {failed:?}");
+    let error = bw.save_shot("broken", ShotOptions::default()).unwrap_err();
+    assert!(matches!(&error, DriveError::Undrawn { failed, .. } if failed.len() == 1), "{error:?}");
+    assert!(error.to_string().contains("colour"), "{error}");
+    assert!(bw.shot().is_err(), "a plain shot took the undrawn frame");
+    assert!(bw.save_shot("broken", ShotOptions::default().undrawn())?.exists());
     Ok(())
 }

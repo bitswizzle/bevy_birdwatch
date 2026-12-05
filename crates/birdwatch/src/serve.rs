@@ -192,7 +192,10 @@ fn run(driver: &mut Driver, request: Request) -> Response {
             response.probes = Some(crate::probe::read_all(driver.world()));
             Ok(())
         }
-        Request::Shot { name, crop, scale } => shot_options(crop, scale).and_then(|options| driver.save_shot(&name, options)).map(|_| ()),
+        Request::Shot { name, crop, scale, undrawn } => shot_options(crop, scale, undrawn).and_then(|options| {
+            note_undrawn(driver, undrawn, &mut response);
+            driver.save_shot(&name, options)
+        }).map(|_| ()),
         #[cfg(feature = "picking")]
         Request::Click { target } => point(target).and_then(|target| driver.click(target).map(|_| ())),
         #[cfg(feature = "picking")]
@@ -211,7 +214,12 @@ fn run(driver: &mut Driver, request: Request) -> Response {
         Request::MouseRelease { button } => mouse_button(button).and_then(|button| driver.mouse().release(button)).map(|_| ()),
         Request::MouseHold { button, frames } => mouse_button(button).and_then(|button| driver.mouse().hold(button, frames)).map(|_| ()),
         Request::Ui => ui(driver).map(|ui| response.ui = Some(ui)),
-        Request::Burst { name, every, count, crop, scale } => shot_options(crop, scale).and_then(|options| driver.save_burst(&name, every, count.get(), options)).map(|_| ()),
+        // A burst steps between its shots, so only its first frame is checked here; its
+        // later frames lack a pipeline only when a shader failed, which the first shows.
+        Request::Burst { name, every, count, crop, scale, undrawn } => shot_options(crop, scale, undrawn).and_then(|options| {
+            note_undrawn(driver, undrawn, &mut response);
+            driver.save_burst(&name, every, count.get(), options)
+        }).map(|_| ()),
         Request::Record { name } => driver.start_recording(&name).map(|_| ()),
         Request::RecordStop => driver.stop_recording().map(|_| ()),
         // A recording still running is written before the answer, rather than when the
@@ -228,15 +236,22 @@ fn run(driver: &mut Driver, request: Request) -> Response {
     response
 }
 
-/// A request's crop and scale as the driver's shot options.
-fn shot_options(crop: Option<birdwatch_protocol::Crop>, scale: Option<NonZeroU32>) -> Result<ShotOptions, DriveError> {
+/// Warns in `response` that the shot about to be taken of the current frame lacks what
+/// some render pipeline draws, when the client accepted such a frame with `undrawn`. The
+/// driver itself only logs it, to a log the client may not read.
+fn note_undrawn(driver: &Driver, undrawn: bool, response: &mut Response) {
+    if undrawn && let Some(lacking) = crate::shot::lacking(&driver.app) { response.warnings.push(lacking.to_string()); }
+}
+
+/// A request's crop, scale, and acceptance of undrawn frames as the driver's shot options.
+fn shot_options(crop: Option<birdwatch_protocol::Crop>, scale: Option<NonZeroU32>, undrawn: bool) -> Result<ShotOptions, DriveError> {
     let crop = match crop {
         None => None,
         Some(birdwatch_protocol::Crop::Centre(size)) => Some(Crop::Centre(UVec2::from_array(size))),
         Some(birdwatch_protocol::Crop::Region([x, y, width, height])) => Some(Crop::region(x, y, width, height)),
         Some(other) => return Err(DriveError::UnsupportedRequest(format!("the crop {other:?}"))),
     };
-    Ok(ShotOptions { crop, scale: scale.unwrap_or(NonZeroU32::MIN) })
+    Ok(ShotOptions { crop, scale: scale.unwrap_or(NonZeroU32::MIN), undrawn })
 }
 
 /// `selector` as birdwatch's own selector. A text selector needs the `ui` feature, which

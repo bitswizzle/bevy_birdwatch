@@ -39,11 +39,15 @@ pub struct ShotOptions {
     /// block, so pixel art stays crisp. The enlarged image may be at most 16384 pixels on
     /// a side.
     pub scale: NonZeroU32,
+    /// Whether to take a shot of a frame that drew without some render pipeline, rather
+    /// than fail with [`DriveError::Undrawn`]. Such a shot misses what those pipelines
+    /// draw, and logs a warning.
+    pub undrawn: bool,
 }
 
 impl Default for ShotOptions {
     fn default() -> Self {
-        Self { crop: None, scale: NonZeroU32::MIN }
+        Self { crop: None, scale: NonZeroU32::MIN, undrawn: false }
     }
 }
 
@@ -60,6 +64,14 @@ impl ShotOptions {
         self
     }
 
+    /// These options, taking a shot of a frame that drew without some render pipeline
+    /// rather than failing with [`DriveError::Undrawn`], such as to see what a broken
+    /// shader leaves out.
+    pub fn undrawn(mut self) -> Self {
+        self.undrawn = true;
+        self
+    }
+
     /// The options as the report lists them after a call's other arguments, such as
     /// `, crop 310,495,100x170, scale 3`, or nothing for the defaults.
     pub(crate) fn describe(&self) -> String {
@@ -69,6 +81,7 @@ impl ShotOptions {
             None => String::new(),
         };
         if self.scale.get() > 1 { text.push_str(&format!(", scale {}", self.scale)); }
+        if self.undrawn { text.push_str(", undrawn"); }
         text
     }
 

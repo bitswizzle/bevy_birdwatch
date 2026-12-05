@@ -221,6 +221,11 @@ struct ShotArgs {
     /// tall, such as `--scale 3`, up to 16384 pixels on a side.
     #[arg(long)]
     scale: Option<NonZeroU32>,
+    /// Take the shot even when the frame drew without some render pipeline, such as one
+    /// whose shader failed to compile, rather than fail. The shot misses what those
+    /// pipelines draw, and a warning says what the frame lacked.
+    #[arg(long)]
+    undrawn: bool,
 }
 
 /// Runs the command line `args`, the program name first, and returns the exit code. It
@@ -289,8 +294,8 @@ fn execute(cli: Cli, p: &mut Printer) -> u8 {
             None => return p.fail(FAILED, &format!("a wait is PROBE=VALUE, a selector, or drawn, not {condition:?}")),
         },
         Commands::Probes => Request::Probes,
-        Commands::Shot { name, options: ShotArgs { crop, scale } } => match crop.as_deref().map(parse_crop).transpose() {
-            Ok(crop) => Request::Shot { name, crop, scale },
+        Commands::Shot { name, options: ShotArgs { crop, scale, undrawn } } => match crop.as_deref().map(parse_crop).transpose() {
+            Ok(crop) => Request::Shot { name, crop, scale, undrawn },
             Err(why) => return p.fail(FAILED, &why),
         },
         Commands::Click { target } => match parse_target(&target) {
@@ -329,8 +334,8 @@ fn execute(cli: Cli, p: &mut Printer) -> u8 {
             }
         }
         Commands::Ui => Request::Ui,
-        Commands::Burst { name, every, count, options: ShotArgs { crop, scale } } => match crop.as_deref().map(parse_crop).transpose() {
-            Ok(crop) => Request::Burst { name, every, count, crop, scale },
+        Commands::Burst { name, every, count, options: ShotArgs { crop, scale, undrawn } } => match crop.as_deref().map(parse_crop).transpose() {
+            Ok(crop) => Request::Burst { name, every, count, crop, scale, undrawn },
             Err(why) => return p.fail(FAILED, &why),
         },
         Commands::Record { name } if name == "stop" => Request::RecordStop,
@@ -806,6 +811,7 @@ fn print(response: &Response, p: &mut Printer) {
         return;
     }
     if let Some(error) = &response.error { writeln!(p.err, "error: {error}").ok(); }
+    for warning in &response.warnings { writeln!(p.err, "warning: {warning}").ok(); }
     writeln!(p.out, "frame {}", response.frame).ok();
     if let Some(steps) = response.steps { writeln!(p.out, "waited {steps} frames").ok(); }
     for change in &response.changes { writeln!(p.out, "probe {} = {} (frame {})", change.probe, change.value, change.frame).ok(); }

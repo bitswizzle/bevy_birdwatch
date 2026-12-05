@@ -69,9 +69,11 @@ fn recorded_frames_are_as_complete_as_shots() -> Result<(), DriveError> {
     bw.world_mut().resource_mut::<NextState<Screen>>().set(Screen::Playing);
     bw.start_recording("start")?;
     let mut shots = Vec::new();
-    for _ in 0..10 {
+    for step in 1..=10 {
         bw.step(1)?;
-        shots.push(bw.shot()?.data.unwrap());
+        // The first frames lack pipelines, so the shots take them as they drew.
+        let shot = bw.save_shot(&format!("step-{step}"), ShotOptions::default().undrawn())?;
+        shots.push(image::open(shot).unwrap().to_rgba8().into_raw());
     }
     let files = bw.stop_recording()?;
     let (frames, _) = apng_frames(&files[0]);
