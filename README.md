@@ -446,7 +446,8 @@ let mut game = Lockstep::new([server(server_address)?, client(joining)?]).with_l
 Traffic that a driver sends during frame F reaches the other side's step in frame
 F + delay. Jitter varies each delay by up to its frames either way. A lost UDP datagram is
 dropped. A lost TCP chunk stalls for `stall` frames, with everything behind it, as a
-retransmission would. The seed makes the same traffic see the same losses and delays.
+retransmission would. The seed makes the same traffic see the same losses and delays, as
+long as the game and the operating system hand it to the link in the same order.
 
 WebSocket runs over TCP and QUIC over UDP. A protocol that checks the address its clients
 dialled, such as netcode's connect token, must accept the link's address too. A link

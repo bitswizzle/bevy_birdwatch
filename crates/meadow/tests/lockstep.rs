@@ -301,6 +301,30 @@ fn a_seeded_link_drops_the_same_datagrams() -> Result<(), DriveError> {
     Ok(())
 }
 
+/// Pins a seeded link's loss with several clients (#67): the link reads the server's
+/// answers to each client in the order it first heard from them, so the same seed drops
+/// the same datagrams for each client on every run. The link once kept clients in a hash
+/// map, whose order changes between runs, and the answers drew their losses in that order.
+#[test]
+fn a_seeded_link_drops_the_same_datagrams_for_each_client() -> Result<(), DriveError> {
+    let run = || -> Result<[Vec<String>; 2], DriveError> {
+        let address = free_udp_address()?;
+        let order = RunOrder::default();
+        let link = Link::to(address).loss(0.3).seed(7).bind()?;
+        let joining = link.address();
+        let mut game = Lockstep::new([server(address, order.clone())?, client("a", joining, order.clone())?, client("b", joining, order)?]).with_link(link);
+        game.step(40)?;
+        Ok([received(&game, 1), received(&game, 2)])
+    };
+    let first = run()?;
+    // Two clients' answers came in either order with even odds, so ten equal runs leave
+    // about one chance in 500 that hash order went unnoticed.
+    for _ in 1..10 {
+        assert_eq!(first, run()?);
+    }
+    Ok(())
+}
+
 /// A render-less TCP server that echoes every byte it reads and notes when a client
 /// closes its side.
 #[derive(Resource)]

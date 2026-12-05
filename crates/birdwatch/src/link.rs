@@ -2,7 +2,7 @@
 //! they simulate count in frames, not in wall time.
 
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::VecDeque,
     io::{ErrorKind, Read, Write},
     net::{IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpListener, TcpStream, UdpSocket},
     time::Duration,
@@ -106,7 +106,7 @@ impl LinkBuilder {
             };
             front.set_nonblocking(true).map_err(io)?;
             if let Some(tcp) = &tcp { tcp.listener.set_nonblocking(true).map_err(io)?; }
-            let udp = Udp { front, upstream: HashMap::new(), queue: Vec::new(), sequence: 0, buf: vec![0; MAX_DATAGRAM] };
+            let udp = Udp { front, upstream: Vec::new(), queue: Vec::new(), sequence: 0, buf: vec![0; MAX_DATAGRAM] };
             let barrier = Barrier::bind(loopback).map_err(io)?;
             return Ok(Link { server, address, conditions: self.conditions, random: Random(self.seed), frame: 0, udp, tcp, barrier });
         }
@@ -238,14 +238,24 @@ impl Barrier {
 struct Udp {
     /// The socket clients send to.
     front: UdpSocket,
-    /// Each client's socket toward the server, by the client's address.
-    upstream: HashMap<SocketAddr, UdpSocket>,
+    /// Each client's socket toward the server, in the order the link first heard from
+    /// the client. Answers are read in this order and draw their loss and jitter in it,
+    /// so it must not depend on the clients' addresses: a hash map's order changes
+    /// between runs, and sorting by address follows ephemeral ports, which change too.
+    upstream: Vec<Upstream>,
     queue: Vec<Datagram>,
     /// Counts datagrams read, so those due together leave in the order they came.
     sequence: u64,
     /// Room for the largest datagram, kept between pumps, since a lockstep pumps after
     /// every driver's step.
     buf: Vec<u8>,
+}
+
+/// A client's socket toward the server.
+#[derive(Debug)]
+struct Upstream {
+    client: SocketAddr,
+    socket: UdpSocket,
 }
 
 /// A datagram the link holds.
@@ -257,6 +267,15 @@ struct Datagram {
     client: SocketAddr,
     to_server: bool,
     data: Vec<u8>,
+}
+
+impl Upstream {
+    /// The socket toward the server of the client at `client`, if the link has heard from
+    /// it. A link serves a handful of clients, so a scan is cheap and spares a second
+    /// index that would have to stay in step with the list.
+    fn of(upstream: &[Upstream], client: SocketAddr) -> Option<&UdpSocket> {
+        upstream.iter().find(|upstream| upstream.client == client).map(|upstream| &upstream.socket)
+    }
 }
 
 impl Udp {
@@ -273,11 +292,11 @@ impl Udp {
         }
         let local = self.front.local_addr().map_or(server.ip(), |address| address.ip());
         for (client, _, _) in &read {
-            if !self.upstream.contains_key(client) && let Some(socket) = upstream_socket(local, server) {
-                self.upstream.insert(*client, socket);
+            if Upstream::of(&self.upstream, *client).is_none() && let Some(socket) = upstream_socket(local, server) {
+                self.upstream.push(Upstream { client: *client, socket });
             }
         }
-        for (client, socket) in &self.upstream {
+        for Upstream { client, socket } in &self.upstream {
             loop {
                 match socket.recv(buf) {
                     Ok(len) => read.push((*client, false, buf[..len].to_vec())),
@@ -297,7 +316,7 @@ impl Udp {
         for datagram in self.queue.drain(..ready) {
             // UDP promises nothing, so a datagram that cannot be sent is lost like any other.
             if datagram.to_server {
-                if let Some(socket) = self.upstream.get(&datagram.client) { let _ = socket.send(&datagram.data); }
+                if let Some(socket) = Upstream::of(&self.upstream, datagram.client) { let _ = socket.send(&datagram.data); }
             } else {
                 let _ = self.front.send_to(&datagram.data, datagram.client);
             }
