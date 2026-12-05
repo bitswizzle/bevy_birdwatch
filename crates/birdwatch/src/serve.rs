@@ -192,7 +192,10 @@ fn run(driver: &mut Driver, request: Request) -> Response {
             waited_for = Some(target.to_string());
             driver.step_until(max_frames, |world| crate::select::find_all(world, &target).is_ok_and(|found| !found.is_empty())).map(|steps| response.steps = Some(steps))
         }),
-        Request::WaitDrawn { max_frames } => driver.step_until_drawn(max_frames).map(|steps| response.steps = Some(steps)),
+        Request::WaitDrawn { max_frames } => {
+            waited_for = Some("drawn".to_string());
+            driver.step_until_drawn(max_frames).map(|steps| response.steps = Some(steps))
+        }
         Request::Probes => {
             response.probes = Some(crate::probe::read_all(driver.world()));
             Ok(())
