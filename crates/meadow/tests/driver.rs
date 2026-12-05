@@ -911,6 +911,8 @@ fn pixels_and_regions_read_the_pond_s_colour() -> Result<(), DriveError> {
     assert!(near(bw.pixel(x, y)?, pond), "{:?} is not the pond's {pond:?}", bw.pixel(x, y)?);
     let inside = bw.measure(ShotOptions::default().crop(Crop::region(x - 40, y - 20, 80, 40)))?;
     assert_eq!((inside.pixels, inside.spread), (3200, [0.0; 4]));
+    let enlarged = bw.measure(ShotOptions::default().crop(Crop::region(x - 40, y - 20, 80, 40)).scale(4))?;
+    assert_eq!(enlarged.pixels, 3200, "the scale changed what was measured");
     assert!(near(inside.mean.map(|v| v.round() as u8), pond), "{inside:?}");
     let across = bw.measure(ShotOptions::default().crop(Crop::region(x - 100, y - 20, 80, 40)))?;
     assert!(across.spread[1] > 10.0, "a region across the pond's edge does not spread: {across:?}");

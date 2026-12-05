@@ -353,10 +353,11 @@ impl Driver {
     /// The colours of a shot of the current frame, cropped as `options` say: each RGBA
     /// channel's mean, spread, and range, such as to check that a region is the colour it
     /// should be, or how strong a texture shows. [`ShotOptions::default`] measures the
-    /// whole shot, and enlarging changes nothing measured.
+    /// whole shot. The options' scale is ignored, so the pixels counted are the shot's.
     ///
     /// Fails as [`Driver::shot`] does, and when a crop does not fit the shot.
     pub fn measure(&mut self, options: ShotOptions) -> Result<crate::diff::Measure, DriveError> {
+        let options = ShotOptions { scale: std::num::NonZeroU32::MIN, ..options };
         self.call(
             || format!("measure({})", options.describe().trim_start_matches(", ")),
             |driver| {
