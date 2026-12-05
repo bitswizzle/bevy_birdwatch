@@ -388,20 +388,24 @@ impl Driver {
         self.depth += 1;
     }
 
-    /// Ends the call [`Driver::begin_call`] started, as `end` says, and saves a failure
-    /// shot when the call failed.
+    /// Ends the call [`Driver::begin_call`] started, as `end` says. A call that returned
+    /// an error also saves a failure shot.
     pub(crate) fn end_call(&mut self, end: CallEnd<'_>) {
         self.depth -= 1;
         if self.depth > 0 { return; }
-        let (error, shot_error) = match end {
-            CallEnd::Returned(error) => (error.map(ToString::to_string), error),
-            CallEnd::Panicked => (Some(PANICKED.to_string()), None),
-        };
-        let failed = error.is_some();
-        // The report's guard drops with this statement, before the shot, which can wait
-        // on the GPU while the watchdog needs the report to name a hung call.
-        self.report().finish_running(error);
-        if failed { self.save_failure_shot(shot_error); }
+        match end {
+            CallEnd::Returned(error) => {
+                // The report's guard drops with this statement, before the shot, which can
+                // wait on the GPU while the watchdog needs the report to name a hung call.
+                self.report().finish_running(error.map(ToString::to_string));
+                if error.is_some() { self.save_failure_shot(error); }
+            }
+            // A call a panic ended runs while the panic unwinds, where a second panic aborts
+            // the process. A failure shot reads back from the GPU and panics again when the
+            // panic came from the readback, so the call only notes the failure. The driver
+            // shoots the frame if it drops during the panic.
+            CallEnd::Panicked => self.report().finish_running(Some(PANICKED.into())),
+        }
     }
 
     pub(crate) fn step_frames(&mut self, n: u32) -> Result<(), DriveError> {
@@ -536,8 +540,12 @@ pub(crate) fn step_until<S: ?Sized>(state: &mut S, max_frames: u32, mut holds: i
 impl Drop for Driver {
     fn drop(&mut self) {
         // The panicking test may have failed on what the frame shows, so the shot comes
-        // before anything else changes the app.
-        if std::thread::panicking() { self.save_failure_shot(None); }
+        // before anything else changes the app. A panic that escaped this `drop` while the
+        // first one unwinds would abort the process, and the shot panics again when the
+        // first panic came from its readback, so a shot that panics is dropped.
+        if std::thread::panicking() {
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.save_failure_shot(None)));
+        }
         let app = &mut self.app;
         self.watchdog.watch(|| crate::shot::finish_compiling(app));
         self.finish_recording_on_drop();

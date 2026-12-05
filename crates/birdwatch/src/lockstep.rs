@@ -79,8 +79,9 @@ impl Lockstep {
     /// Lends out driver `index`, so any call on it keeps the lockstep in step: each frame
     /// it steps, such as the three of a click, advances every driver one frame, in order.
     /// The other drivers record the loan as one call, `lockstep driver(index)`, failed
-    /// when any driver's step failed, or with `panicked` when the loan drops while a
-    /// panic unwinds. Dropping the loan returns the driver.
+    /// when any driver's step failed, or with `panicked` when a panic unwound through one
+    /// of the loan's steps or the loan drops while a panic unwinds. Dropping the loan
+    /// returns the driver.
     ///
     /// Panics when `index` is out of range, as a slice's index does.
     pub fn driver(&mut self, index: usize) -> LockstepDriver<'_> {
@@ -204,11 +205,16 @@ impl Drop for LockstepDriver<'_> {
     fn drop(&mut self) {
         let Some(mut driver) = self.driver.take() else { return };
         let Some(mut peers) = driver.peers.take() else { return };
+        // A panic outside the loan's steps, such as in a lent driver's `step_until`
+        // condition or the test's own assertion, is known here only as the unwind that drops
+        // the loan, which ends the loan's call as one the panic ended.
         let failed = peers.failed.take();
-        // A loan has no call of its own to scope, since the test holds it, so a panic is
-        // known here only as the unwind that drops it. A panic the test caught inside the
-        // loan leaves the peers' call as it stands, and the lent driver's report names it.
-        let end = if std::thread::panicking() { CallEnd::Panicked } else { CallEnd::Returned(failed.as_ref()) };
+        let end = match &failed {
+            _ if std::thread::panicking() => CallEnd::Panicked,
+            Some(StepFailure::Panicked) => CallEnd::Panicked,
+            Some(StepFailure::Error(error)) => CallEnd::Returned(Some(error)),
+            None => CallEnd::Returned(None),
+        };
         for peer in peers.iter_mut() { peer.end_call(end); }
         let Peers { mut before, after, links, .. } = peers;
         before.push(driver);
@@ -223,26 +229,53 @@ pub(crate) struct Peers {
     before: Vec<Driver>,
     after: Vec<Driver>,
     links: Vec<Link>,
-    /// The first step that failed during the loan, which fails the loan's call in the
-    /// peers' reports, as a failed step fails [`Lockstep::step`] in every report.
-    failed: Option<DriveError>,
+    /// How the first step that failed during the loan failed, which fails the loan's call
+    /// in the peers' reports, as a failed step fails [`Lockstep::step`] in every report.
+    failed: Option<StepFailure>,
+}
+
+/// How a step of a loan failed.
+enum StepFailure {
+    /// The step returned this error.
+    Error(DriveError),
+    /// A panic unwound through the step.
+    Panicked,
 }
 
 impl Peers {
     /// Steps the drivers before `lent`, `lent` itself, and the drivers after it, one
     /// frame each, with the links pumped around them.
     pub(crate) fn step_around(&mut self, lent: &mut Driver) -> Result<(), DriveError> {
-        begin_frame(&mut self.links);
-        let result = step_each(&mut self.before, &mut self.links)
+        let Peers { before, after, links, failed } = self;
+        // The test may catch a panic from a game system here and keep the loan, so the loan
+        // notes the panic as the step unwinds rather than only when the loan drops.
+        let mut step = StepScope { failed, running: true };
+        begin_frame(links);
+        let result = step_each(before, links)
             .and_then(|()| lent.step_frame())
-            .map(|()| pump(&mut self.links))
-            .and_then(|()| step_each(&mut self.after, &mut self.links));
-        if let Err(error) = &result { self.failed.get_or_insert_with(|| error.clone()); }
+            .map(|()| pump(links))
+            .and_then(|()| step_each(after, links));
+        step.running = false;
+        if let Err(error) = &result { step.failed.get_or_insert_with(|| StepFailure::Error(error.clone())); }
         result
     }
 
     fn iter_mut(&mut self) -> impl Iterator<Item = &mut Driver> {
         self.before.iter_mut().chain(self.after.iter_mut())
+    }
+}
+
+/// Notes in a loan's peers that a panic unwound through one of the loan's steps.
+struct StepScope<'a> {
+    failed: &'a mut Option<StepFailure>,
+    /// Whether the step still runs. Only a panic unwinding through the step drops the
+    /// scope while it does.
+    running: bool,
+}
+
+impl Drop for StepScope<'_> {
+    fn drop(&mut self) {
+        if self.running { self.failed.get_or_insert(StepFailure::Panicked); }
     }
 }
 

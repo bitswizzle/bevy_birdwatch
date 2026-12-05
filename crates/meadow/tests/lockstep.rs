@@ -522,3 +522,28 @@ fn a_caught_panic_fails_the_lockstep_call_and_later_calls_are_recorded() -> Resu
     }
     Ok(())
 }
+
+/// Pins a panic in a peer's game system during a loan's step, caught while the test keeps
+/// the loan (#51): the peer's report fails the loan with `panicked` once the loan drops,
+/// although no panic unwinds then, and the lent driver's report fails its step. The test
+/// steps no further, since the peer's game may not step again safely.
+#[test]
+fn a_caught_panic_in_a_peer_fails_the_loan_in_its_report() -> Result<(), DriveError> {
+    let order = RunOrder::default();
+    let mut server = render_less("server", order.clone());
+    server.add_systems(Update, (note_frame, |me: Res<AppFrames>| assert!(me.frame != 2, "the server panicked on purpose")).chain());
+    let mut game = Lockstep::new([Driver::new(server)?, Driver::new(render_less("a", order))?]);
+    game.step(1)?;
+    {
+        let mut client = game.driver(1);
+        let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| client.step(1).map(|_| ())));
+        assert!(unwound.is_err(), "the server did not panic");
+    }
+    let folders: Vec<_> = (0..2).map(|i| game[i].out().to_path_buf()).collect();
+    drop(game);
+    let peer = common::report(&folders[0]);
+    assert_eq!(peer["summary"]["result"], "error");
+    assert_eq!(common::calls(&peer), ["lockstep step(1) at 0", "lockstep driver(1) at 1: panicked"]);
+    assert_eq!(common::calls(&common::report(&folders[1])), ["lockstep step(1) at 0", "step(1) at 1: panicked"]);
+    Ok(())
+}

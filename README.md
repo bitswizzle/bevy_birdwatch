@@ -495,7 +495,7 @@ Dropping the driver writes `report.json` into that folder. The report opens with
 | `frames` | Steps taken |
 | `step_ms` | The steps' wall times in milliseconds: `mean`, `median`, `p95`, `p99`, and `max` |
 | `failed_call` | The last call that failed, with its frame and error. A call fails when it returns an error, or with the error `panicked` when a panic ends it |
-| `files` | Files the driver wrote, including `failure.png`: the frame as it stood when a call last failed, or when the test panicked |
+| `files` | Files the driver wrote, including `failure.png`: the frame as it stood when a call last returned an error, or when the driver dropped during a panic |
 
 The rest of the report holds the run's detail:
 

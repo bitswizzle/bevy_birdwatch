@@ -650,6 +650,62 @@ fn an_uncaught_panic_names_the_call_it_ended() -> Result<(), DriveError> {
     Ok(())
 }
 
+/// Has the render world drop `ViewTargetAttachments` after the next frame renders, so the
+/// shot of that frame panics inside its readback.
+#[derive(Resource)]
+struct BreakReadback;
+
+/// Meadow, whose shots panic inside their readback once the test inserts [`BreakReadback`].
+fn readback_breaking_app() -> App {
+    use bevy::render::{view::ViewTargetAttachments, Extract, ExtractSchedule, Render, RenderApp, RenderSystems};
+    let mut app = meadow_app();
+    let render = app.sub_app_mut(RenderApp);
+    render.add_systems(ExtractSchedule, |main: Extract<Option<Res<BreakReadback>>>, mut commands: Commands| {
+        if main.is_some() { commands.insert_resource(BreakReadback); }
+    });
+    render.add_systems(Render, (|broken: Option<Res<BreakReadback>>, mut commands: Commands| {
+        if broken.is_some() { commands.remove_resource::<ViewTargetAttachments>(); }
+    }).in_set(RenderSystems::PostCleanup));
+    app
+}
+
+/// The child half of `a_panic_inside_a_shot_reaches_the_test`. It does nothing unless that
+/// test runs it, since a second panic while the first unwinds aborts the whole process.
+#[test]
+fn shot_panic_child() -> Result<(), DriveError> {
+    let Some(out) = std::env::var_os("BIRDWATCH_SHOT_PANIC_OUT") else { return Ok(()) };
+    let mut bw = Driver::builder(readback_breaking_app()).out(out).build()?;
+    bw.step(3)?;
+    bw.world_mut().insert_resource(BreakReadback);
+    bw.step(1)?;
+    let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| bw.shot()));
+    let payload = unwound.expect_err("the shot did not panic");
+    let message = payload.downcast_ref::<String>().cloned().unwrap_or_default();
+    // Bevy names the missing resource only with its `debug` feature.
+    assert!(message.starts_with("Requested resource") && message.contains("does not exist"), "not the readback's panic: {message:?}");
+    // The driver drops while this shot's panic unwinds, and shoots the frame again.
+    let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || bw.shot().map(|_| ())));
+    assert!(unwound.is_err(), "the second shot did not panic");
+    Ok(())
+}
+
+/// Pins a panic inside a call's own readback (#51): the call only notes the failure as the
+/// panic unwinds, so the test gets the readback's panic rather than an abort from a failure
+/// shot that panicked again. A driver that drops during such a panic drops a failure shot
+/// that panics too. It runs in a child process, since an abort would end this one.
+#[test]
+fn a_panic_inside_a_shot_reaches_the_test() {
+    let out = std::env::temp_dir().join(format!("birdwatch-shot-panic-{}", std::process::id()));
+    let output = run_child(&["--exact", "shot_panic_child", "--nocapture"], &[("BIRDWATCH_SHOT_PANIC_OUT", out.as_os_str())]);
+    assert!(output.status.success(), "the child ended with {:?}:\n{}", output.status, String::from_utf8_lossy(&output.stderr));
+    let report = common::report(&out);
+    std::fs::remove_dir_all(&out).ok();
+    assert_eq!(report["summary"]["result"], "panicked");
+    assert_eq!(report["summary"]["failed_call"]["call"], "shot()");
+    assert_eq!(report["summary"]["failed_call"]["error"], "panicked");
+    assert_eq!(common::calls(&report), ["step(3) at 0", "world_mut() at 3", "step(1) at 3", "shot() at 4: panicked", "shot() at 4: panicked"]);
+}
+
 /// The RGBA pixels of the PNG at `path`.
 fn png_pixels(path: &std::path::Path) -> Vec<u8> {
     image::open(path).unwrap_or_else(|e| panic!("cannot open {}: {e}", path.display())).to_rgba8().into_raw()
