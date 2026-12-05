@@ -459,7 +459,9 @@ struct PanicNow;
 
 /// Pins a panic in a game system during a lent driver's step: the lockstep keeps every
 /// driver, so it can still stop its recording, rather than losing the drivers the loan
-/// held and failing again as it drops.
+/// held and failing again as it drops. Every report fails the call the panic ended with
+/// `panicked` (#51): the lent driver's step, and the loan in its peer's report. The test
+/// steps no further, since a game whose system panicked may not step again safely.
 #[test]
 fn a_panic_in_a_lent_driver_keeps_every_driver() -> Result<(), DriveError> {
     let game = || {
@@ -480,5 +482,43 @@ fn a_panic_in_a_lent_driver_keeps_every_driver() -> Result<(), DriveError> {
     assert!(unwound.is_err(), "the game did not panic");
     assert_eq!(lockstep.len(), 2, "the lockstep lost drivers");
     assert!(!lockstep.stop_recording()?.is_empty(), "the recording wrote nothing");
+    let folders: Vec<_> = (0..2).map(|i| lockstep[i].out().to_path_buf()).collect();
+    drop(lockstep);
+    let before = ["lockstep step(2) at 0", "lockstep start_recording(\"panic\") at 2", "lockstep step(2) at 2"];
+    // The peer stepped its frame of the loan before the lent driver's game panicked.
+    let peer = [&before[..], &["lockstep driver(1) at 4: panicked", "lockstep stop_recording() at 5"]].concat();
+    let lent = [&before[..], &["world_mut() at 4", "step(1) at 4: panicked", "lockstep stop_recording() at 4"]].concat();
+    for (folder, calls) in folders.iter().zip([peer, lent]) {
+        let report = common::report(folder);
+        assert_eq!(common::calls(&report), calls, "in {}", folder.display());
+        assert_eq!(report["summary"]["failed_call"]["error"], "panicked");
+    }
+    Ok(())
+}
+
+/// Pins #51 in a lockstep: a panic in a condition fails the call it ended in every report
+/// it was recorded in, with `panicked`, both for a lockstep call and for a call on a lent
+/// driver, whose peers record the loan as failed. A test that catches the panic can go on,
+/// and every report records the calls after it.
+#[test]
+fn a_caught_panic_fails_the_lockstep_call_and_later_calls_are_recorded() -> Result<(), DriveError> {
+    let order = RunOrder::default();
+    let mut game = Lockstep::new([Driver::new(render_less("a", order.clone()))?, Driver::new(render_less("b", order))?]);
+    game.step(1)?;
+    let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| game.step_until(5, |_| panic!("the condition panicked on purpose"))));
+    assert!(unwound.is_err(), "the lockstep condition did not panic");
+    let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| game.driver(1).step_until(5, |_| panic!("the condition panicked on purpose"))));
+    assert!(unwound.is_err(), "the lent driver's condition did not panic");
+    game.step(1)?;
+    game.driver(1).step(1)?;
+    let folders: Vec<_> = (0..2).map(|i| game[i].out().to_path_buf()).collect();
+    drop(game);
+    let peer = ["lockstep step(1) at 0", "lockstep step_until(5) at 1: panicked", "lockstep driver(1) at 1: panicked", "lockstep step(1) at 1", "lockstep driver(1) at 2"];
+    let lent = ["lockstep step(1) at 0", "lockstep step_until(5) at 1: panicked", "step_until(5) at 1: panicked", "lockstep step(1) at 1", "step(1) at 2"];
+    for (folder, calls) in folders.iter().zip([peer, lent]) {
+        let report = common::report(folder);
+        assert_eq!(report["summary"]["frames"], 3);
+        assert_eq!(common::calls(&report), calls, "in {}", folder.display());
+    }
     Ok(())
 }

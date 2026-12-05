@@ -25,3 +25,15 @@ pub fn playing() -> Result<Driver, DriveError> {
 pub fn report(out: &Path) -> serde_json::Value {
     serde_json::from_str(&std::fs::read_to_string(out.join("report.json")).unwrap()).unwrap()
 }
+
+/// Every call in `report`, in order, as `<call> at <frame>`, followed by `: <error>` for
+/// a call that failed.
+pub fn calls(report: &serde_json::Value) -> Vec<String> {
+    report["calls"].as_array().unwrap().iter().map(|c| {
+        let call = format!("{} at {}", c["call"].as_str().unwrap(), c["frame"]);
+        match c["error"].as_str() {
+            Some(error) => format!("{call}: {error}"),
+            None => call,
+        }
+    }).collect()
+}

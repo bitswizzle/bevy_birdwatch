@@ -606,6 +606,50 @@ fn the_report_sums_up_step_times_and_stalls() -> Result<(), DriveError> {
     Ok(())
 }
 
+/// Pins #51: a panic inside a call, here in a `step_until` condition, fails that call in
+/// the report with the error `panicked` and reaches the test with its own payload. A test
+/// that catches it can go on, and the report records the calls after it. The condition
+/// panics before any step, so no game system is left half run.
+#[test]
+fn a_caught_panic_fails_its_call_and_later_calls_are_recorded() -> Result<(), DriveError> {
+    let mut bw = render_less(false)?;
+    let out = bw.out().to_path_buf();
+    bw.step(1)?;
+    let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| bw.step_until(5, |_| panic!("the condition panicked on purpose"))));
+    assert_eq!(unwound.unwrap_err().downcast_ref::<&str>(), Some(&"the condition panicked on purpose"));
+    bw.step(1)?;
+    bw.step(2)?;
+    drop(bw);
+    let report = common::report(&out);
+    assert_eq!(report["summary"]["result"], "error");
+    assert_eq!(report["summary"]["frames"], 4);
+    assert_eq!(report["summary"]["failed_call"]["call"], "step_until(5)");
+    assert_eq!(report["summary"]["failed_call"]["error"], "panicked");
+    assert_eq!(common::calls(&report), ["step(1) at 0", "step_until(5) at 1: panicked", "step(1) at 1", "step(2) at 2"]);
+    Ok(())
+}
+
+/// Pins #51 for a panic the test does not catch: the driver drops while it unwinds, the
+/// report's result is `panicked`, and its failed call is the call the panic ended.
+#[test]
+fn an_uncaught_panic_names_the_call_it_ended() -> Result<(), DriveError> {
+    let bw = render_less(false)?;
+    let out = bw.out().to_path_buf();
+    let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+        let mut bw = bw;
+        bw.step(2).unwrap();
+        let _ = bw.step_until(5, |_| panic!("the condition panicked on purpose"));
+    }));
+    assert!(unwound.is_err(), "the condition did not panic");
+    let report = common::report(&out);
+    assert_eq!(report["summary"]["result"], "panicked");
+    assert_eq!(report["summary"]["failed_call"]["call"], "step_until(5)");
+    assert_eq!(report["summary"]["failed_call"]["frame"], 2);
+    assert_eq!(report["summary"]["failed_call"]["error"], "panicked");
+    assert_eq!(common::calls(&report), ["step(2) at 0", "step_until(5) at 2: panicked"]);
+    Ok(())
+}
+
 /// The RGBA pixels of the PNG at `path`.
 fn png_pixels(path: &std::path::Path) -> Vec<u8> {
     image::open(path).unwrap_or_else(|e| panic!("cannot open {}: {e}", path.display())).to_rgba8().into_raw()

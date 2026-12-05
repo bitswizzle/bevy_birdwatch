@@ -21,7 +21,8 @@ use crate::{
 ///
 /// Dropping the driver writes `report.json` into [`Driver::out`]: every call made on the
 /// driver with the frame it started on, the wall time of every step, and the files
-/// written, behind a summary of the run.
+/// written, behind a summary of the run. A call that a panic ended is listed as failed
+/// with the error `panicked`, and the panic goes on unchanged.
 // Each feature's module adds its methods in an `impl Driver` block of its own, beside the
 // code they use, so the fields those modules need are visible to the crate.
 pub struct Driver {
@@ -373,28 +374,34 @@ impl Driver {
 
     /// Runs `body` as the driver call `name` describes, and records it in the report
     /// unless another call is running it.
-    pub(crate) fn call<T>(&mut self, name: impl FnOnce() -> String, body: impl FnOnce(&mut Self) -> Result<T, DriveError>) -> Result<T, DriveError> {
-        self.begin_call(name);
-        let result = body(self);
-        self.end_call(result.as_ref().err());
-        result
+    pub(crate) fn call<T>(&mut self, name: impl Fn() -> String, body: impl FnOnce(&mut Self) -> Result<T, DriveError>) -> Result<T, DriveError> {
+        run_call(self, name, body)
     }
 
     /// Starts the driver call `name` describes, recorded in the report unless another call
-    /// is running. A lockstep spans one call over steps it interleaves with other drivers,
-    /// so it begins and ends calls itself, in pairs.
+    /// is running. Every call must end with [`Driver::end_call`], also when a panic
+    /// unwinds through it, or every later call counts as nested and goes unrecorded.
+    /// [`run_call`] pairs them for a call that one function spans. A lockstep's loan spans
+    /// a call over the loan's life, so the loan begins it and its `Drop` ends it.
     pub(crate) fn begin_call(&mut self, name: impl FnOnce() -> String) {
         if self.depth == 0 { self.report().running = Some(Call::new(name(), self.frame)); }
         self.depth += 1;
     }
 
-    /// Ends the call [`Driver::begin_call`] started, failed with `error` when it has one.
-    pub(crate) fn end_call(&mut self, error: Option<&DriveError>) {
+    /// Ends the call [`Driver::begin_call`] started, as `end` says, and saves a failure
+    /// shot when the call failed.
+    pub(crate) fn end_call(&mut self, end: CallEnd<'_>) {
         self.depth -= 1;
-        if self.depth == 0 {
-            self.report().finish_running(error.map(ToString::to_string));
-            if error.is_some() { self.save_failure_shot(error); }
-        }
+        if self.depth > 0 { return; }
+        let (error, shot_error) = match end {
+            CallEnd::Returned(error) => (error.map(ToString::to_string), error),
+            CallEnd::Panicked => (Some(PANICKED.to_string()), None),
+        };
+        let failed = error.is_some();
+        // The report's guard drops with this statement, before the shot, which can wait
+        // on the GPU while the watchdog needs the report to name a hung call.
+        self.report().finish_running(error);
+        if failed { self.save_failure_shot(shot_error); }
     }
 
     pub(crate) fn step_frames(&mut self, n: u32) -> Result<(), DriveError> {
@@ -458,6 +465,61 @@ struct PeersBack<'a> {
 impl Drop for PeersBack<'_> {
     fn drop(&mut self) {
         self.driver.peers = self.peers.take();
+    }
+}
+
+/// The error the report gives a call that a panic ended.
+const PANICKED: &str = "panicked";
+
+/// How a driver call ended, for [`Driver::end_call`].
+#[derive(Clone, Copy)]
+pub(crate) enum CallEnd<'a> {
+    /// The call returned, failed with the error when it has one.
+    Returned(Option<&'a DriveError>),
+    /// A panic unwound through the call. It fails with [`PANICKED`].
+    Panicked,
+}
+
+/// What a call runs on: one driver, or a lockstep, which records its calls as one call in
+/// every driver's report.
+pub(crate) trait CallTarget {
+    /// The drivers whose reports record the call.
+    fn drivers(&mut self) -> &mut [Driver];
+}
+
+impl CallTarget for Driver {
+    fn drivers(&mut self) -> &mut [Driver] {
+        std::slice::from_mut(self)
+    }
+}
+
+/// Runs `body` on `target` as the call `name` describes, begun and ended in the report of
+/// each of its drivers. A panic in `body` ends the call too, failed with [`PANICKED`], and
+/// goes on unwinding with its own payload, since the test or the code that catches it
+/// decides what it means.
+pub(crate) fn run_call<S: CallTarget, T>(target: &mut S, name: impl Fn() -> String, body: impl FnOnce(&mut S) -> Result<T, DriveError>) -> Result<T, DriveError> {
+    for driver in target.drivers() { driver.begin_call(&name); }
+    let mut scope = CallScope { target, running: true };
+    let result = body(scope.target);
+    scope.running = false;
+    for driver in scope.target.drivers() { driver.end_call(CallEnd::Returned(result.as_ref().err())); }
+    result
+}
+
+/// Ends the call [`run_call`] began when a panic unwinds through it.
+struct CallScope<'a, S: CallTarget> {
+    target: &'a mut S,
+    /// Whether the call still runs. Only a panic unwinding through the call drops the
+    /// scope while it does.
+    running: bool,
+}
+
+impl<S: CallTarget> Drop for CallScope<'_, S> {
+    fn drop(&mut self) {
+        // `std::thread::panicking` would also hold for a call made during another panic's
+        // unwind, such as one in a `Drop`, which returned normally.
+        if !self.running { return; }
+        for driver in self.target.drivers() { driver.end_call(CallEnd::Panicked); }
     }
 }
 

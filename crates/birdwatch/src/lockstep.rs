@@ -5,7 +5,7 @@ use std::ops::{Deref, DerefMut, Index};
 
 use std::path::PathBuf;
 
-use crate::{driver::step_until, record, shot, DriveError, Driver, Link};
+use crate::{driver::{run_call, step_until, CallEnd, CallTarget}, record, shot, DriveError, Driver, Link};
 
 /// Several drivers stepped together: each step advances every driver one frame, in the
 /// order they were given, so a server given first runs each frame before its clients do.
@@ -79,7 +79,8 @@ impl Lockstep {
     /// Lends out driver `index`, so any call on it keeps the lockstep in step: each frame
     /// it steps, such as the three of a click, advances every driver one frame, in order.
     /// The other drivers record the loan as one call, `lockstep driver(index)`, failed
-    /// when any driver's step failed. Dropping the loan returns the driver.
+    /// when any driver's step failed, or with `panicked` when the loan drops while a
+    /// panic unwinds. Dropping the loan returns the driver.
     ///
     /// Panics when `index` is out of range, as a slice's index does.
     pub fn driver(&mut self, index: usize) -> LockstepDriver<'_> {
@@ -163,10 +164,13 @@ impl Lockstep {
 
     /// Runs `body` as one call in every driver's report.
     fn as_one_call<T>(&mut self, name: impl Fn() -> String, body: impl FnOnce(&mut Self) -> Result<T, DriveError>) -> Result<T, DriveError> {
-        for driver in &mut self.drivers { driver.begin_call(&name); }
-        let result = body(self);
-        for driver in &mut self.drivers { driver.end_call(result.as_ref().err()); }
-        result
+        run_call(self, name, body)
+    }
+}
+
+impl CallTarget for Lockstep {
+    fn drivers(&mut self) -> &mut [Driver] {
+        &mut self.drivers
     }
 }
 
@@ -201,7 +205,11 @@ impl Drop for LockstepDriver<'_> {
         let Some(mut driver) = self.driver.take() else { return };
         let Some(mut peers) = driver.peers.take() else { return };
         let failed = peers.failed.take();
-        for peer in peers.iter_mut() { peer.end_call(failed.as_ref()); }
+        // A loan has no call of its own to scope, since the test holds it, so a panic is
+        // known here only as the unwind that drops it. A panic the test caught inside the
+        // loan leaves the peers' call as it stands, and the lent driver's report names it.
+        let end = if std::thread::panicking() { CallEnd::Panicked } else { CallEnd::Returned(failed.as_ref()) };
+        for peer in peers.iter_mut() { peer.end_call(end); }
         let Peers { mut before, after, links, .. } = peers;
         before.push(driver);
         before.extend(after);

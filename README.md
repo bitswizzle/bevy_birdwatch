@@ -491,10 +491,10 @@ Dropping the driver writes `report.json` into that folder. The report opens with
 
 | Field | Meaning |
 |---|---|
-| `result` | `ok`, `error` when a call returned an error, `panicked` when the test panicked, or `watchdog` |
+| `result` | `ok`, `error` when a call failed, `panicked` when the test panicked, or `watchdog` |
 | `frames` | Steps taken |
 | `step_ms` | The steps' wall times in milliseconds: `mean`, `median`, `p95`, `p99`, and `max` |
-| `failed_call` | The last call that returned an error, with its frame and error |
+| `failed_call` | The last call that failed, with its frame and error. A call fails when it returns an error, or with the error `panicked` when a panic ends it |
 | `files` | Files the driver wrote, including `failure.png`: the frame as it stood when a call last failed, or when the test panicked |
 
 The rest of the report holds the run's detail:
@@ -505,6 +505,11 @@ The rest of the report holds the run's detail:
 | `calls` | Every driver call with the frame it started on. Its `resolved` field holds what the call's selectors resolved to: the entity found and, for pointer actions, the position. |
 | `step_ms` | The wall time of every step in milliseconds, including the time to keep its frame while recording |
 | `stalls` | Each step that took three frame times or longer, 50 ms at 60 frames a second, with its frame |
+
+A panic inside a call, such as in a `step_until` condition, reaches the test unchanged.
+The report fails that call with `panicked`. A test that catches the panic can make further
+calls, and the report records them. Whether the game can step again is up to the game: a
+game system that panicked may have left its world half changed.
 
 ## Command line
 

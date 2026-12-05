@@ -34,7 +34,7 @@ pub(crate) struct Summary {
     /// The steps' wall times summed up, filled in as the report is written. None before
     /// the first step.
     pub(crate) step_ms: Option<StepStats>,
-    /// The last call that returned an error.
+    /// The last call that failed: it returned an error, or a panic ended it.
     pub(crate) failed_call: Option<Call>,
     /// Files the driver wrote, besides the report.
     pub(crate) files: Vec<String>,
@@ -47,7 +47,7 @@ pub(crate) enum Outcome {
     /// Every call succeeded.
     #[default]
     Ok,
-    /// A call returned an error, which the test may have expected.
+    /// A call failed, which the test may have expected.
     Error,
     /// The driver dropped while its thread panicked, such as a failed assertion.
     Panicked,
