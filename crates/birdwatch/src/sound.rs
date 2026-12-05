@@ -68,14 +68,18 @@ struct Voice {
     remove: fn(&mut Commands, Entity),
     source: Box<dyn Iterator<Item = f32> + Send>,
     channels: usize,
-    /// The source's rate over the mixer's.
-    rate_ratio: f64,
+    /// The source's sample rate, in frames a second.
+    rate: u32,
     /// The input frame at or just before the read position, as a stereo pair.
     behind: [f32; 2],
     /// The input frame after `behind`, or None once the window holds no more.
     ahead: Option<[f32; 2]>,
-    /// How far the read position is from `behind` towards `ahead`, from 0 to 1.
-    phase: f64,
+    /// How far the read position is from `behind` towards `ahead`, in [`RATE`]ths of an
+    /// input frame. A step at normal speed adds the source's rate, a whole number, so a
+    /// window that lasts a whole number of mixer frames ends on its last one. Adding up
+    /// the source's rate over the mixer's as a float found that end a frame late, and a
+    /// loop then held one frame every other step.
+    phase: u64,
     /// Input frames read from the window, which `limit` bounds.
     read: u64,
     /// Input frames the window holds at most, from `PlaybackSettings::duration`.
@@ -98,14 +102,10 @@ enum Ending {
 }
 
 impl Voice {
-    /// The source's sample rate, in frames a second.
-    fn source_rate(&self) -> f64 {
-        self.rate_ratio * f64::from(RATE)
-    }
-
     /// How far the voice has read into its sound since it started.
     fn position(&self) -> Duration {
-        Duration::from_secs_f64((self.played as f64 + self.phase) / self.source_rate())
+        let frames = self.played as f64 + self.phase as f64 / f64::from(RATE);
+        Duration::from_secs_f64(frames / f64::from(self.rate))
     }
 
     /// The next input frame as a stereo pair: mono doubled, and channels past the second
@@ -133,17 +133,23 @@ impl Voice {
     /// the voice holds it, as rodio's resampler does, so a window of `n` frames lasts
     /// `n` frames of its own rate.
     fn mix_into(&mut self, out: &mut [f32], speed: f32, gain: f32) -> bool {
-        let step = f64::from(speed.max(0.0)) * self.rate_ratio;
+        // Other speeds round to a [`RATE`]th of a frame, far finer than anyone can hear.
+        let step = (f64::from(speed.max(0.0)) * f64::from(self.rate)).round() as u64;
         for frame in out.as_chunks_mut::<2>().0 {
             let ahead = self.ahead.unwrap_or(self.behind);
-            let t = self.phase as f32;
+            let t = self.phase as f32 / RATE as f32;
             frame[0] += (self.behind[0] + (ahead[0] - self.behind[0]) * t) * gain;
             frame[1] += (self.behind[1] + (ahead[1] - self.behind[1]) * t) * gain;
             self.phase += step;
-            while self.phase >= 1.0 {
-                self.phase -= 1.0;
+            while self.phase >= u64::from(RATE) {
+                self.phase -= u64::from(RATE);
                 self.played += 1;
-                let Some(next) = self.ahead else { return true };
+                let Some(next) = self.ahead else {
+                    // The position stops at the window's end, wherever this step would
+                    // have read to.
+                    self.phase = 0;
+                    return true;
+                };
                 self.behind = next;
                 self.ahead = self.next_frame();
             }
@@ -288,7 +294,6 @@ fn voice<T: Decodable + Asset>(entity: Entity, sound: &T, settings: &PlaybackSet
     let decoder = sound.decoder();
     let channels = usize::from(decoder.channels().get());
     let rate = decoder.sample_rate().get();
-    let rate_ratio = f64::from(rate) / f64::from(RATE);
     // `as` because rodio's sample type is `f32`, or `f64` with its `64bit` feature.
     #[allow(clippy::unnecessary_cast)]
     let mut source = Box::new(decoder.map(|sample| sample as f32));
@@ -299,18 +304,24 @@ fn voice<T: Decodable + Asset>(entity: Entity, sound: &T, settings: &PlaybackSet
         let samples = usize::try_from(frames * channels as u128).unwrap_or(usize::MAX);
         source.by_ref().take(samples).for_each(drop);
     }
-    // The limit counts input frames, at the source's own rate.
-    let limit = settings.duration.map(|duration| (duration.as_secs_f64() * f64::from(rate)).round() as u64);
+    // The limit keeps the samples rodio's `take_duration` keeps: it takes a sample while
+    // more than one sample's time is left, with that time truncated to whole
+    // nanoseconds. A sample of a frame cut short drops with its frame.
+    let limit = settings.duration.map(|duration| {
+        let per_sample = (1_000_000_000 / (u128::from(rate) * channels as u128)).max(1);
+        let samples = duration.as_nanos().saturating_sub(1) / per_sample;
+        u64::try_from(samples / channels as u128).unwrap_or(u64::MAX)
+    });
     Voice {
         entity,
         settings: *settings,
         remove: remove_sound::<T>,
         source,
         channels,
-        rate_ratio,
+        rate,
         behind: [0.0; 2],
         ahead: None,
-        phase: 0.0,
+        phase: 0,
         read: 0,
         limit,
         played: 0,
@@ -533,6 +544,46 @@ mod tests {
             for (pass, (mixed, _)) in passes.iter().enumerate() {
                 assert_mixed(mixed, &expected, &format!("pass {pass} of a loop {window}"));
             }
+        }
+    }
+
+    /// Pins a review finding on #59: a loop whose window lasts a whole number of steps
+    /// fills every step. A 441-frame window at 44.1 kHz lasts exactly one 10 ms step, and
+    /// adding up the read position in floating point used to find its end one frame
+    /// late, so every other step held a single frame.
+    #[test]
+    fn a_loop_of_one_step_fills_every_step() {
+        let mut app = app();
+        play(&mut app, Samples { rate: 44_100, ..ramp(441) }, PlaybackSettings::LOOP);
+        for pass in 0..4 {
+            let mixed = step(&mut app);
+            let sounding = mixed.iter().filter(|sample| **sample != 0.0).count();
+            assert_eq!(sounding, STEP, "frames sounding in pass {pass}");
+            assert_eq!(mixed[0], 1.0, "the first frame of pass {pass}");
+        }
+    }
+
+    /// Pins a review finding on #60: a sound that ends reports its window's length as its
+    /// position, not how far past the end its last step would have read. Two frames at
+    /// four times the speed read past the end in the first output frame.
+    #[test]
+    fn the_position_stops_at_the_end() {
+        let mut app = app();
+        let sound = play(&mut app, ramp(2), PlaybackSettings::ONCE.with_speed(4.0));
+        step(&mut app);
+        assert_eq!(sink(&app, sound).position(), Duration::from_secs_f64(2.0 / 48_000.0));
+    }
+
+    /// A duration keeps as many samples as rodio's `take_duration`, which Bevy plays: one
+    /// sample of 20833 ns for 40 µs at 48 kHz, since it stops once the time left is no
+    /// more than a sample.
+    #[test]
+    fn a_duration_keeps_the_samples_rodio_keeps() {
+        let cases = [(40_000, &[0.25][..]), (41_667, &[0.25, 0.5]), (20_833, &[])];
+        for (nanos, expected) in cases {
+            let mut app = app();
+            play(&mut app, mono(48_000, &[0.25, 0.5, 0.75]), PlaybackSettings::ONCE.with_duration(Duration::from_nanos(nanos)));
+            assert_mixed(&step(&mut app), expected, &format!("a duration of {nanos} ns"));
         }
     }
 
