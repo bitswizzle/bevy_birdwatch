@@ -31,6 +31,68 @@ fn each_step_advances_game_time_by_the_frame_time() -> Result<(), DriveError> {
     Ok(())
 }
 
+/// Counts the game's `FixedUpdate` runs.
+#[derive(Resource, Default)]
+struct FixedRuns(u32);
+
+/// A game on `MinimalPlugins` that counts its `FixedUpdate` runs, driven at `frame_time`.
+fn timed_driver(frame_time: Duration) -> Result<Driver, DriveError> {
+    let mut app = App::new();
+    app.add_plugins(MinimalPlugins).init_resource::<FixedRuns>().add_systems(FixedUpdate, |mut runs: ResMut<FixedRuns>| runs.0 += 1);
+    Driver::builder(app).frame_time(frame_time).build()
+}
+
+/// Pins #56: a frame time longer than Bevy's 250 ms default `max_delta` still advances
+/// game time by the whole frame time, on the first step and later ones, and feeds
+/// `FixedUpdate` the whole frame. Before the fix, a 1 s step advanced game time by 250 ms.
+#[test]
+fn a_long_frame_time_advances_game_time_by_the_whole_frame() -> Result<(), DriveError> {
+    let second = Duration::from_secs(1);
+    let mut bw = timed_driver(second)?;
+    bw.step(1)?;
+    assert_eq!(game_time(&bw), second);
+    bw.step(2)?;
+    assert_eq!(game_time(&bw), second * 3);
+    // Bevy's fixed timestep is 1/64 s, so each 1 s step runs it 64 times.
+    assert_eq!(bw.world().resource::<FixedRuns>().0, 64 * 3);
+    Ok(())
+}
+
+/// Pins #56's limits: a `max_delta` the game set above the frame time stays, and pause
+/// and relative speed scale game time as they do in Bevy.
+#[test]
+fn a_long_frame_time_keeps_the_games_time_settings() -> Result<(), DriveError> {
+    let second = Duration::from_secs(1);
+    let mut app = App::new();
+    app.add_plugins(MinimalPlugins);
+    app.world_mut().resource_mut::<Time<Virtual>>().set_max_delta(second * 5);
+    let mut larger = Driver::builder(app).frame_time(second * 2).build()?;
+    assert_eq!(larger.world().resource::<Time<Virtual>>().max_delta(), second * 5);
+    larger.step(1)?;
+    assert_eq!(game_time(&larger), second * 2);
+
+    let mut paused = timed_driver(second)?;
+    paused.world_mut().resource_mut::<Time<Virtual>>().pause();
+    paused.step(2)?;
+    assert_eq!(game_time(&paused), Duration::ZERO);
+    assert_eq!(paused.world().resource::<FixedRuns>().0, 0);
+    paused.world_mut().resource_mut::<Time<Virtual>>().unpause();
+    paused.step(1)?;
+    assert_eq!(game_time(&paused), second);
+
+    let mut half = timed_driver(second)?;
+    half.world_mut().resource_mut::<Time<Virtual>>().set_relative_speed(0.5);
+    half.step(2)?;
+    assert_eq!(game_time(&half), second);
+    Ok(())
+}
+
+/// Pins #56's refusal of a zero frame time, under which no step would advance game time.
+#[test]
+fn a_driver_needs_a_frame_time_above_zero() {
+    assert_eq!(timed_driver(Duration::ZERO).unwrap_err(), DriveError::ZeroFrameTime);
+}
+
 /// Pins the exit contract: a step on which the game asks to exit fails with the frame and
 /// the exit code.
 #[test]
