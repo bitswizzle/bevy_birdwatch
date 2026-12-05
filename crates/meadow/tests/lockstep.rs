@@ -32,6 +32,8 @@ struct Server(UdpSocket);
 struct Client {
     socket: UdpSocket,
     received: Vec<String>,
+    /// The client's own frame each of `received` arrived on.
+    arrived_on: Vec<u32>,
 }
 
 fn note_frame(mut me: ResMut<AppFrames>, order: Res<RunOrder>) {
@@ -71,12 +73,13 @@ fn client(name: &str, server: SocketAddr, order: RunOrder) -> Result<Driver, Dri
     let socket = socket("127.0.0.1:0");
     socket.connect(server).unwrap();
     let mut app = render_less(name, order);
-    app.insert_resource(Client { socket, received: Vec::new() })
-        .add_systems(Update, (note_frame, |mut client: ResMut<Client>| {
+    app.insert_resource(Client { socket, received: Vec::new(), arrived_on: Vec::new() })
+        .add_systems(Update, (note_frame, |mut client: ResMut<Client>, me: Res<AppFrames>| {
             let mut buf = [0; 64];
             while let Ok(len) = client.socket.recv(&mut buf) {
                 let text = String::from_utf8_lossy(&buf[..len]).into_owned();
                 client.received.push(text);
+                client.arrived_on.push(me.frame);
             }
             client.socket.send(b"hello").unwrap();
         }).chain());
@@ -250,6 +253,12 @@ fn received(game: &Lockstep, client: usize) -> Vec<String> {
     game[client].world().resource::<Client>().received.clone()
 }
 
+/// What a client received, in order, each with the client's frame it arrived on.
+fn arrivals(game: &Lockstep, client: usize) -> Vec<(u32, String)> {
+    let client = game[client].world().resource::<Client>();
+    client.arrived_on.iter().copied().zip(client.received.iter().cloned()).collect()
+}
+
 /// Pins a link without conditions (#21): it relays every datagram in the pump that reads
 /// it, so a client hears the server on the same frames as without it.
 #[test]
@@ -301,22 +310,27 @@ fn a_seeded_link_drops_the_same_datagrams() -> Result<(), DriveError> {
     Ok(())
 }
 
-/// Pins a seeded link's loss with several clients (#67): the link reads the server's
-/// answers to each client in the order it first heard from them, so the same seed drops
-/// the same datagrams for each client on every run. The link once kept clients in a hash
-/// map, whose order changes between runs, and the answers drew their losses in that order.
+/// Pins a seeded link's loss and jitter with several clients (#67): the link reads the
+/// server's answers to each client in the order it first heard from them, so the same
+/// seed drops the same datagrams for each client on every run, and each answer reaches
+/// its client on the same frame. The link once kept clients in a hash map, whose order
+/// changes between runs, and the answers drew their losses and delays in that order.
 #[test]
-fn a_seeded_link_drops_the_same_datagrams_for_each_client() -> Result<(), DriveError> {
-    let run = || -> Result<[Vec<String>; 2], DriveError> {
+fn a_seeded_link_drops_and_delays_the_same_datagrams_for_each_client() -> Result<(), DriveError> {
+    let run = || -> Result<[Vec<(u32, String)>; 2], DriveError> {
         let address = free_udp_address()?;
         let order = RunOrder::default();
-        let link = Link::to(address).loss(0.3).seed(7).bind()?;
+        let link = Link::to(address).delay(2).jitter(2).loss(0.3).seed(7).bind()?;
         let joining = link.address();
         let mut game = Lockstep::new([server(address, order.clone())?, client("a", joining, order.clone())?, client("b", joining, order)?]).with_link(link);
         game.step(40)?;
-        Ok([received(&game, 1), received(&game, 2)])
+        Ok([arrivals(&game, 1), arrivals(&game, 2)])
     };
     let first = run()?;
+    // The answer's delay is the frame it arrived on less the server frame it names, and
+    // jitter must vary it, or the runs would agree on receive frames however they drew.
+    let delays: std::collections::BTreeSet<u32> = first.iter().flatten().map(|(on, text)| on - text["frame ".len()..].parse::<u32>().unwrap()).collect();
+    assert!(delays.len() > 1, "jitter varied no delay: {delays:?}");
     // Two clients' answers came in either order with even odds, so ten equal runs leave
     // about one chance in 500 that hash order went unnoticed.
     for _ in 1..10 {
