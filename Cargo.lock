@@ -3939,6 +3939,7 @@ dependencies = [
  "bevy",
  "bevy_birdwatch",
  "birdwatch-cli",
+ "birdwatch-protocol",
  "image",
  "png",
  "serde_json",

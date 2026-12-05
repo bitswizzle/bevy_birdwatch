@@ -542,7 +542,7 @@ birdwatch wait screen=Menu                # steps until a probe reads a value
 birdwatch wait drawn                      # steps until a frame drew with every pipeline
 birdwatch step 30
 birdwatch shot menu                       # prints the PNG's path
-birdwatch stop                            # the game writes its report
+birdwatch stop                            # returns once the game wrote its report
 ```
 
 ### Act on the game
@@ -612,7 +612,10 @@ birdwatch run menu.bw -- cargo run -p my_game
 ### Sessions and exit codes
 
 The game advances only while a command steps it. Its session folder holds its log, shots,
-and report. The folder is `target/birdwatch/sessions/default` under the working directory
+and report. `stop` waits until the game has written its report and any recording still
+running, up to `--timeout` seconds, 600 unless given. It fails with code 2 when the game
+is still finishing then, and leaves it to finish. A `start` that fails ends the game and
+every process it started. The folder is `target/birdwatch/sessions/default` under the working directory
 unless `--session` names another session or `--sessions` another folder for them. Each
 command prints a few lines, and its errors to stderr. With `--json`, every line it prints
 is a JSON object on stdout: the game's answer, what `start` started, what `diff` found,

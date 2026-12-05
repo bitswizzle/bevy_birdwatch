@@ -300,3 +300,94 @@ fn a_timed_out_start_ends_the_game_s_children() {
     let alive = std::process::Command::new("kill").args(["-0", pid.trim()]).status().unwrap().success();
     assert!(!alive, "the game's child {} still runs", pid.trim());
 }
+
+/// Whether the process whose pid the file at `pid_file` holds still runs.
+#[cfg(unix)]
+fn still_runs(pid_file: &std::path::Path) -> bool {
+    let pid = std::fs::read_to_string(pid_file).unwrap();
+    std::process::Command::new("kill").args(["-0", pid.trim()]).status().unwrap().success()
+}
+
+/// Pins #53: a launcher that exits before its game serves, as `cargo run` can, fails the
+/// start, and the start ends what the launcher left running in its process group. The
+/// shell stands in for the launcher, and the `sleep` it leaves behind for the game.
+#[cfg(unix)]
+#[test]
+fn a_launcher_that_exits_early_leaves_no_game_running() {
+    let sessions = sessions("early-exit");
+    std::fs::create_dir_all(&sessions).unwrap();
+    let pid_file = sessions.join("child.pid");
+    let script = format!("sleep 60 & echo $! > {}", pid_file.display());
+    let (code, out) = birdwatch(&sessions, &["start", "--", "sh", "-c", &script]);
+    assert_eq!(code, FAILED, "{out}");
+    assert!(out.contains("before it served"), "{out}");
+    assert!(!still_runs(&pid_file), "the launcher's child still runs");
+}
+
+/// Pins #53: a started game that announces another protocol fails the start, and the
+/// start ends it and removes its session file, since no command here can drive it.
+#[cfg(unix)]
+#[test]
+fn a_started_game_of_another_protocol_is_ended() {
+    let sessions = sessions("start-version");
+    std::fs::create_dir_all(&sessions).unwrap();
+    let pid_file = sessions.join("child.pid");
+    let script = format!(r#"sleep 60 & echo $! > {}; echo '{{"address":"127.0.0.1:9","pid":1,"protocol":0}}' > "$BIRDWATCH_SESSION_DIR/session.json"; wait"#, pid_file.display());
+    let (code, out) = birdwatch(&sessions, &["start", "--", "sh", "-c", &script]);
+    assert_eq!(code, FAILED, "{out}");
+    assert!(out.contains("protocol 0"), "{out}");
+    assert!(!still_runs(&pid_file), "the started game still runs");
+    assert!(!sessions.join("default").join("session.json").exists(), "the refused game's session file is left");
+}
+
+/// Pins #55: a script that stops the game it started itself succeeds, rather than
+/// failing when `run` finds nothing left to stop.
+#[test]
+fn a_script_may_stop_its_own_game() {
+    let sessions = sessions("script-stop");
+    std::fs::create_dir_all(&sessions).unwrap();
+    let script = sessions.join("stop.bw");
+    std::fs::write(&script, "step 1\nstop\n").unwrap();
+    let (code, out) = birdwatch(&sessions, &["run", script.to_str().unwrap(), "--", env!("CARGO_BIN_EXE_meadow")]);
+    assert_eq!(code, OK, "{out}");
+    assert!(sessions.join("default").join("report.json").exists(), "{out}");
+}
+
+/// Serves one fake game in `sessions`' default session: it answers one request with
+/// frame 0 and never removes its session file. It keeps listening when `keep` holds, as
+/// a game still writing a recording does, and otherwise closes, as a game that crashed.
+fn fake_game(sessions: &std::path::Path, keep: bool) -> std::thread::JoinHandle<()> {
+    use std::io::{BufRead, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let dir = sessions.join("default");
+    std::fs::create_dir_all(&dir).unwrap();
+    let session = serde_json::json!({ "address": listener.local_addr().unwrap().to_string(), "pid": 1, "protocol": birdwatch_protocol::PROTOCOL });
+    std::fs::write(dir.join("session.json"), session.to_string()).unwrap();
+    std::thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        std::io::BufReader::new(&stream).read_line(&mut String::new()).unwrap();
+        (&stream).write_all(b"{\"frame\":0}\n").unwrap();
+        drop(stream);
+        if keep { std::thread::sleep(std::time::Duration::from_secs(5)); }
+    })
+}
+
+/// Pins #55: a stop waits until the game has finished, and fails, rather than returning
+/// as though it had, when the game is still finishing after `--timeout` or ended
+/// without removing its session file.
+#[test]
+fn a_stop_says_when_the_game_did_not_finish() {
+    let sessions = sessions("stop-unfinished");
+    let game = fake_game(&sessions, true);
+    let (code, out) = birdwatch(&sessions, &["stop", "--timeout", "1"]);
+    assert_eq!(code, FAILED, "{out}");
+    assert!(out.contains("still finishing after 1s"), "{out}");
+    game.join().unwrap();
+
+    let game = fake_game(&sessions, false);
+    let (code, out) = birdwatch(&sessions, &["stop"]);
+    assert_eq!(code, FAILED, "{out}");
+    assert!(out.contains("ended before it finished stopping"), "{out}");
+    assert!(!sessions.join("default").join("session.json").exists(), "the dead game's session file is left");
+    game.join().unwrap();
+}

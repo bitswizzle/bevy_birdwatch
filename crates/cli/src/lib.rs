@@ -58,8 +58,14 @@ enum Commands {
         #[arg(last = true, required = true)]
         command: Vec<String>,
     },
-    /// End the game, which writes its report into the session folder.
-    Stop,
+    /// End the game, and wait until it has written its report into the session folder.
+    Stop {
+        /// How many seconds to wait for the game to finish, which includes writing a
+        /// recording that is still running. A game that takes longer keeps running and
+        /// finishes on its own.
+        #[arg(long, default_value_t = 600)]
+        timeout: u64,
+    },
     /// Advance the game some frames.
     Step {
         /// How many frames.
@@ -263,11 +269,15 @@ fn execute(cli: Cli, p: &mut Printer) -> u8 {
         Ok(dir) => dir,
         Err(e) => return p.fail(FAILED, &format!("cannot find the session folder: {e}")),
     };
+    let stop_timeout = match cli.command {
+        Commands::Stop { timeout } => Duration::from_secs(timeout),
+        _ => Duration::ZERO,
+    };
     let request = match cli.command {
         Commands::Start { timeout, command } => return start(&dir, &command, Duration::from_secs(timeout), p),
         Commands::Diff { a, b, tolerance, out } => return diff(&dir, &a, &b, tolerance, out.as_deref(), p),
         Commands::Run { script, timeout, command } => return run_script(&cli.sessions, &cli.session, &dir, &script, &command, Duration::from_secs(timeout), p),
-        Commands::Stop => Request::Stop,
+        Commands::Stop { .. } => Request::Stop,
         Commands::Step { frames } => Request::Step { frames },
         Commands::Wait { condition, max } if condition == "drawn" => Request::WaitDrawn { max_frames: max },
         Commands::Wait { condition, max } if SELECTOR_KINDS.iter().any(|kind| condition.starts_with(kind)) => match parse_selector(&condition) {
@@ -327,16 +337,22 @@ fn execute(cli: Cli, p: &mut Printer) -> u8 {
         Commands::Record { name } => Request::Record { name },
     };
     let stopping = request == Request::Stop;
+    // The session is read once, so the game whose version passed the check is the game
+    // that gets the request, even when another replaced it in between (#55).
+    let session = match read_session(&dir) {
+        Ok(session) => session,
+        Err(why) => return p.fail(GONE, &why),
+    };
     // A stop is understood by every version, so a mismatched game can still be ended.
-    if !stopping && let Ok(session) = read_session(&dir) && session.protocol != PROTOCOL {
+    if !stopping && session.protocol != PROTOCOL {
         return p.fail(FAILED, &mismatch(&session));
     }
-    let response = match ask(&dir, &request) {
+    let response = match ask(&dir, &session, &request) {
         Ok(response) => response,
         Err(why) => return p.fail(GONE, &why),
     };
-    if stopping { wait_until_gone(&dir); }
     print(&response, p);
+    if stopping && let Err(why) = wait_until_gone(&dir, &session, stop_timeout) { return p.fail(FAILED, &why); }
     if response.error.is_some() { FAILED } else { OK }
 }
 
@@ -384,7 +400,9 @@ fn run_script(sessions: &Path, session: &str, dir: &Path, path: &Path, command: 
             break;
         }
     }
-    if started && let Ok(cli) = Cli::try_parse_from(globals(false).into_iter().chain(["stop".to_string()])) {
+    // A script that stopped the game itself leaves nothing to stop (#55).
+    let still_served = dir.join(SESSION_FILE).exists();
+    if started && still_served && let Ok(cli) = Cli::try_parse_from(globals(false).into_iter().chain(["stop".to_string()])) {
         // A failed script still stops the game it started, and keeps its own code.
         let stopped = execute(cli, p);
         if code == OK { code = stopped; }
@@ -629,13 +647,20 @@ fn start(dir: &Path, command: &[String], timeout: Duration, p: &mut Printer) -> 
     #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(&mut game, CREATE_NEW_PROCESS_GROUP);
     let mut child = match game.spawn() {
-        Ok(child) => child,
+        Ok(child) => Starting(Some(child)),
         Err(e) => return p.fail(FAILED, &format!("cannot run {:?}: {e}", command[0])),
     };
     let started = Instant::now();
     loop {
         if let Ok(session) = read_session(dir) {
-            if session.protocol != PROTOCOL { return p.fail(FAILED, &mismatch(&session)); }
+            if session.protocol != PROTOCOL {
+                // The game this start owns serves a protocol nobody here speaks, so it
+                // ends with its session file rather than wait for a matching command line.
+                drop(child);
+                std::fs::remove_file(dir.join(SESSION_FILE)).ok();
+                return p.fail(FAILED, &mismatch(&session));
+            }
+            child.serving();
             if p.json {
                 writeln!(p.out, "{}", serde_json::json!({ "session": dir, "address": session.address, "pid": session.pid, "log": log_path })).ok();
             } else {
@@ -644,14 +669,37 @@ fn start(dir: &Path, command: &[String], timeout: Duration, p: &mut Printer) -> 
             }
             return OK;
         }
-        if let Ok(Some(status)) = child.try_wait() {
+        if let Some(status) = child.ended() {
             return p.fail(FAILED, &format!("the game ended with {status} before it served; see {}", log_path.display()));
         }
         if started.elapsed() > timeout {
-            kill_tree(&mut child);
             return p.fail(FAILED, &format!("the game did not serve within {}s; see {}", timeout.as_secs(), log_path.display()));
         }
         std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// A game `start` launched and owns until it serves. Dropping it before
+/// [`Starting::serving`] ends the game and every process it started, so no failed start
+/// leaves processes behind (#53): a launcher such as `cargo run` that exited before its
+/// game served may have left the game running in its process group.
+struct Starting(Option<std::process::Child>);
+
+impl Starting {
+    /// Gives up ownership: the game serves, and outlives the command that started it.
+    fn serving(&mut self) {
+        self.0 = None;
+    }
+
+    /// The exit status of the launched process, once it has exited.
+    fn ended(&mut self) -> Option<std::process::ExitStatus> {
+        self.0.as_mut().and_then(|child| child.try_wait().ok().flatten())
+    }
+}
+
+impl Drop for Starting {
+    fn drop(&mut self) {
+        if let Some(child) = &mut self.0 { kill_tree(child); }
     }
 }
 
@@ -660,7 +708,10 @@ fn start(dir: &Path, command: &[String], timeout: Duration, p: &mut Printer) -> 
 const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
 
 /// Ends `child` and every process it started. A game started as `cargo run` is cargo's
-/// child, so ending only `child` would leave the game running.
+/// child, so ending only `child` would leave the game running. On Unix the process group
+/// outlives its leader, so this ends the game even after `child` exited. Windows'
+/// `taskkill /T` finds the tree through `child`, so there a game whose launcher already
+/// exited keeps running.
 fn kill_tree(child: &mut std::process::Child) {
     // `start` made the child lead a process group of its own, which its children join.
     #[cfg(unix)]
@@ -681,11 +732,10 @@ fn read_session(dir: &Path) -> Result<Session, String> {
     serde_json::from_str(&text).map_err(|e| format!("{} is not a session: {e}", path.display()))
 }
 
-/// Sends `request` to the game in `dir` and reads its response. A request can step for a
-/// long time, so the read waits as long as it takes; a game that hangs ends itself
-/// through its watchdog, which closes the connection.
-fn ask(dir: &Path, request: &Request) -> Result<Response, String> {
-    let session = read_session(dir)?;
+/// Sends `request` to the game `session` announced in `dir` and reads its response. A
+/// request can step for a long time, so the read waits as long as it takes; a game that
+/// hangs ends itself through its watchdog, which closes the connection.
+fn ask(dir: &Path, session: &Session, request: &Request) -> Result<Response, String> {
     let mut stream = TcpStream::connect(&session.address).map_err(|e| format!("the game at {} is gone: {e}", session.address))?;
     let mut line = serde_json::to_string(request).map_err(|e| e.to_string())?;
     line.push('\n');
@@ -696,13 +746,34 @@ fn ask(dir: &Path, request: &Request) -> Result<Response, String> {
     serde_json::from_str(&answer).map_err(|e| format!("not a response: {e}"))
 }
 
-/// Waits a little for a stopping game to finish, which it shows by removing its session
-/// file, so a `start` right after a `stop` finds the session free.
-fn wait_until_gone(dir: &Path) {
+/// Waits up to `timeout` for the game `session` announced in `dir`, which answered a stop,
+/// to finish. A game removes its session file once its report is written, so a `start`
+/// right after finds the session free. Fails when the game is still finishing after
+/// `timeout`, such as while it writes a long recording, and when it ended without
+/// removing the file, as when it crashed. The game is left to finish either way: ending
+/// it would lose the files it is writing.
+fn wait_until_gone(dir: &Path, session: &Session, timeout: Duration) -> Result<(), String> {
+    let file = dir.join(SESSION_FILE);
     let started = Instant::now();
-    while dir.join(SESSION_FILE).exists() && started.elapsed() < Duration::from_secs(10) {
+    let mut checked = Instant::now();
+    while file.exists() {
+        if started.elapsed() > timeout {
+            return Err(format!("the game answered stop but was still finishing after {}s, as while it writes a recording; it finishes on its own and removes {} when its report is written", timeout.as_secs(), file.display()));
+        }
+        // A stopping game keeps its listener until it has removed the file, so only a
+        // refused connection means it died. Checking every few seconds keeps the
+        // connections it never accepts from filling its backlog.
+        if checked.elapsed() > Duration::from_secs(2) {
+            checked = Instant::now();
+            let refused = session.address.parse().is_ok_and(|address| TcpStream::connect_timeout(&address, Duration::from_secs(1)).is_err_and(|e| e.kind() == std::io::ErrorKind::ConnectionRefused));
+            if refused && file.exists() {
+                std::fs::remove_file(&file).ok();
+                return Err(format!("the game ended before it finished stopping, so its report may be missing; see {}", dir.join("app.log").display()));
+            }
+        }
         std::thread::sleep(Duration::from_millis(50));
     }
+    Ok(())
 }
 
 /// Why the game a session announced cannot be driven by this command line.

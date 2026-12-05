@@ -80,9 +80,12 @@ fn serve_until_stopped(app: App) -> Result<(), String> {
         if answer(&mut driver, stream) { break; }
     }
     // Dropping the driver writes its report into the session folder. A stopping client
-    // waits for the session file to go, so the report comes first.
+    // waits for the session file to go, so the report comes first. It also takes a
+    // refused connection while the file is there for a game that died, so the listener
+    // stays open until the file is gone.
     drop(driver);
     std::fs::remove_file(dir.join(SESSION_FILE)).ok();
+    drop(listener);
     Ok(())
 }
 
