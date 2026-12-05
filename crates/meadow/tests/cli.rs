@@ -499,3 +499,27 @@ fn every_request_lists_the_files_it_wrote() {
     assert_eq!(files.iter().filter(|file| file.as_str().unwrap().ends_with("same.png")).count(), 1, "{files:?}");
     assert!(files.iter().any(|file| file.as_str().unwrap().ends_with("broken.png")), "{files:?}");
 }
+
+/// Pins #54: a client that sends its request a byte at a time cannot hold the game past
+/// the request deadline, so another command still gets through.
+#[test]
+fn a_trickling_client_does_not_hold_the_game() {
+    use std::io::Write;
+    let sessions = sessions("trickle");
+    assert_eq!(birdwatch(&sessions, &["start", "--", env!("CARGO_BIN_EXE_meadow")]).0, OK);
+    let session: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(sessions.join("default").join("session.json")).unwrap()).unwrap();
+    let mut slow = std::net::TcpStream::connect(session["address"].as_str().unwrap()).unwrap();
+    let trickle = std::thread::spawn(move || {
+        // One byte a second for longer than the game would wait for one request.
+        for _ in 0..20 {
+            if slow.write_all(b" ").is_err() { break; }
+            std::thread::sleep(std::time::Duration::from_secs(1));
+        }
+    });
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    let started = std::time::Instant::now();
+    let (code, out) = birdwatch(&sessions, &["step", "1"]);
+    assert_eq!(code, OK, "{out}");
+    assert!(started.elapsed() < std::time::Duration::from_secs(10), "the step waited {:?} behind the trickling client", started.elapsed());
+    trickle.join().unwrap();
+}

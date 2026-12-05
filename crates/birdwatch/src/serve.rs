@@ -98,8 +98,11 @@ fn announce(dir: &Path, session: &Session) -> Result<(), String> {
     std::fs::rename(&aside, dir.join(SESSION_FILE)).map_err(|e| format!("cannot announce the session: {e}"))
 }
 
-/// How long a client has to send its request once connected.
+/// How long a client has to send its whole request once connected.
 const REQUEST_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// How long a client has to take in the response before the game moves on without it.
+const RESPONSE_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// The longest request a game reads, far above any request's real size.
 const MAX_REQUEST: u64 = 1 << 20;
@@ -108,11 +111,17 @@ const MAX_REQUEST: u64 = 1 << 20;
 /// request was to stop. A client that sent no readable request gets an error response.
 fn answer(driver: &mut Driver, stream: TcpStream) -> bool {
     // The game waits on one client at a time, so one that connects and sends nothing, or
-    // sends without end, would hold it. A client writes its request as it connects.
-    stream.set_read_timeout(Some(REQUEST_LIMIT)).ok();
+    // sends without end, would hold it, and no other client could stop it. A client
+    // writes its request as it connects, so the whole request has one deadline: a
+    // timeout per read would let a client that sends a byte at a time hold the game
+    // forever (#54).
+    let deadline = Deadline { stream: &stream, until: std::time::Instant::now() + REQUEST_LIMIT };
     let mut line = String::new();
-    let read = BufReader::new((&stream).take(MAX_REQUEST)).read_line(&mut line);
-    let request = read.map_err(|e| e.to_string()).and_then(|_| serde_json::from_str::<Request>(&line).map_err(|e| format!("not a request: {e}")));
+    let read = BufReader::new(deadline.take(MAX_REQUEST)).read_line(&mut line);
+    let request = read.map_err(|e| format!("no whole request within {REQUEST_LIMIT:?}: {e}")).and_then(|_| {
+        if !line.ends_with('\n') { return Err(format!("the request did not end its line within {REQUEST_LIMIT:?} and {MAX_REQUEST} bytes")); }
+        serde_json::from_str::<Request>(&line).map_err(|e| format!("not a request: {e}"))
+    });
     let (response, stop) = match request {
         Ok(request) => {
             let stop = request == Request::Stop;
@@ -122,9 +131,28 @@ fn answer(driver: &mut Driver, stream: TcpStream) -> bool {
     };
     let mut json = serde_json::to_string(&response).unwrap_or_else(|e| format!("{{\"frame\":{},\"error\":\"cannot encode the response: {e}\"}}", driver.frame()));
     json.push('\n');
-    // A client that hung up misses its answer; the game goes on either way.
+    // A client that hung up, or stopped reading, misses its answer; the game goes on
+    // either way.
+    stream.set_write_timeout(Some(RESPONSE_LIMIT)).ok();
     (&stream).write_all(json.as_bytes()).ok();
     stop
+}
+
+/// Reads from `stream` until `until`, and fails with `TimedOut` after it, however the
+/// reads before it went.
+struct Deadline<'a> {
+    stream: &'a TcpStream,
+    until: std::time::Instant,
+}
+
+impl Read for Deadline<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let left = self.until.saturating_duration_since(std::time::Instant::now());
+        // A zero timeout means none to `set_read_timeout`, so the deadline ends here.
+        if left.is_zero() { return Err(std::io::ErrorKind::TimedOut.into()); }
+        self.stream.set_read_timeout(Some(left))?;
+        self.stream.read(buf)
+    }
 }
 
 /// Runs `request` on the driver, and answers with the frame, any error, and the probe
