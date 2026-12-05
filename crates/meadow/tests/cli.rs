@@ -296,16 +296,21 @@ fn a_timed_out_start_ends_the_game_s_children() {
     let script = format!("sleep 60 & echo $! > {}; wait", pid_file.display());
     let (code, out) = birdwatch(&sessions, &["start", "--timeout", "1", "--", "sh", "-c", &script]);
     assert_eq!(code, FAILED, "{out}");
-    let pid = std::fs::read_to_string(&pid_file).unwrap();
-    let alive = std::process::Command::new("kill").args(["-0", pid.trim()]).status().unwrap().success();
-    assert!(!alive, "the game's child {} still runs", pid.trim());
+    assert!(!still_runs(&pid_file), "the game's child still runs");
 }
 
-/// Whether the process whose pid the file at `pid_file` holds still runs.
+/// Whether the process whose pid the file at `pid_file` holds still runs two seconds on.
+/// A killed process whose parent died lingers as a zombie, which `kill -0` still finds,
+/// until the process that adopts it reaps it, which took a moment on CI.
 #[cfg(unix)]
 fn still_runs(pid_file: &std::path::Path) -> bool {
     let pid = std::fs::read_to_string(pid_file).unwrap();
-    std::process::Command::new("kill").args(["-0", pid.trim()]).status().unwrap().success()
+    let started = std::time::Instant::now();
+    while started.elapsed() < std::time::Duration::from_secs(2) {
+        if !std::process::Command::new("kill").args(["-0", pid.trim()]).status().unwrap().success() { return false; }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    true
 }
 
 /// Pins #53: a launcher that exits before its game serves, as `cargo run` can, fails the
