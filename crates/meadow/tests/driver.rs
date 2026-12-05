@@ -87,10 +87,21 @@ fn a_long_frame_time_keeps_the_games_time_settings() -> Result<(), DriveError> {
     Ok(())
 }
 
-/// Pins #56's refusal of a zero frame time, under which no step would advance game time.
+/// Counts the game's `Update` runs.
+#[derive(Resource, Default)]
+struct UpdateRuns(u32);
+
+/// Pins that a zero frame time still drives the game: each step runs `Update` with game
+/// time frozen, as it did before #56 raised `max_delta`, which Bevy refuses to set to zero.
 #[test]
-fn a_driver_needs_a_frame_time_above_zero() {
-    assert_eq!(timed_driver(Duration::ZERO).unwrap_err(), DriveError::ZeroFrameTime);
+fn a_zero_frame_time_steps_with_game_time_frozen() -> Result<(), DriveError> {
+    let mut app = App::new();
+    app.add_plugins(MinimalPlugins).init_resource::<UpdateRuns>().add_systems(Update, |mut runs: ResMut<UpdateRuns>| runs.0 += 1);
+    let mut bw = Driver::builder(app).frame_time(Duration::ZERO).build()?;
+    bw.step(3)?;
+    assert_eq!(game_time(&bw), Duration::ZERO);
+    assert_eq!(bw.world().resource::<UpdateRuns>().0, 3, "Update ran once a step");
+    Ok(())
 }
 
 /// Pins the exit contract: a step on which the game asks to exit fails with the frame and

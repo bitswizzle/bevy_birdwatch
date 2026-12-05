@@ -101,9 +101,10 @@ let mut bw = Driver::builder(app).frame_time(Duration::from_secs_f64(1.0 / 30.0)
 Game time no longer follows the wall clock, so a run behaves the same on fast and slow
 machines. A frame time longer than `Time<Virtual>`'s `max_delta`, 250 ms unless the game
 sets another, still advances game time by the whole frame, since the driver raises
-`max_delta` to the frame time. Pause and relative speed scale game time as they do in Bevy. A frame time of zero fails
-`build()`. `step_until(max_frames, condition)` steps until a condition over the world holds
-and returns how many steps it took.
+`max_delta` to the frame time. Pause and relative speed scale game time as they do in
+Bevy. A frame time of zero runs every schedule on each step with game time frozen.
+`step_until(max_frames, condition)` steps until a condition over the world holds and
+returns how many steps it took.
 
 Every call that can fail returns `Result<_, DriveError>`. A step fails when the game asks
 to exit.

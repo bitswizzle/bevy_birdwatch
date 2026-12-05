@@ -89,8 +89,8 @@ pub struct DriverBuilder {
 }
 
 impl DriverBuilder {
-    /// Sets the game time each step advances. It is 1/60 s unless set, and
-    /// [`DriverBuilder::build`] refuses zero.
+    /// Sets the game time each step advances. It is 1/60 s unless set. Zero runs every
+    /// schedule on each step with game time frozen.
     pub fn frame_time(mut self, frame_time: Duration) -> Self {
         self.frame_time = frame_time;
         self
@@ -146,8 +146,8 @@ impl DriverBuilder {
         self
     }
 
-    /// Readies the app to step and returns its driver. Fails when the frame time is zero,
-    /// when the output folder cannot be created, or when no recording format was chosen.
+    /// Readies the app to step and returns its driver. Fails when the output folder
+    /// cannot be created, or when no recording format was chosen.
     ///
     /// It raises the game's [`Time<Virtual>`] `max_delta` to the frame time when that is
     /// lower, so a frame time above Bevy's 250 ms default still advances game time by the
@@ -157,7 +157,6 @@ impl DriverBuilder {
         // A driver that recorded in no format would drop every recording without a word,
         // so the mistake surfaces here instead.
         if self.recording_formats.is_empty() { return Err(DriveError::NoRecordingFormat); }
-        if self.frame_time.is_zero() { return Err(DriveError::ZeroFrameTime); }
         let mut app = self.app;
         let out = self.out.unwrap_or_else(crate::out::default_folder);
         std::fs::create_dir_all(&out).map_err(|e| DriveError::Io(format!("cannot create {}: {e}", out.display())))?;
@@ -178,9 +177,12 @@ impl DriverBuilder {
         // Bevy clamps each frame's virtual time to `max_delta`, 250 ms unless the game set
         // another, to skip time lost to a stall. A driven step loses none, so a longer
         // frame time would lose game time and `FixedUpdate` runs on every step (#56).
-        if let Some(mut virtual_time) = app.world_mut().get_resource_mut::<Time<Virtual>>() {
-            let max_delta = virtual_time.max_delta().max(self.frame_time);
-            virtual_time.set_max_delta(max_delta);
+        // Bevy's `set_max_delta` panics on zero. Raising the limit only when the frame time
+        // exceeds it keeps a zero frame time, which steps with game time frozen, away from it.
+        if let Some(mut virtual_time) = app.world_mut().get_resource_mut::<Time<Virtual>>()
+            && self.frame_time > virtual_time.max_delta()
+        {
+            virtual_time.set_max_delta(self.frame_time);
         }
         // Bevy's first update only notes the time it ran and advances nothing, so the
         // first step would add no game time. Noting the clock's start here instead makes

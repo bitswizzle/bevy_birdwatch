@@ -73,9 +73,6 @@ pub enum DriveError {
     },
     /// A driver was built with no recording format to write.
     NoRecordingFormat,
-    /// A driver was built with a frame time of zero, under which no step would advance
-    /// game time.
-    ZeroFrameTime,
     /// A recording was started while another was running.
     AlreadyRecording,
     /// A recording was stopped while none was running.
@@ -118,7 +115,6 @@ impl std::fmt::Display for DriveError {
             Self::Ambiguous { selector, count, matches } => write!(f, "{count} entities match {selector}: {}", list(matches)),
             Self::UnknownProbe { name, known } => write!(f, "no probe named {name:?}. The app has {known:?}"),
             Self::NoRecordingFormat => write!(f, "a driver needs at least one recording format"),
-            Self::ZeroFrameTime => write!(f, "the frame time is zero, so no step would advance game time; give frame_time a duration above zero"),
             Self::AlreadyRecording => write!(f, "a recording is already running"),
             Self::NotRecording => write!(f, "no recording is running"),
             Self::OffScreen { selector } => write!(f, "{selector} does not show on screen"),
