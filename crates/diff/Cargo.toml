@@ -9,7 +9,6 @@ description = "Which pixels differ between two shots, for bevy_birdwatch and the
 readme = "README.md"
 keywords = ["bevy", "testing", "image", "diff"]
 categories = ["game-development", "development-tools::testing", "multimedia::images"]
-publish = false
 
 [dependencies]
 image = { workspace = true }

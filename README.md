@@ -21,13 +21,17 @@ and take shots of what it shows. Every run leaves a report of what happened.
 
 ## Install
 
-bevy_birdwatch targets Bevy 0.20 and follows only the latest Bevy release. The crate is
-not on crates.io yet, so depend on it from Git:
+bevy_birdwatch targets Bevy 0.20 and follows only the latest Bevy release. Add it to the
+game's `Cargo.toml`:
 
 ```toml
 [dev-dependencies]
-bevy_birdwatch = { git = "https://github.com/bitswizzle/bevy_birdwatch" }
+bevy_birdwatch = "0.1"
 ```
+
+Until 1.0, a release that breaks the API raises the minor version, such as 0.1 to 0.2.
+[CHANGELOG.md](https://github.com/bitswizzle/bevy_birdwatch/blob/main/CHANGELOG.md) lists
+what each release changed.
 
 A game that serves itself to the [command line](#command-line) calls birdwatch from its
 `main`, so it lists the crate under `[dependencies]` with the `serve` feature.
@@ -513,8 +517,8 @@ if bevy_birdwatch::serving() {
 }
 ```
 
-Install the command line from a checkout of this repository with
-`cargo install --path crates/cli`, then:
+Install the command line with `cargo install birdwatch-cli`, at the release of the game's
+bevy_birdwatch, since the two speak one protocol version. Then:
 
 ```text
 birdwatch start -- cargo run -p my_game   # returns once the game serves

@@ -9,7 +9,6 @@ description = "The birdwatch command line, which drives a Bevy game served with 
 readme = "README.md"
 keywords = ["bevy", "testing", "cli", "agent"]
 categories = ["command-line-utilities", "development-tools::testing", "game-development"]
-publish = false
 
 [[bin]]
 name = "birdwatch"

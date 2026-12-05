@@ -70,6 +70,9 @@ jobs:
       - name: Test Opus sound in recordings
         # ffprobe reads the Opus track the `opus` feature adds to the MP4.
         run: cargo test -p meadow --features opus --test record
+      - name: Package the published crates
+        # Catches a manifest or file list that crates.io would refuse before a release.
+        run: cargo package --workspace --exclude meadow --exclude sunlit --no-verify
       - name: Keep the encoders optional
         run: |
           if cargo tree -p bevy_birdwatch -e normal | grep -qE "rav1e|muxide|rusty-opus"; then
@@ -105,6 +108,7 @@ jobs:
         run: |
           cargo test -p bevy_birdwatch --lib
           cargo test -p birdwatch-cli --lib
+          cargo test -p birdwatch-diff
           cargo test -p birdwatch-protocol --features schema
 
   # The workspace's `rust-version`, which is Bevy's, so a change that needs a newer Rust

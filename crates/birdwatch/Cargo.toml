@@ -9,8 +9,6 @@ readme = "../../README.md"
 description = "Drive a Bevy game frame by frame without a window, for tests and agents"
 keywords = ["bevy", "testing", "gamedev", "headless", "screenshot"]
 categories = ["game-development", "development-tools::testing"]
-# Private until the API settles.
-publish = false
 
 [features]
 default = ["winit", "ui", "picking", "gamepad", "gilrs", "audio"]
