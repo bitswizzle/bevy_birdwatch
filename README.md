@@ -554,6 +554,7 @@ shows. An agent reads the screen as text before it clicks:
 birdwatch ui                                 # id:play @ 640,335 220x56 / text:"PLAY" ...
 birdwatch click text:PLAY                    # or id:play, name:Robin, 640,360
 birdwatch click "text:OK in id:dialog"       # OK inside the dialog; nth:2 takes the third match
+birdwatch click 'text:"Row in nth:2"'        # a value in double quotes is all text
 birdwatch drag id:feather id:basket
 birdwatch scroll id:journal-list -120        # wheel down; positive turns it up, as in Bevy
 birdwatch key D --frames 30                  # KeyCode names, or D, Space, Shift, Esc ...
@@ -590,8 +591,9 @@ that cannot be read, fail with exit code 2.
 
 ### Run a script
 
-A script holds these commands in a file, one per line as typed after `birdwatch`, with `#`
-comments and shell quoting. With a game command after `--`, `run` starts the game, runs the
+A script holds these commands in a file, one per line as typed after `birdwatch`. Lines
+split into words as a POSIX shell splits them: a `#` that starts a word starts a comment,
+and quotes and backslashes keep spaces and `#` in a word. With a game command after `--`, `run` starts the game, runs the
 script, and stops the game. It stops the game after a failure too, and reports the line
 that failed:
 

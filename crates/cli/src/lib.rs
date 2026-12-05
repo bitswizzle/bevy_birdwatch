@@ -361,14 +361,19 @@ fn run_script(sessions: &Path, session: &str, dir: &Path, path: &Path, command: 
         if code != OK { return code; }
     }
     let mut code = OK;
-    for (number, line) in script.lines().enumerate().map(|(index, line)| (index + 1, line.trim())) {
-        if line.is_empty() || line.starts_with('#') { continue; }
+    // Lines are split untrimmed, so a trailing `\ ` keeps its space. A CRLF file's `\r`
+    // goes, since a backslash before it would otherwise keep it.
+    for (number, raw) in script.lines().enumerate().map(|(index, line)| (index + 1, line.trim_end_matches('\r'))) {
+        let words = words(raw);
+        let line = raw.trim();
+        // A blank line, or one that holds only a comment, is no command.
+        if words.as_ref().is_ok_and(Vec::is_empty) { continue; }
         if json {
             writeln!(p.out, "{}", serde_json::json!({ "line": number, "command": line })).ok();
         } else {
             writeln!(p.out, "> {line}").ok();
         }
-        let parsed = words(line).and_then(|words| Cli::try_parse_from(globals(json).into_iter().chain(words)).map_err(|e| e.to_string()));
+        let parsed = words.and_then(|words| Cli::try_parse_from(globals(json).into_iter().chain(words)).map_err(|e| e.to_string()));
         code = match parsed {
             Ok(Cli { command: Commands::Run { .. } | Commands::Start { .. }, .. }) => p.fail(FAILED, "a script cannot start a game or run another script"),
             Ok(cli) => execute(cli, p),
@@ -387,8 +392,11 @@ fn run_script(sessions: &Path, session: &str, dir: &Path, path: &Path, command: 
     code
 }
 
-/// The words of a script line as a shell splits them: whitespace separates words, single
-/// quotes keep everything literally, and double quotes keep everything but `\"` and `\\`.
+/// The words of a script line as a POSIX shell splits them: whitespace separates words, a
+/// `#` that starts a word starts a comment to the end of the line, a backslash keeps the
+/// character after it literally, single quotes keep everything literally, and double
+/// quotes keep everything but `\"` and `\\`. Quotes next to other characters join them
+/// into one word, and `''` is an empty word.
 fn words(line: &str) -> Result<Vec<String>, String> {
     let (mut words, mut word, mut in_word) = (Vec::new(), String::new(), false);
     let mut chars = line.chars();
@@ -397,6 +405,11 @@ fn words(line: &str) -> Result<Vec<String>, String> {
             c if c.is_whitespace() => {
                 if in_word { words.push(std::mem::take(&mut word)); in_word = false; }
             }
+            '#' if !in_word => break,
+            '\\' => match chars.next() {
+                Some(c) => { word.push(c); in_word = true; }
+                None => return Err(format!("a \\ ends {line:?} with nothing to keep")),
+            },
             '\'' => {
                 in_word = true;
                 loop {
@@ -446,18 +459,25 @@ const SELECTOR_KINDS: [&str; 3] = ["id:", "name:", "text:"];
 /// quotes when it would otherwise read as more, followed by ` nth:N` to take the Nth of
 /// several matches, and by ` in SELECTOR` to look only inside another selector's entity.
 /// The first ` in ` before a kind prefix ends the selector, so text that reads `in`
-/// stays whole.
+/// stays whole. Inside a quoted value, ` in ` and ` nth:` are part of the value, and `\"`
+/// and `\\` stand for `"` and `\`.
 fn parse_selector(text: &str) -> Result<Selector, String> {
-    let (own, within) = match SELECTOR_KINDS.iter().filter_map(|kind| text.find(&format!(" in {kind}"))).min() {
+    let (own, within) = match SELECTOR_KINDS.iter().filter_map(|kind| unquoted(text, &format!(" in {kind}")).first().copied()).min() {
         Some(at) => (&text[..at], Some(Box::new(parse_selector(&text[at + 4..])?))),
         None => (text, None),
     };
-    let (own, nth) = match own.rsplit_once(" nth:") {
-        Some((own, index)) => (own, Some(index.trim().parse().map_err(|_| format!("nth takes a number, not {index:?}"))?)),
+    let (own, nth) = match unquoted(own, " nth:").last() {
+        Some(&at) => {
+            let index = &own[at + 5..];
+            (&own[..at], Some(index.trim().parse().map_err(|_| format!("nth takes a number, not {index:?}"))?))
+        }
         None => (own, None),
     };
     let (kind, value) = own.split_once(':').ok_or_else(|| format!("a selector is id:ID, name:NAME, or text:TEXT, not {own:?}"))?;
-    let value = value.strip_prefix('"').and_then(|v| v.strip_suffix('"')).unwrap_or(value).to_string();
+    let value = match value.strip_prefix('"') {
+        Some(quoted) => unquote(quoted).ok_or_else(|| format!("a quoted value ends at its closing \", not {own:?}"))?,
+        None => value.to_string(),
+    };
     let by = match kind {
         "id" => By::Id(value),
         "name" => By::Name(value),
@@ -465,6 +485,54 @@ fn parse_selector(text: &str) -> Result<Selector, String> {
         other => return Err(format!("a selector is id:, name:, or text:, not {other}:")),
     };
     Ok(Selector { by, within, nth })
+}
+
+/// The byte offsets in `text` where `pattern` starts outside a double-quoted value, in
+/// order. A value is quoted when a `"` follows its kind's prefix directly, such as
+/// `text:"`, at the start of `text` or of a ` in ` scope, and a `\` inside it keeps the
+/// character after it from closing it. Elsewhere a `"` is an ordinary character, so
+/// `text:5" screen in id:tv` and `text:Log:" in id:dialog` still look inside the scope.
+fn unquoted(text: &str, pattern: &str) -> Vec<usize> {
+    let (mut found, mut quoted, mut escaped) = (Vec::new(), false, false);
+    for (at, c) in text.char_indices() {
+        if quoted {
+            match c {
+                _ if escaped => escaped = false,
+                '\\' => escaped = true,
+                '"' => quoted = false,
+                _ => {}
+            }
+        } else if c == '"' && opens_value(&text[..at]) {
+            quoted = true;
+        } else if text[at..].starts_with(pattern) {
+            found.push(at);
+        }
+    }
+    found
+}
+
+/// Whether `before`, the text before a `"`, ends with a kind prefix that starts the
+/// selector or follows a ` in `, so the `"` opens that kind's value.
+fn opens_value(before: &str) -> bool {
+    SELECTOR_KINDS.iter().any(|kind| before.strip_suffix(kind).is_some_and(|rest| rest.is_empty() || rest.ends_with(" in ")))
+}
+
+/// The value inside a quoted selector value whose opening `"` is already gone, with `\"`
+/// and `\\` read as `"` and `\`, or `None` unless its closing `"` is the last character.
+fn unquote(rest: &str) -> Option<String> {
+    let mut value = String::new();
+    let mut chars = rest.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => return chars.next().is_none().then_some(value),
+            '\\' => match chars.next()? {
+                c @ ('"' | '\\') => value.push(c),
+                c => { value.push('\\'); value.push(c); }
+            },
+            c => value.push(c),
+        }
+    }
+    None
 }
 
 /// The crop `text` names: a region `X,Y,WIDTHxHEIGHT`, or the centre `WIDTHxHEIGHT`.
@@ -696,6 +764,44 @@ mod tests {
         assert_eq!(words("click \"text:\\\"Log in\\\"\"").unwrap(), ["click", "text:\"Log in\""]);
         assert_eq!(words("  key  D --frames 3 ").unwrap(), ["key", "D", "--frames", "3"]);
         assert!(words("click 'text:OK").is_err());
+    }
+
+    /// Pins the comments and escapes of #52, as a POSIX shell reads them: a `#` that
+    /// starts a word ends the line, a `#` inside a word or in quotes is kept, a backslash
+    /// keeps the next character, and `''` is an empty word.
+    #[test]
+    fn script_lines_take_comments_and_escapes_as_a_shell_does() {
+        assert_eq!(words("step 1 # comment").unwrap(), ["step", "1"]);
+        assert_eq!(words("# only a comment").unwrap(), Vec::<String>::new());
+        assert_eq!(words("wait text:PLAY                               # the button").unwrap(), ["wait", "text:PLAY"]);
+        assert_eq!(words("type C#").unwrap(), ["type", "C#"]);
+        assert_eq!(words("type '# not a comment' \"#2\"").unwrap(), ["type", "# not a comment", "#2"]);
+        assert_eq!(words(r"type \#1 two\ words").unwrap(), ["type", "#1", "two words"]);
+        assert_eq!(words(r#"type a\"b \\"#).unwrap(), ["type", "a\"b", "\\"]);
+        assert_eq!(words("type '' x").unwrap(), ["type", "", "x"]);
+        assert_eq!(words("click text:'OK now'").unwrap(), ["click", "text:OK now"]);
+        assert!(words(r"type trailing\").is_err());
+        assert_eq!(words(r"type space\ ").unwrap(), ["type", "space "], "an escaped trailing space is kept");
+    }
+
+    /// Pins quoted selector values of #52: ` nth:` and ` in ` inside the quotes are part
+    /// of the value, escaped quotes stay in it, and a `"` that does not open a value is an
+    /// ordinary character.
+    #[test]
+    fn quoted_selector_values_keep_their_delimiters() {
+        let text = |value: &str| Selector { by: By::Text(value.into()), within: None, nth: None };
+        assert_eq!(parse_selector("text:\"chapter nth:2\"").unwrap(), text("chapter nth:2"));
+        assert_eq!(parse_selector("text:\"Log in id:x\"").unwrap(), text("Log in id:x"));
+        assert_eq!(parse_selector(r#"text:"say \"hi\"""#).unwrap(), text("say \"hi\""));
+        let nested = parse_selector("text:\"Row nth:2\" nth:1 in id:\"list in id:a\"").unwrap();
+        assert_eq!((nested.by, nested.nth), (By::Text("Row nth:2".into()), Some(1)));
+        assert_eq!(nested.within.unwrap().by, By::Id("list in id:a".into()));
+        let log = parse_selector("text:Log:\" in id:dialog").unwrap();
+        assert_eq!((log.by, log.within.unwrap().by), (By::Text("Log:\"".into()), By::Id("dialog".into())));
+        let tv = parse_selector("text:5\" screen in id:tv").unwrap();
+        assert_eq!((tv.by, tv.within.unwrap().by), (By::Text("5\" screen".into()), By::Id("tv".into())));
+        assert!(parse_selector("text:\"unclosed").is_err());
+        assert!(parse_selector("text:\"closed\" early").is_err());
     }
 
     /// Pins targets: `X,Y` is a position, anything else a selector.

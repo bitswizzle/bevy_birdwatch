@@ -206,6 +206,22 @@ fn a_script_plays_a_round() {
     assert!(!folder.join("session.json").exists(), "the script left the game running");
 }
 
+/// Pins the README's example script, read from the README itself, so its inline comment
+/// and every command in it run as documented (#52).
+#[test]
+fn the_readme_s_script_runs_as_written() {
+    let readme = include_str!("../../../README.md");
+    let start = readme.find("```text\n# menu.bw\n").expect("the README holds the menu.bw example") + "```text\n".len();
+    let script_text = &readme[start..][..readme[start..].find("```").unwrap()];
+    let sessions = sessions("readme-script");
+    std::fs::create_dir_all(&sessions).unwrap();
+    let script = sessions.join("menu.bw");
+    std::fs::write(&script, script_text).unwrap();
+    let (code, out) = birdwatch(&sessions, &["run", script.to_str().unwrap(), "--", env!("CARGO_BIN_EXE_meadow")]);
+    assert_eq!(code, OK, "{script_text}\n{out}");
+    assert!(sessions.join("default").join("round.png").exists(), "{out}");
+}
+
 /// Pins a failing script: it stops at the failing line with that command's code, names
 /// the line, and still stops the game it started.
 #[test]
