@@ -489,7 +489,11 @@ fn every_request_lists_the_files_it_wrote() {
     assert_eq!(code, FAILED, "{out}");
     assert!(out.contains("broken.wav") && out.contains(&format!("file {}", folder.join("broken.png").display())), "{out}");
 
-    assert_eq!(birdwatch(&sessions, &["stop"]).0, OK);
+    birdwatch(&sessions, &["record", "last"]);
+    birdwatch(&sessions, &["step", "2"]);
+    let (code, out) = birdwatch(&sessions, &["stop"]);
+    assert_eq!(code, OK, "{out}");
+    assert!(out.contains(&format!("file {}", folder.join("last.png").display())), "a stop that wrote a recording lists no file: {out}");
     let report: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(folder.join("report.json")).unwrap()).unwrap();
     let files = report["summary"]["files"].as_array().unwrap();
     assert_eq!(files.iter().filter(|file| file.as_str().unwrap().ends_with("same.png")).count(), 1, "{files:?}");

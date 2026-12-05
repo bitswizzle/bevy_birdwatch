@@ -172,6 +172,9 @@ fn run(driver: &mut Driver, request: Request) -> Response {
         Request::Burst { name, every, count, crop, scale } => shot_options(crop, scale).and_then(|options| driver.save_burst(&name, every, count.get(), options)).map(|_| ()),
         Request::Record { name } => driver.start_recording(&name).map(|_| ()),
         Request::RecordStop => driver.stop_recording().map(|_| ()),
+        // A recording still running is written before the answer, rather than when the
+        // driver drops after it, so the response lists its files and any error.
+        Request::Stop if driver.recording.is_some() => driver.stop_recording().map(|_| ()),
         Request::Stop => Ok(()),
         other => Err(DriveError::UnsupportedRequest(format!("{other:?}"))),
     };
