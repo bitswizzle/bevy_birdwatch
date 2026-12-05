@@ -245,10 +245,13 @@ impl Driver {
     }
 
     /// Steps until `condition` holds and returns how many steps that took, 0 when it
-    /// already holds. Fails after `max_frames` steps without it holding, and when a step
-    /// fails as [`Driver::step`] can.
+    /// already holds. Fails after `max_frames` steps without it holding, with
+    /// [`DriveError::NeverHeld`] naming the line of this call, and when a step fails as
+    /// [`Driver::step`] can.
+    #[track_caller]
     pub fn step_until(&mut self, max_frames: u32, mut condition: impl FnMut(&mut World) -> bool) -> Result<u32, DriveError> {
-        self.call(|| format!("step_until({max_frames})"), |driver| step_until(driver, max_frames, |driver| condition(driver.app.world_mut()), |driver| driver.step_frames(1)))
+        let caller = std::panic::Location::caller();
+        self.call(|| format!("step_until({max_frames})"), |driver| step_until(driver, max_frames, caller, |driver| condition(driver.app.world_mut()), |driver| driver.step_frames(1)))
     }
 
     /// Steps until every render pipeline the frame the last step rendered needed is ready,
@@ -264,7 +267,9 @@ impl Driver {
     /// why, since no later frame can draw it, and after `max_frames` steps with pipelines
     /// still waiting. Fails on an app without Bevy's renderer or one not built with
     /// [`crate::headless`], and when a step fails as [`Driver::step`] can.
+    #[track_caller]
     pub fn step_until_drawn(&mut self, max_frames: u32) -> Result<u32, DriveError> {
+        let caller = std::panic::Location::caller();
         // Bevy loads shaders in wall time and takes them in only as the game steps, so the
         // frame that first needs a shader may lack it. On Metal the clear colour lands
         // before the sprite shaders do, so checking for any drawn pixel passed on a frame
@@ -290,7 +295,7 @@ impl Driver {
                     if taken < max_frames { driver.step_frames(1)?; }
                 }
                 // Only an app that never stepped gets here, with no steps allowed.
-                Err(DriveError::NeverHeld { max_frames })
+                Err(DriveError::NeverHeld { max_frames, caller })
             },
         )
     }
@@ -559,13 +564,14 @@ impl<S: CallTarget> Drop for CallScope<'_, S> {
 }
 
 /// Steps `state` with `step` until `holds` does, and returns how many steps that took,
-/// checking before the first. Fails after `max_frames` steps without it holding.
-pub(crate) fn step_until<S: ?Sized>(state: &mut S, max_frames: u32, mut holds: impl FnMut(&mut S) -> bool, mut step: impl FnMut(&mut S) -> Result<(), DriveError>) -> Result<u32, DriveError> {
+/// checking before the first. Fails after `max_frames` steps without it holding, naming
+/// `caller` as the call that waited.
+pub(crate) fn step_until<S: ?Sized>(state: &mut S, max_frames: u32, caller: &'static std::panic::Location<'static>, mut holds: impl FnMut(&mut S) -> bool, mut step: impl FnMut(&mut S) -> Result<(), DriveError>) -> Result<u32, DriveError> {
     for taken in 0..=max_frames {
         if holds(state) { return Ok(taken); }
         if taken < max_frames { step(state)?; }
     }
-    Err(DriveError::NeverHeld { max_frames })
+    Err(DriveError::NeverHeld { max_frames, caller })
 }
 
 impl Drop for Driver {

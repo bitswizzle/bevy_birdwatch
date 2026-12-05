@@ -177,14 +177,19 @@ fn run(driver: &mut Driver, request: Request) -> Response {
         (report.probes.len(), report.written.len())
     };
     let mut response = Response::default();
+    // A wait that gives up names what it waited for, since the line a `NeverHeld` names
+    // is in this file, which tells a client nothing.
+    let mut waited_for = None;
     let result = match request {
         Request::Step { frames } => driver.step(frames).map(|_| ()),
         Request::Wait { probe, value, max_frames } => driver.probe(&probe).and_then(|_| {
+            waited_for = Some(format!("{probe}={value}"));
             let steps = driver.step_until(max_frames, |world| crate::probe::read(world, &probe).as_deref() == Some(value.as_str()))?;
             response.steps = Some(steps);
             Ok(())
         }),
         Request::WaitFor { target, max_frames } => select(target).and_then(|target| {
+            waited_for = Some(target.to_string());
             driver.step_until(max_frames, |world| crate::select::find_all(world, &target).is_ok_and(|found| !found.is_empty())).map(|steps| response.steps = Some(steps))
         }),
         Request::WaitDrawn { max_frames } => driver.step_until_drawn(max_frames).map(|steps| response.steps = Some(steps)),
@@ -225,7 +230,10 @@ fn run(driver: &mut Driver, request: Request) -> Response {
     // tiles too, warns the client, which may not read the log the driver warns in.
     response.warnings = std::mem::take(&mut driver.undrawn_warnings);
     response.warnings.dedup();
-    response.error = result.err().map(|e| e.to_string());
+    response.error = result.err().map(|e| match (e, waited_for) {
+        (DriveError::NeverHeld { max_frames, .. }, Some(condition)) => format!("{condition} did not hold within {max_frames} frames"),
+        (e, _) => e.to_string(),
+    });
     let report = driver.report();
     response.changes = report.probes[changes_before..].iter().map(|change| ProbeChange { frame: change.frame, probe: change.probe.clone(), value: change.value.clone() }).collect();
     response.files = report.written[files_before..].to_vec();

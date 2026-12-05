@@ -127,7 +127,7 @@ fn step_until_counts_the_frames_a_condition_took() -> Result<(), DriveError> {
     // Bevy applies a state change in the next frame's StateTransition schedule.
     assert_eq!(bw.step_until(10, |world| *world.resource::<State<Screen>>().get() == Screen::Playing)?, 1);
     let before = bw.frame();
-    assert_eq!(bw.step_until(10, |_| false).unwrap_err(), DriveError::NeverHeld { max_frames: 10 });
+    assert!(matches!(bw.step_until(10, |_| false).unwrap_err(), DriveError::NeverHeld { max_frames: 10, .. }));
     assert_eq!(bw.frame() - before, 10);
     Ok(())
 }
@@ -459,6 +459,36 @@ fn the_suite_logs_no_logger_error() {
     assert!(!stderr.contains("Could not set global logger"), "a logger error:\n{stderr}");
 }
 
+/// Pins that a wait that gives up names the line it was called on, so two waits in one
+/// helper read apart, and that a helper marked `#[track_caller]` passes its caller's line
+/// on. A failing test once printed only `NeverHeld { max_frames: 1200 }`.
+#[test]
+fn a_wait_that_gives_up_names_its_line() -> Result<(), DriveError> {
+    fn two_waits(bw: &mut Driver) -> (DriveError, DriveError) {
+        let first = bw.step_until(1, |_| false).unwrap_err();
+        let second = bw.step_until(1, |_| false).unwrap_err();
+        (first, second)
+    }
+    #[track_caller]
+    fn waits_for_its_caller(bw: &mut Driver) -> DriveError {
+        bw.step_until(1, |_| false).unwrap_err()
+    }
+    let mut bw = Driver::new(meadow_app())?;
+    let line = |error: &DriveError| match error {
+        DriveError::NeverHeld { caller, .. } => (caller.file().replace('\\', "/"), caller.line()),
+        other => panic!("not NeverHeld: {other:?}"),
+    };
+    let (first, second) = two_waits(&mut bw);
+    let (file, first_line) = line(&first);
+    assert!(file.ends_with("tests/driver.rs"), "{first}");
+    assert_eq!(line(&second).1, first_line + 1, "{second}");
+    let here = line!() + 1;
+    let called = waits_for_its_caller(&mut bw);
+    assert_eq!(line(&called).1, here, "{called}");
+    assert_eq!(first.to_string(), format!("the condition passed at {} did not hold within 1 frames", match &first { DriveError::NeverHeld { caller, .. } => caller.to_string(), _ => unreachable!() }));
+    Ok(())
+}
+
 /// Pins the report: dropping the driver writes `report.json` whose first field is the
 /// `summary`, which agents read first, naming the failed call and its error and the files
 /// written. Every call follows with its frame, and every step with its wall time.
@@ -480,7 +510,7 @@ fn dropping_the_driver_writes_its_report() -> Result<(), DriveError> {
     assert_eq!(summary["frames"], 5);
     assert_eq!(summary["failed_call"]["call"], "step_until(2)");
     assert_eq!(summary["failed_call"]["frame"], 3);
-    assert_eq!(summary["failed_call"]["error"], DriveError::NeverHeld { max_frames: 2 }.to_string());
+    assert!(summary["failed_call"]["error"].as_str().unwrap().ends_with("did not hold within 2 frames"), "{summary}");
     // The failed `step_until` saved a failure shot (#29).
     assert_eq!(summary["files"], serde_json::json!([shot.display().to_string(), out.join("failure.png").display().to_string()]));
     let calls: Vec<(String, u64)> = report["calls"].as_array().unwrap().iter().map(|c| (c["call"].as_str().unwrap().to_string(), c["frame"].as_u64().unwrap())).collect();
@@ -728,7 +758,7 @@ fn a_failed_call_saves_a_failure_shot() -> Result<(), DriveError> {
     // A driver that never stepped has no frame to shoot.
     bw.step(3)?;
     bw.step_until_drawn(600)?;
-    assert_eq!(bw.step_until(2, |_| false).unwrap_err(), DriveError::NeverHeld { max_frames: 2 });
+    assert!(matches!(bw.step_until(2, |_| false).unwrap_err(), DriveError::NeverHeld { max_frames: 2, .. }));
     let failure = bw.out().join("failure.png");
     let shot = bw.shot()?;
     assert!(png_pixels(&failure) == *shot.data.as_ref().unwrap(), "failure.png is not the frame the call failed on");

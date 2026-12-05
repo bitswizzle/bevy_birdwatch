@@ -72,8 +72,10 @@ impl Lockstep {
     /// how many steps that took, 0 when it already holds. The condition reads the drivers
     /// without stepping them, so the lockstep stays in step. Fails after `max_frames`
     /// steps without it holding, and when a step fails as [`Lockstep::step`] can.
+    #[track_caller]
     pub fn step_until(&mut self, max_frames: u32, mut condition: impl FnMut(&[Driver]) -> bool) -> Result<u32, DriveError> {
-        self.as_one_call(|| format!("lockstep step_until({max_frames})"), |lockstep| step_until(lockstep, max_frames, |lockstep| condition(&lockstep.drivers), Lockstep::step_frame))
+        let caller = std::panic::Location::caller();
+        self.as_one_call(|| format!("lockstep step_until({max_frames})"), |lockstep| step_until(lockstep, max_frames, caller, |lockstep| condition(&lockstep.drivers), Lockstep::step_frame))
     }
 
     /// Lends out driver `index`, so any call on it keeps the lockstep in step: each frame

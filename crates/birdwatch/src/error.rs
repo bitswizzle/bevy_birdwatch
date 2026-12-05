@@ -15,10 +15,14 @@ pub enum DriveError {
         /// The exit code the app asked for.
         code: u8,
     },
-    /// A `step_until` predicate still did not hold after `max_frames` steps.
+    /// A `step_until` condition still did not hold after `max_frames` steps.
     NeverHeld {
         /// The steps taken before giving up.
         max_frames: u32,
+        /// Where the call that gave up was made, so a reader can tell several waits apart.
+        /// A helper that waits for its caller marks itself `#[track_caller]` to name its
+        /// caller's line instead of its own.
+        caller: &'static std::panic::Location<'static>,
     },
     /// The app has no renderer, so it cannot take shots.
     NoRenderer,
@@ -115,7 +119,7 @@ impl std::fmt::Display for DriveError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::AppExited { frame, code } => write!(f, "the app exited with code {code} at frame {frame}"),
-            Self::NeverHeld { max_frames } => write!(f, "the condition did not hold within {max_frames} frames"),
+            Self::NeverHeld { max_frames, caller } => write!(f, "the condition passed at {caller} did not hold within {max_frames} frames"),
             Self::NoRenderer => write!(f, "the app has no renderer, so it cannot take shots"),
             Self::NotHeadless => write!(f, "the app was not built with headless(), so it has no offscreen image to take shots of"),
             Self::NoWindow => write!(f, "the app has no primary window, so it has nothing to take shots of"),

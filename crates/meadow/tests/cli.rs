@@ -33,7 +33,7 @@ fn the_command_line_drives_a_served_game() {
 
     let (code, out) = birdwatch(&sessions, &["wait", "screen=Playing", "--max", "5"]);
     assert_eq!(code, FAILED, "{out}");
-    assert!(out.contains("error: ") && out.contains("frame 8"), "{out}");
+    assert!(out.contains("error: screen=Playing did not hold within 5 frames") && out.contains("frame 8"), "{out}");
 
     let (code, out) = birdwatch(&sessions, &["--json", "stop"]);
     assert_eq!(code, OK, "{out}");

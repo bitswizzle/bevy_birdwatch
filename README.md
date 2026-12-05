@@ -104,7 +104,9 @@ sets another, still advances game time by the whole frame, since the driver rais
 `max_delta` to the frame time. Pause and relative speed scale game time as they do in
 Bevy. A frame time of zero runs every schedule on each step with game time frozen.
 `step_until(max_frames, condition)` steps until a condition over the world holds and
-returns how many steps it took.
+returns how many steps it took. When it gives up, its `DriveError::NeverHeld` names
+the line it was called on. A helper that waits for its callers marks itself
+`#[track_caller]`, so the error names the caller's line instead of the helper's.
 
 Every call that can fail returns `Result<_, DriveError>`. A step fails when the game asks
 to exit.

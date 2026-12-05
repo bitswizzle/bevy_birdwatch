@@ -118,7 +118,8 @@ fn lockstep_waits_on_all_drivers() -> Result<(), DriveError> {
     let mut game = Lockstep::new([server(address, order.clone())?, client("a", address, order)?]);
     let steps = game.step_until(10, |drivers| !drivers[1].world().resource::<Client>().received.is_empty())?;
     assert_eq!(steps, 2);
-    assert_eq!(game.step_until(3, |_| false).unwrap_err(), DriveError::NeverHeld { max_frames: 3 });
+    let error = game.step_until(3, |_| false).unwrap_err();
+    assert!(matches!(error, DriveError::NeverHeld { max_frames: 3, caller } if caller.file().ends_with("lockstep.rs")), "{error:?}");
     Ok(())
 }
 
