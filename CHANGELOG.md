@@ -25,3 +25,31 @@ as they ship.
   network, and paced drivers.
 - Probes and `report.json`.
 - `serve` and the `birdwatch` command line, with scripts, sessions, and JSON output.
+- `Driver::pixel`, `Driver::measure`, `diff::measure`, and `birdwatch pixel` and
+  `birdwatch measure`, which read a pixel's colour and a region's mean, spread, and range.
+
+### Changed, for games that used the Git version
+
+- A shot of a frame that drew without some render pipeline fails with
+  `DriveError::Undrawn`, which carries each failed shader's compile error.
+  `step_until_drawn` and `wait drawn` fail with it too, after one step, when a shader
+  failed. `ShotOptions::undrawn()` and `--undrawn` take the shot anyway. The protocol is
+  version 4.
+- `DriveError::NeverHeld` names the line of the call that gave up, in a new `caller`
+  field.
+- Scripts split lines as a POSIX shell does: a `#` that starts a word starts a comment,
+  and a backslash escapes the next character.
+
+### Fixed
+
+- The report records the call that panicked, and every call after a caught panic.
+- Frame times over 250 ms advance game time by the whole frame.
+- Every key has its logical key, so `ButtonInput<Key>` tells F1 from F2.
+- Recorded sound keeps its last frame, its start position and duration, and its loop,
+  and an empty or stopped sound is despawned or removed as in Bevy.
+- Bevy's UI follows a higher-order camera, and clicks skip inactive cameras.
+- A seeded link gives several clients the same losses and delays on every run.
+- A failed `birdwatch start` ends every process it started, on Unix.
+- `stop` waits for the report, and says when the game did not finish.
+- Every served request lists the files it wrote.
+- A client that sends or reads slowly no longer holds a served game.
