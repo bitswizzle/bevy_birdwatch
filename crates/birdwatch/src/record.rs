@@ -96,8 +96,8 @@ pub(crate) struct Frames {
     size: Option<(u32, u32)>,
     count: u32,
     /// The sound the run played meanwhile, interleaved stereo at 48 kHz, when it plays
-    /// through birdwatch. A step adds one frame time of it, so it is a few seconds of
-    /// memory per minute, kept in memory rather than a scratch file.
+    /// through birdwatch. A step adds one frame time of it. It stays in memory, about 23 MB
+    /// per minute of game time, also when no format writes sound (#61).
     audio: Option<Vec<f32>>,
 }
 
