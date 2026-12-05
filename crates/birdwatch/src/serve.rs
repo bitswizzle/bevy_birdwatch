@@ -132,14 +132,15 @@ fn answer(driver: &mut Driver, stream: TcpStream) -> bool {
     let mut json = serde_json::to_string(&response).unwrap_or_else(|e| format!("{{\"frame\":{},\"error\":\"cannot encode the response: {e}\"}}", driver.frame()));
     json.push('\n');
     // A client that hung up, or stopped reading, misses its answer; the game goes on
-    // either way.
-    stream.set_write_timeout(Some(RESPONSE_LIMIT)).ok();
-    (&stream).write_all(json.as_bytes()).ok();
+    // either way. The whole answer has one deadline, since a client that reads a byte at
+    // a time would keep each write within a timeout of its own.
+    let mut deadline = Deadline { stream: &stream, until: std::time::Instant::now() + RESPONSE_LIMIT };
+    deadline.write_all(json.as_bytes()).ok();
     stop
 }
 
-/// Reads from `stream` until `until`, and fails with `TimedOut` after it, however the
-/// reads before it went.
+/// Reads from and writes to `stream` until `until`, and fails with `TimedOut` after it,
+/// however the reads or writes before it went.
 struct Deadline<'a> {
     stream: &'a TcpStream,
     until: std::time::Instant,
@@ -152,6 +153,19 @@ impl Read for Deadline<'_> {
         if left.is_zero() { return Err(std::io::ErrorKind::TimedOut.into()); }
         self.stream.set_read_timeout(Some(left))?;
         self.stream.read(buf)
+    }
+}
+
+impl Write for Deadline<'_> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let left = self.until.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() { return Err(std::io::ErrorKind::TimedOut.into()); }
+        self.stream.set_write_timeout(Some(left))?;
+        (&mut &*self.stream).write(buf)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
     }
 }
 
