@@ -85,8 +85,9 @@ rather than once per rebase. Draft pull requests run no CI.
 2. Cherry-pick their commits, signed, onto a `release/<name>` branch from `origin/main`,
    resolving conflicts, and open it as a pull request.
 3. Once its CI passes, fast-forward `main` to it.
-4. Force-push each pull request's branch to its last commit in the train. GitHub then
-   records each as merged, and as a draft none runs CI.
+4. Force-push each pull request's branch to its last commit in the train, and comment
+   on each with that commit. GitHub closes a draft whose head is already on `main`
+   rather than recording it as merged, and as a draft it runs no CI.
 
 ## Communication
 
