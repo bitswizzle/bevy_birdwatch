@@ -61,29 +61,51 @@ pub(crate) struct Mixer {
 /// A sound playing, read at its own rate and speed and resampled to the mixer's.
 struct Voice {
     entity: Entity,
+    /// The settings the sound started with, whose window each loop pass replays.
+    settings: PlaybackSettings,
+    /// Removes the sound from its entity in `Remove` mode. Only `start::<T>` names the
+    /// entity's `AudioPlayer<T>`, so it hands the mixer this to end every voice alike.
+    remove: fn(&mut Commands, Entity),
     source: Box<dyn Iterator<Item = f32> + Send>,
     channels: usize,
     /// The source's rate over the mixer's.
     rate_ratio: f64,
-    /// The input frames on either side of the read position, as stereo pairs.
+    /// The input frame at or just before the read position, as a stereo pair.
     behind: [f32; 2],
-    ahead: [f32; 2],
+    /// The input frame after `behind`, or None once the window holds no more.
+    ahead: Option<[f32; 2]>,
     /// How far the read position is from `behind` towards `ahead`, from 0 to 1.
     phase: f64,
-    /// Input frames read, for the sink's position.
+    /// Input frames read from the window, which `limit` bounds.
     read: u64,
-    /// Input frames to read at most, from `PlaybackSettings::duration`.
+    /// Input frames the window holds at most, from `PlaybackSettings::duration`.
     limit: Option<u64>,
-    mode: PlaybackMode,
+    /// Input frames the read position has passed, over every loop pass, for the sink's
+    /// position.
+    played: u64,
     sink: Arc<Mutex<SinkState>>,
-    /// The source ran out, and the voice waits for its entity to restart or remove it.
-    ended: bool,
+    /// The looping voice played its window out and waits for `start::<T>` to replay it.
+    ran_out: bool,
+}
+
+/// Why a voice ends.
+#[derive(Clone, Copy)]
+enum Ending {
+    /// It played its window out, which a looping voice replays.
+    PlayedOut,
+    /// It was stopped, or its window holds no frames, which leaves nothing to replay.
+    Silenced,
 }
 
 impl Voice {
     /// The source's sample rate, in frames a second.
     fn source_rate(&self) -> f64 {
         self.rate_ratio * f64::from(RATE)
+    }
+
+    /// How far the voice has read into its sound since it started.
+    fn position(&self) -> Duration {
+        Duration::from_secs_f64((self.played as f64 + self.phase) / self.source_rate())
     }
 
     /// The next input frame as a stereo pair: mono doubled, and channels past the second
@@ -97,23 +119,53 @@ impl Voice {
         Some([left, right])
     }
 
+    /// Reads the window's first two frames, so the first output frame is its first
+    /// sample. Returns false when the window holds no frames.
+    fn prime(&mut self) -> bool {
+        let Some(first) = self.next_frame() else { return false };
+        self.behind = first;
+        self.ahead = self.next_frame();
+        true
+    }
+
     /// Adds this voice's next `frames` stereo frames into `out` at `gain`, and returns
-    /// whether its source ran out.
+    /// whether the read position passed the window's last frame. Past the last frame
+    /// the voice holds it, as rodio's resampler does, so a window of `n` frames lasts
+    /// `n` frames of its own rate.
     fn mix_into(&mut self, out: &mut [f32], speed: f32, gain: f32) -> bool {
         let step = f64::from(speed.max(0.0)) * self.rate_ratio;
         for frame in out.as_chunks_mut::<2>().0 {
+            let ahead = self.ahead.unwrap_or(self.behind);
             let t = self.phase as f32;
-            frame[0] += (self.behind[0] + (self.ahead[0] - self.behind[0]) * t) * gain;
-            frame[1] += (self.behind[1] + (self.ahead[1] - self.behind[1]) * t) * gain;
+            frame[0] += (self.behind[0] + (ahead[0] - self.behind[0]) * t) * gain;
+            frame[1] += (self.behind[1] + (ahead[1] - self.behind[1]) * t) * gain;
             self.phase += step;
             while self.phase >= 1.0 {
                 self.phase -= 1.0;
-                self.behind = self.ahead;
-                match self.next_frame() {
-                    Some(next) => self.ahead = next,
-                    None => return true,
-                }
+                self.played += 1;
+                let Some(next) = self.ahead else { return true };
+                self.behind = next;
+                self.ahead = self.next_frame();
             }
+        }
+        false
+    }
+
+    /// Ends the voice as Bevy ends a sound whose sink empties: the sink reports empty,
+    /// and the entity despawns in `Despawn` mode and loses its sound in `Remove` mode,
+    /// as `bevy_audio`'s `cleanup_finished_audio` does. A looping voice that played out
+    /// instead waits for `start::<T>` to replay it, since Bevy's `repeat_infinite`
+    /// never empties. Returns whether the mixer keeps the voice.
+    fn end(&mut self, commands: &mut Commands, ending: Ending) -> bool {
+        if matches!((ending, self.settings.mode), (Ending::PlayedOut, PlaybackMode::Loop)) {
+            self.ran_out = true;
+            return true;
+        }
+        lock(&self.sink).empty = true;
+        match self.settings.mode {
+            PlaybackMode::Despawn => commands.entity(self.entity).despawn(),
+            PlaybackMode::Remove => (self.remove)(commands, self.entity),
+            PlaybackMode::Once | PlaybackMode::Loop => {}
         }
         false
     }
@@ -164,6 +216,9 @@ impl AudioSinkPlayback for RecordedAudioSink {
         self.state().paused = false;
     }
 
+    /// How far the sound has read into its window, from its start position and over
+    /// every loop pass, as rodio's position counts what passed it. Pausing and a speed of
+    /// zero hold it still. It changes once a step, when the mixer plays the step.
     fn position(&self) -> Duration {
         self.state().position
     }
@@ -202,75 +257,77 @@ impl AudioSinkPlayback for RecordedAudioSink {
     }
 }
 
-/// Starts each `AudioPlayer<T>` once its sound has loaded, restarts the looping ones that
-/// ran out, and removes the audio of the ones played in `Remove` mode. Only this system
-/// can read `T`'s assets, so the mixer leaves those to it.
+/// Starts each `AudioPlayer<T>` once its sound has loaded, and replays the window of each
+/// looping one that played out. Only this system can read `T`'s assets, so the mixer
+/// leaves replays to it, a step after the pass ended.
 fn start<T: Decodable + Asset>(mut commands: Commands, assets: Res<Assets<T>>, mixer: Res<Mixer>, new: Query<(Entity, &AudioPlayer<T>, &PlaybackSettings), Without<RecordedAudioSink>>, playing: Query<&AudioPlayer<T>, With<RecordedAudioSink>>) {
     let mut voices = lock(&mixer.voices);
     for (entity, player, settings) in &new {
         let Some(sound) = assets.get(&player.0) else { continue };
         let sink = Arc::new(Mutex::new(SinkState { volume: settings.volume, speed: settings.speed, paused: settings.paused, muted: settings.muted, stopped: false, position: Duration::ZERO, empty: false }));
-        let mut voice = voice(entity, sound, settings, sink.clone());
-        if let Some(start) = settings.start_position {
-            let skip = (start.as_secs_f64() * voice.source_rate()) as u64;
-            for _ in 0..skip { if voice.next_frame().is_none() { break; } }
-        }
-        prime(&mut voice);
-        voices.push(voice);
-        commands.entity(entity).insert(RecordedAudioSink(sink));
+        // The sink goes in first, so that a voice ending at once removes it again.
+        commands.entity(entity).insert(RecordedAudioSink(sink.clone()));
+        let mut voice = voice(entity, sound, settings, sink);
+        if voice.prime() { voices.push(voice) } else { voice.end(&mut commands, Ending::Silenced); }
     }
     voices.retain_mut(|voice| {
-        if !voice.ended { return true; }
+        if !voice.ran_out { return true; }
         let Ok(player) = playing.get(voice.entity) else { return true };
-        match voice.mode {
-            PlaybackMode::Loop => match assets.get(&player.0) {
-                Some(sound) => {
-                    let settings = PlaybackSettings { duration: voice.limit.map(|frames| Duration::from_secs_f64(frames as f64 / voice.source_rate())), ..default() };
-                    let mut again = self::voice(voice.entity, sound, &settings, voice.sink.clone());
-                    again.mode = PlaybackMode::Loop;
-                    prime(&mut again);
-                    *voice = again;
-                    true
-                }
-                None => true,
-            },
-            PlaybackMode::Remove => {
-                commands.entity(voice.entity).remove::<(AudioPlayer<T>, PlaybackSettings, RecordedAudioSink)>();
-                false
-            }
-            PlaybackMode::Once | PlaybackMode::Despawn => true,
-        }
+        let Some(sound) = assets.get(&player.0) else { return true };
+        let mut again = self::voice(voice.entity, sound, &voice.settings, voice.sink.clone());
+        again.played = voice.played;
+        *voice = again;
+        voice.prime() || voice.end(&mut commands, Ending::Silenced)
     });
 }
 
-/// A voice reading `sound` from its start for `entity`.
-fn voice<T: Decodable>(entity: Entity, sound: &T, settings: &PlaybackSettings, sink: Arc<Mutex<SinkState>>) -> Voice {
+/// A voice reading the window `settings` set in `sound` for `entity`: from
+/// `start_position`, for `duration`, as Bevy plays `skip_duration(start_position)` then
+/// `take_duration(duration)`.
+fn voice<T: Decodable + Asset>(entity: Entity, sound: &T, settings: &PlaybackSettings, sink: Arc<Mutex<SinkState>>) -> Voice {
     let decoder = sound.decoder();
     let channels = usize::from(decoder.channels().get());
-    let rate_ratio = f64::from(decoder.sample_rate().get()) / f64::from(RATE);
+    let rate = decoder.sample_rate().get();
+    let rate_ratio = f64::from(rate) / f64::from(RATE);
     // `as` because rodio's sample type is `f32`, or `f64` with its `64bit` feature.
     #[allow(clippy::unnecessary_cast)]
-    let source = Box::new(decoder.map(|sample| sample as f32));
+    let mut source = Box::new(decoder.map(|sample| sample as f32));
+    // Skipped past the source's own frames, so `limit` counts from the start position.
+    // The frames round down, as rodio's `skip_duration` rounds them.
+    if let Some(start) = settings.start_position {
+        let frames = start.as_nanos() * u128::from(rate) / 1_000_000_000;
+        let samples = usize::try_from(frames * channels as u128).unwrap_or(usize::MAX);
+        source.by_ref().take(samples).for_each(drop);
+    }
     // The limit counts input frames, at the source's own rate.
-    let limit = settings.duration.map(|duration| (duration.as_secs_f64() * rate_ratio * f64::from(RATE)).round() as u64);
-    Voice { entity, source, channels, rate_ratio, behind: [0.0; 2], ahead: [0.0; 2], phase: 0.0, read: 0, limit, mode: settings.mode, sink, ended: false }
+    let limit = settings.duration.map(|duration| (duration.as_secs_f64() * f64::from(rate)).round() as u64);
+    Voice {
+        entity,
+        settings: *settings,
+        remove: remove_sound::<T>,
+        source,
+        channels,
+        rate_ratio,
+        behind: [0.0; 2],
+        ahead: None,
+        phase: 0.0,
+        read: 0,
+        limit,
+        played: 0,
+        sink,
+        ran_out: false,
+    }
 }
 
-/// Reads a voice's first input frame, so its first output frame is its first sample.
-fn prime(voice: &mut Voice) {
-    match voice.next_frame() {
-        Some(first) => {
-            voice.behind = first;
-            voice.ahead = voice.next_frame().unwrap_or([0.0; 2]);
-        }
-        None => voice.ended = true,
-    }
+/// Removes a sound of type `T` from `entity`, as Bevy's `Remove` mode does once it ends.
+fn remove_sound<T: Decodable + Asset>(commands: &mut Commands, entity: Entity) {
+    commands.entity(entity).remove::<(AudioPlayer<T>, PlaybackSettings, RecordedAudioSink)>();
 }
 
 /// Mixes the sounds playing into the step's share of samples: the real time a driven run
 /// stepped, which is its frame time, at [`RATE`], so steps of 1/60 s get 800 frames each.
-/// Rounding carries over, so other frame times average exactly. A sound that ran out
-/// despawns its entity in `Despawn` mode, and waits for its `start` system otherwise.
+/// Rounding carries over, so other frame times average exactly. A sound that plays out
+/// or is stopped ends here, as [`Voice::end`] describes.
 fn mix(mut commands: Commands, time: Res<Time<Real>>, global: Res<GlobalVolume>, mut mixer: ResMut<Mixer>, alive: Query<(), With<RecordedAudioSink>>) {
     let due = (time.elapsed().as_secs_f64() * f64::from(RATE)).floor() as u64;
     let frames = usize::try_from(due.saturating_sub(mixer.mixed)).unwrap_or(0);
@@ -281,25 +338,297 @@ fn mix(mut commands: Commands, time: Res<Time<Real>>, global: Res<GlobalVolume>,
     let voices = mixer.voices.get_mut().unwrap_or_else(|poisoned| poisoned.into_inner());
     voices.retain_mut(|voice| {
         if !alive.contains(voice.entity) { return false; }
-        let mut sink = lock(&voice.sink);
+        let sink = lock(&voice.sink);
         if sink.stopped {
-            sink.empty = true;
-            return false;
+            drop(sink);
+            return voice.end(&mut commands, Ending::Silenced);
         }
-        if voice.ended || sink.paused { return true; }
+        if voice.ran_out || sink.paused { return true; }
         let gain = if sink.muted { 0.0 } else { sink.volume.to_linear() * global.volume.to_linear() };
         let speed = sink.speed;
         drop(sink);
-        let ran_out = voice.mix_into(&mut mixer.step, speed, gain);
-        let mut sink = lock(&voice.sink);
-        sink.position = Duration::from_secs_f64(voice.read as f64 / voice.source_rate());
-        if !ran_out { return true; }
-        voice.ended = true;
-        sink.empty = true;
-        if matches!(voice.mode, PlaybackMode::Despawn) {
-            commands.entity(voice.entity).despawn();
-            return false;
-        }
-        true
+        let played_out = voice.mix_into(&mut mixer.step, speed, gain);
+        lock(&voice.sink).position = voice.position();
+        !played_out || voice.end(&mut commands, Ending::PlayedOut)
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use std::num::NonZero;
+
+    use bevy::{asset::AssetPlugin, time::TimeUpdateStrategy};
+
+    use super::*;
+
+    /// A synthetic sound: `data`, interleaved by `channels`, at `rate`.
+    #[derive(Asset, TypePath, Clone)]
+    struct Samples {
+        rate: u32,
+        channels: u16,
+        data: Vec<f32>,
+    }
+
+    struct SamplesDecoder {
+        rate: u32,
+        channels: u16,
+        data: std::vec::IntoIter<f32>,
+    }
+
+    impl Iterator for SamplesDecoder {
+        type Item = f32;
+
+        fn next(&mut self) -> Option<f32> {
+            self.data.next()
+        }
+    }
+
+    impl Source for SamplesDecoder {
+        fn current_span_len(&self) -> Option<usize> {
+            None
+        }
+
+        fn channels(&self) -> NonZero<u16> {
+            NonZero::new(self.channels).unwrap()
+        }
+
+        fn sample_rate(&self) -> NonZero<u32> {
+            NonZero::new(self.rate).unwrap()
+        }
+
+        fn total_duration(&self) -> Option<Duration> {
+            None
+        }
+    }
+
+    impl Decodable for Samples {
+        type Decoder = SamplesDecoder;
+
+        fn decoder(&self) -> SamplesDecoder {
+            SamplesDecoder { rate: self.rate, channels: self.channels, data: self.data.clone().into_iter() }
+        }
+    }
+
+    /// Mixer frames in one step of [`app`].
+    const STEP: usize = 480;
+
+    /// An app with the mixer and no audio device, stepping 10 ms, [`STEP`] mixer frames,
+    /// per update. Its first update, which advances no time, has already run.
+    fn app() -> App {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()));
+        app.init_asset::<bevy::audio::AudioSource>().init_asset::<bevy::audio::Pitch>().init_resource::<GlobalVolume>();
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(10)));
+        install(&mut app);
+        app.add_recorded_audio_source::<Samples>();
+        app.update();
+        app
+    }
+
+    /// A mono sound at `rate`.
+    fn mono(rate: u32, data: &[f32]) -> Samples {
+        Samples { rate, channels: 1, data: data.to_vec() }
+    }
+
+    /// A 48 kHz mono ramp whose frame `i` holds `i + 1`, so every mixed value names the
+    /// source frame it came from, and silence stays distinct from frame 0.
+    fn ramp(frames: usize) -> Samples {
+        mono(48_000, &(1..=frames).map(|i| i as f32).collect::<Vec<_>>())
+    }
+
+    /// Values `first..=last` of a [`ramp`].
+    fn ramp_values(first: usize, last: usize) -> Vec<f32> {
+        (first..=last).map(|i| i as f32).collect()
+    }
+
+    fn play(app: &mut App, sound: Samples, settings: PlaybackSettings) -> Entity {
+        let handle = app.world_mut().resource_mut::<Assets<Samples>>().add(sound);
+        app.world_mut().spawn((AudioPlayer(handle), settings)).id()
+    }
+
+    /// Steps `app` once and returns the left channel the step mixed.
+    fn step(app: &mut App) -> Vec<f32> {
+        app.update();
+        let left: Vec<f32> = app.world().resource::<Mixer>().step.iter().step_by(2).copied().collect();
+        assert_eq!(left.len(), STEP, "a 10 ms step mixes {STEP} frames");
+        left
+    }
+
+    fn sink(app: &App, entity: Entity) -> RecordedAudioSink {
+        app.world().get::<RecordedAudioSink>(entity).expect("a sink on the sound").clone()
+    }
+
+    /// Asserts that `mixed` is `expected` followed by silence, and names the first frame
+    /// that differs instead of printing every frame.
+    #[track_caller]
+    fn assert_mixed(mixed: &[f32], expected: &[f32], context: &str) {
+        let sounding = mixed.iter().rposition(|sample| *sample != 0.0).map_or(0, |last| last + 1);
+        if let Some(frame) = (0..mixed.len().max(expected.len())).find(|&i| mixed.get(i) != Some(expected.get(i).unwrap_or(&0.0))) {
+            panic!(
+                "{context}: frame {frame} is {:?}, expected {:?}. {sounding} frames sound, expected {}",
+                mixed.get(frame),
+                expected.get(frame).unwrap_or(&0.0),
+                expected.len()
+            );
+        }
+    }
+
+    /// Pins #58: a sound plays every frame it holds, at any rate. The mixer reads the
+    /// source at its read position, interpolating linearly between the frames on either
+    /// side and holding the last frame, and ends once that position passes the last frame.
+    #[test]
+    fn a_short_sound_plays_every_frame() {
+        let cases: [(u32, &[f32], &[f32]); 9] = [
+            (48_000, &[], &[]),
+            (48_000, &[0.25], &[0.25]),
+            (48_000, &[0.25, 0.75], &[0.25, 0.75]),
+            (48_000, &[0.25, 0.5, 0.75], &[0.25, 0.5, 0.75]),
+            (24_000, &[0.25], &[0.25, 0.25]),
+            (24_000, &[0.25, 0.75], &[0.25, 0.5, 0.75, 0.75]),
+            (96_000, &[0.25, 0.75], &[0.25]),
+            (96_000, &[0.25, 0.5, 0.75], &[0.25, 0.75]),
+            (96_000, &[0.25, 0.5, 0.75, 1.0], &[0.25, 0.75]),
+        ];
+        for (rate, data, expected) in cases {
+            let mut app = app();
+            play(&mut app, mono(rate, data), PlaybackSettings::ONCE);
+            assert_mixed(&step(&mut app), expected, &format!("{data:?} at {rate} Hz"));
+            assert_mixed(&step(&mut app), &[], &format!("{data:?} at {rate} Hz, the step after"));
+        }
+    }
+
+    /// Pins #58 across steps: a sound longer than a step continues into the next step
+    /// where the last left off, and its last frame plays.
+    #[test]
+    fn a_sound_across_steps_plays_every_frame() {
+        let mut app = app();
+        play(&mut app, ramp(1000), PlaybackSettings::ONCE);
+        let left: Vec<f32> = (0..3).flat_map(|_| step(&mut app)).collect();
+        assert_mixed(&left, &ramp_values(1, 1000), "a 1000-frame sound");
+    }
+
+    /// Pins #59: as in Bevy, which plays `skip_duration(start_position)` then
+    /// `take_duration(duration)`, the duration counts from the start position.
+    #[test]
+    fn a_duration_counts_from_the_start_position() {
+        let mut app = app();
+        let window = PlaybackSettings::ONCE.with_start_position(Duration::from_millis(5)).with_duration(Duration::from_millis(2));
+        play(&mut app, ramp(1000), window);
+        assert_mixed(&step(&mut app), &ramp_values(241, 336), "frames 240 to 335");
+    }
+
+    /// Pins #59: a looping sound repeats its window, start position and duration both,
+    /// on the step after each pass ends, and its sink never reports empty.
+    #[test]
+    fn a_loop_repeats_its_window() {
+        let from_2_ms = PlaybackSettings::LOOP.with_start_position(Duration::from_millis(2));
+        let cases = [("from 2 ms", from_2_ms, ramp_values(97, 480)), ("from 2 ms for 1 ms", from_2_ms.with_duration(Duration::from_millis(1)), ramp_values(97, 144))];
+        for (window, settings, expected) in cases {
+            let mut app = app();
+            let sound = play(&mut app, ramp(480), settings);
+            let passes: Vec<(Vec<f32>, bool)> = (0..3).map(|_| (step(&mut app), sink(&app, sound).empty())).collect();
+            for (pass, (_, empty)) in passes.iter().enumerate() {
+                assert!(!empty, "an empty sink after pass {pass} of a loop {window}");
+            }
+            for (pass, (mixed, _)) in passes.iter().enumerate() {
+                assert_mixed(mixed, &expected, &format!("pass {pass} of a loop {window}"));
+            }
+        }
+    }
+
+    /// What became of a sound's entity.
+    #[derive(Debug, PartialEq)]
+    enum Left {
+        /// The entity is gone.
+        Despawned,
+        /// The entity stays without its sound.
+        Removed,
+        /// The entity keeps its sound, whose sink reports empty or not.
+        Playing { empty: bool },
+    }
+
+    fn left(app: &App, entity: Entity) -> Left {
+        let Ok(entity) = app.world().get_entity(entity) else { return Left::Despawned };
+        match (entity.get::<AudioPlayer<Samples>>(), entity.get::<RecordedAudioSink>()) {
+            (None, None) => Left::Removed,
+            (Some(_), Some(sink)) => Left::Playing { empty: sink.empty() },
+            (player, sink) => panic!("a sound with player {} and sink {}", player.is_some(), sink.is_some()),
+        }
+    }
+
+    /// Plays `sound` in `settings`, steps three times, and returns what became of it.
+    fn end_of(sound: Samples, settings: PlaybackSettings) -> Left {
+        let mut app = app();
+        let entity = play(&mut app, sound, settings);
+        for _ in 0..3 { step(&mut app); }
+        left(&app, entity)
+    }
+
+    /// Pins #60: a sound without frames, or with a duration of zero, ends at once as
+    /// Bevy ends a sound whose sink empties. Its sink reports empty, and its entity
+    /// despawns in `Despawn` mode and loses its sound in `Remove` mode.
+    #[test]
+    fn a_sound_without_frames_ends_at_once() {
+        for (settings, expected) in [
+            (PlaybackSettings::ONCE, Left::Playing { empty: true }),
+            (PlaybackSettings::LOOP, Left::Playing { empty: true }),
+            (PlaybackSettings::DESPAWN, Left::Despawned),
+            (PlaybackSettings::REMOVE, Left::Removed),
+        ] {
+            assert_eq!(end_of(ramp(0), settings), expected, "an empty sound in {:?} mode", settings.mode);
+        }
+        assert_eq!(end_of(ramp(480), PlaybackSettings::DESPAWN.with_duration(Duration::ZERO)), Left::Despawned, "a zero duration");
+    }
+
+    /// A sound that plays out ends as Bevy ends a sound whose sink empties.
+    #[test]
+    fn a_played_out_sound_ends() {
+        for (settings, expected) in [
+            (PlaybackSettings::ONCE, Left::Playing { empty: true }),
+            (PlaybackSettings::DESPAWN, Left::Despawned),
+            (PlaybackSettings::REMOVE, Left::Removed),
+        ] {
+            assert_eq!(end_of(ramp(100), settings), expected, "{:?} mode", settings.mode);
+        }
+    }
+
+    /// Pins #60: a stopped sound falls silent and ends as Bevy ends one, whose sink
+    /// empties when stopped. A looping sound does not restart.
+    #[test]
+    fn a_stopped_sound_ends() {
+        for (settings, expected) in [
+            (PlaybackSettings::ONCE, Left::Playing { empty: true }),
+            (PlaybackSettings::LOOP, Left::Playing { empty: true }),
+            (PlaybackSettings::DESPAWN, Left::Despawned),
+            (PlaybackSettings::REMOVE, Left::Removed),
+        ] {
+            let mut app = app();
+            let entity = play(&mut app, ramp(48_000), settings);
+            step(&mut app);
+            sink(&app, entity).stop();
+            for _ in 0..2 { assert_mixed(&step(&mut app), &[], &format!("a stopped sound in {:?} mode", settings.mode)); }
+            assert_eq!(left(&app, entity), expected, "a stopped sound in {:?} mode", settings.mode);
+        }
+    }
+
+    /// The sink's position is how far the mixer has read into the sound, which pausing
+    /// and a speed of zero hold still. It counts from the start position, as rodio's,
+    /// which Bevy's sink reports, counts from the start of the source Bevy hands it.
+    #[test]
+    fn the_position_is_what_played() {
+        let mut app = app();
+        let sound = play(&mut app, ramp(48_000), PlaybackSettings::ONCE.with_start_position(Duration::from_millis(5)));
+        step(&mut app);
+        assert_eq!(sink(&app, sound).position(), Duration::from_millis(10));
+        sink(&app, sound).pause();
+        step(&mut app);
+        assert_eq!(sink(&app, sound).position(), Duration::from_millis(10), "paused");
+        sink(&app, sound).play();
+        sink(&app, sound).set_speed(0.0);
+        step(&mut app);
+        assert_eq!(sink(&app, sound).position(), Duration::from_millis(10), "at speed zero");
+        sink(&app, sound).set_speed(0.5);
+        step(&mut app);
+        assert_eq!(sink(&app, sound).position(), Duration::from_millis(15), "at half speed");
+    }
 }
