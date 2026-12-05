@@ -2090,7 +2090,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "birdwatch-cli"
+name = "birdwatch"
 version = "0.1.0"
 dependencies = [
  "birdwatch-diff",
@@ -3938,7 +3938,7 @@ version = "0.0.0"
 dependencies = [
  "bevy",
  "bevy_birdwatch",
- "birdwatch-cli",
+ "birdwatch",
  "birdwatch-protocol",
  "image",
  "png",
@@ -5555,7 +5555,7 @@ version = "0.0.0"
 dependencies = [
  "bevy",
  "bevy_birdwatch",
- "birdwatch-cli",
+ "birdwatch",
  "image",
 ]
 

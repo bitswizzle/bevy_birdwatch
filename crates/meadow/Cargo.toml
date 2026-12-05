@@ -20,7 +20,7 @@ bevy = { workspace = true, features = ["2d", "ui", "sprite_picking", "ui_picking
 bevy_birdwatch = { workspace = true, features = ["serve"] }
 
 [dev-dependencies]
-birdwatch-cli = { workspace = true }
+birdwatch = { workspace = true }
 birdwatch-protocol = { workspace = true }
 image = { workspace = true }
 serde_json = { workspace = true }

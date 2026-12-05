@@ -1,6 +1,6 @@
 # Changelog
 
-Every release of `bevy_birdwatch`, `birdwatch-cli`, `birdwatch-diff`, and
+Every release of `bevy_birdwatch`, `birdwatch`, `birdwatch-diff`, and
 `birdwatch-protocol`. The four crates release together under one version. Until 1.0, a
 release that breaks a public item, the script format, the report's fields, the protocol,
 or an exit code raises the minor version.

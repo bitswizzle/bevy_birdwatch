@@ -4,7 +4,7 @@
 #[path = "../../meadow/tests/common/cli.rs"]
 mod cli;
 
-use birdwatch_cli::OK;
+use birdwatch::OK;
 use cli::{birdwatch, sessions};
 
 /// Pins #76 on a served game: `shot` of a 3D scene whose sun casts shadows saves the

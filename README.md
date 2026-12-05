@@ -573,7 +573,7 @@ if bevy_birdwatch::serving() {
 }
 ```
 
-Install the command line with `cargo install birdwatch-cli`, at the release of the game's
+Install the command line with `cargo install birdwatch`, at the release of the game's
 bevy_birdwatch, since the two speak one protocol version. Then:
 
 ```text
@@ -742,7 +742,7 @@ Every crate lives in `crates/`:
 | `crates/birdwatch` | `bevy_birdwatch` | The library |
 | `crates/protocol` | `birdwatch-protocol` | The command line's JSON-lines protocol and its schemas |
 | `crates/diff` | `birdwatch-diff` | Which pixels differ between two shots, for the library and the command line |
-| `crates/cli` | `birdwatch-cli` | The `birdwatch` command line |
+| `crates/cli` | `birdwatch` | The `birdwatch` command line |
 | `crates/meadow` | `meadow` | The example game, whose tests exercise the library |
 | `crates/sunlit` | `sunlit` | A 3D scene whose sun casts shadows, whose tests exercise shots of 3D games |
 

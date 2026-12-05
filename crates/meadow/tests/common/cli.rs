@@ -7,7 +7,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use birdwatch_cli::run;
+use birdwatch::run;
 
 /// Runs `birdwatch` with `args` against sessions in `sessions`, returning the exit code
 /// and what it printed, its errors after its results.

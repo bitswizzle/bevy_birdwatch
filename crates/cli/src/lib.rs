@@ -882,7 +882,7 @@ fn wait_until_gone(dir: &Path, session: &Session, timeout: Duration, asked: std:
 /// Why the game a session announced cannot be driven by this command line.
 fn mismatch(session: &Session) -> String {
     format!(
-        "the game at {} speaks birdwatch protocol {}, and this birdwatch speaks {PROTOCOL}; install the birdwatch-cli release that matches the game's bevy_birdwatch, or stop the game with `birdwatch stop`",
+        "the game at {} speaks birdwatch protocol {}, and this birdwatch speaks {PROTOCOL}; install the birdwatch release that matches the game's bevy_birdwatch, or stop the game with `birdwatch stop`",
         session.address, session.protocol
     )
 }

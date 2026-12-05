@@ -19,5 +19,5 @@ bevy = { workspace = true, features = ["3d"] }
 bevy_birdwatch = { workspace = true, features = ["serve"] }
 
 [dev-dependencies]
-birdwatch-cli = { workspace = true }
+birdwatch = { workspace = true }
 image = { workspace = true }

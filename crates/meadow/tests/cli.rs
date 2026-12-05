@@ -5,7 +5,7 @@
 #[path = "common/cli.rs"]
 mod cli;
 
-use birdwatch_cli::{FAILED, GONE, OK};
+use birdwatch::{FAILED, GONE, OK};
 use cli::{birdwatch, sessions};
 
 /// Pins the first commands of #8: start serves meadow in the background, probes reads its

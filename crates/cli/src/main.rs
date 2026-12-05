@@ -3,5 +3,5 @@
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
-    ExitCode::from(birdwatch_cli::run(std::env::args(), &mut std::io::stdout(), &mut std::io::stderr()))
+    ExitCode::from(birdwatch::run(std::env::args(), &mut std::io::stdout(), &mut std::io::stderr()))
 }

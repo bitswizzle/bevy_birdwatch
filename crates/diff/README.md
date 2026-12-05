@@ -2,7 +2,7 @@
 
 Which pixels differ between two shots of a Bevy game, as
 [bevy_birdwatch](https://crates.io/crates/bevy_birdwatch) re-exports it and the
-`birdwatch diff` command of [birdwatch-cli](https://crates.io/crates/birdwatch-cli) prints
+`birdwatch diff` command of [birdwatch](https://crates.io/crates/birdwatch) prints
 it: how many pixels differ, the box around them, and an image with them marked. It also
 measures the colours of an image, each channel's mean, spread, and range, for
 `birdwatch measure` and `Driver::measure`.

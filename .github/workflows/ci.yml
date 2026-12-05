@@ -107,7 +107,7 @@ jobs:
       - name: Test without rendering
         run: |
           cargo test -p bevy_birdwatch --lib
-          cargo test -p birdwatch-cli --lib
+          cargo test -p birdwatch --lib
           cargo test -p birdwatch-diff
           cargo test -p birdwatch-protocol --features schema
 

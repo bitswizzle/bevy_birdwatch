@@ -1,7 +1,7 @@
 # birdwatch-protocol
 
 The JSON-lines protocol between the `birdwatch` command line,
-[birdwatch-cli](https://crates.io/crates/birdwatch-cli), and a Bevy game served with
+[birdwatch](https://crates.io/crates/birdwatch), and a Bevy game served with
 [bevy_birdwatch](https://crates.io/crates/bevy_birdwatch). A client connects over
 loopback TCP, writes one request as a line, and reads one response as a line.
 

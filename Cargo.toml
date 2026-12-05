@@ -14,7 +14,7 @@ repository = "https://github.com/bitswizzle/bevy_birdwatch"
 # also carries copies of the license files, since a package holds only its own folder.
 [workspace.dependencies]
 bevy_birdwatch = { path = "crates/birdwatch", version = "0.1.0" }
-birdwatch-cli = { path = "crates/cli", version = "0.1.0" }
+birdwatch = { path = "crates/cli", version = "0.1.0" }
 birdwatch-diff = { path = "crates/diff", version = "0.1.0" }
 birdwatch-protocol = { path = "crates/protocol", version = "0.1.0" }
 # Each crate picks the Bevy features it needs.

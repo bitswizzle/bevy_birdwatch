@@ -1,11 +1,11 @@
-# birdwatch-cli
+# birdwatch
 
 The `birdwatch` command line drives a Bevy game served with
 [bevy_birdwatch](https://crates.io/crates/bevy_birdwatch), one command per call, so an
 agent can explore a game through single shell commands.
 
 ```text
-cargo install birdwatch-cli
+cargo install birdwatch
 birdwatch start -- cargo run -p my_game   # returns once the game serves
 birdwatch ui                              # the visible UI as text
 birdwatch click text:PLAY

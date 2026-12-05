@@ -21,7 +21,7 @@ crate must be on crates.io before the next one resolves it.
 cargo publish -p birdwatch-protocol
 cargo publish -p birdwatch-diff
 cargo publish -p bevy_birdwatch --features bevy/x11
-cargo publish -p birdwatch-cli
+cargo publish -p birdwatch
 ```
 
 `bevy_birdwatch` publishes with `--features bevy/x11` because cargo verifies a package by

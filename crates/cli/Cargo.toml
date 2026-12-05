@@ -1,5 +1,5 @@
 [package]
-name = "birdwatch-cli"
+name = "birdwatch"
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
@@ -13,9 +13,12 @@ categories = ["command-line-utilities", "development-tools::testing", "game-deve
 [[bin]]
 name = "birdwatch"
 path = "src/main.rs"
+# The library has the same name and holds the documentation, so the binary's page would
+# collide with it.
+doc = false
 
 [lib]
-name = "birdwatch_cli"
+name = "birdwatch"
 path = "src/lib.rs"
 
 [dependencies]
