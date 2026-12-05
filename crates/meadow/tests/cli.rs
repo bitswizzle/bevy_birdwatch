@@ -358,41 +358,103 @@ fn a_script_may_stop_its_own_game() {
     assert!(sessions.join("default").join("report.json").exists(), "{out}");
 }
 
-/// Serves one fake game in `sessions`' default session: it answers one request with
-/// frame 0 and never removes its session file. It keeps listening when `keep` holds, as
-/// a game still writing a recording does, and otherwise closes, as a game that crashed.
-fn fake_game(sessions: &std::path::Path, keep: bool) -> std::thread::JoinHandle<()> {
+/// What a fake game does after it answers its one request.
+#[derive(Clone, Copy)]
+enum After {
+    /// Keeps listening and keeps its session file, as a game still writing a recording.
+    Finishing,
+    /// Closes without removing its session file, as a game that crashed.
+    Crashes,
+    /// Removes its session file without writing a report.
+    LosesItsReport,
+    /// Writes its report and removes its session file, and another game then announces
+    /// itself in the session.
+    IsReplaced,
+}
+
+/// Serves one fake game in `sessions`' default session, which answers one request with
+/// frame 0 and then does what `after` says.
+fn fake_game(sessions: &std::path::Path, after: After) -> std::thread::JoinHandle<()> {
     use std::io::{BufRead, Write};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let dir = sessions.join("default");
     std::fs::create_dir_all(&dir).unwrap();
-    let session = serde_json::json!({ "address": listener.local_addr().unwrap().to_string(), "pid": 1, "protocol": birdwatch_protocol::PROTOCOL });
-    std::fs::write(dir.join("session.json"), session.to_string()).unwrap();
+    std::fs::remove_file(dir.join("report.json")).ok();
+    let announce = |dir: &std::path::Path, address: String, pid: u32| std::fs::write(dir.join("session.json"), serde_json::json!({ "address": address, "pid": pid, "protocol": birdwatch_protocol::PROTOCOL }).to_string()).unwrap();
+    announce(&dir, listener.local_addr().unwrap().to_string(), 1);
     std::thread::spawn(move || {
         let (stream, _) = listener.accept().unwrap();
         std::io::BufReader::new(&stream).read_line(&mut String::new()).unwrap();
         (&stream).write_all(b"{\"frame\":0}\n").unwrap();
         drop(stream);
-        if keep { std::thread::sleep(std::time::Duration::from_secs(5)); }
+        match after {
+            After::Finishing => std::thread::sleep(std::time::Duration::from_secs(5)),
+            After::Crashes => {}
+            After::LosesItsReport => std::fs::remove_file(dir.join("session.json")).unwrap(),
+            After::IsReplaced => {
+                std::fs::write(dir.join("report.json"), "{}").unwrap();
+                drop(listener);
+                announce(&dir, "127.0.0.1:9".into(), 2);
+            }
+        }
     })
 }
 
 /// Pins #55: a stop waits until the game has finished, and fails, rather than returning
-/// as though it had, when the game is still finishing after `--timeout` or ended
-/// without removing its session file.
+/// as though it had, when the game is still finishing after `--timeout`, ended without
+/// removing its session file, or finished without writing its report. A game started in
+/// the session meanwhile keeps its session file.
 #[test]
 fn a_stop_says_when_the_game_did_not_finish() {
     let sessions = sessions("stop-unfinished");
-    let game = fake_game(&sessions, true);
+    let session = sessions.join("default").join("session.json");
+    let game = fake_game(&sessions, After::Finishing);
     let (code, out) = birdwatch(&sessions, &["stop", "--timeout", "1"]);
     assert_eq!(code, FAILED, "{out}");
     assert!(out.contains("still finishing after 1s"), "{out}");
     game.join().unwrap();
 
-    let game = fake_game(&sessions, false);
+    let game = fake_game(&sessions, After::Crashes);
     let (code, out) = birdwatch(&sessions, &["stop"]);
     assert_eq!(code, FAILED, "{out}");
     assert!(out.contains("ended before it finished stopping"), "{out}");
-    assert!(!sessions.join("default").join("session.json").exists(), "the dead game's session file is left");
+    assert!(!session.exists(), "the dead game's session file is left");
     game.join().unwrap();
+
+    let game = fake_game(&sessions, After::LosesItsReport);
+    let (code, out) = birdwatch(&sessions, &["stop"]);
+    assert_eq!(code, FAILED, "{out}");
+    assert!(out.contains("stopped without writing") && out.contains("report.json"), "{out}");
+    game.join().unwrap();
+
+    let game = fake_game(&sessions, After::IsReplaced);
+    let (code, out) = birdwatch(&sessions, &["stop"]);
+    game.join().unwrap();
+    assert_eq!(code, OK, "{out}");
+    assert!(std::fs::read_to_string(&session).unwrap().contains("127.0.0.1:9"), "the stop removed the replacement's session file");
+    std::fs::remove_file(&session).unwrap();
+}
+
+/// Pins #55: a script whose own stop gave up waiting does not send the game a second
+/// stop, which a game still finishing would never answer. The shell stands in for the
+/// game's launcher: it announces the fake game, which answers the script's stop and then
+/// keeps finishing.
+#[cfg(unix)]
+#[test]
+fn a_script_s_own_stop_is_not_sent_twice() {
+    let sessions = sessions("script-stop-timeout");
+    std::fs::create_dir_all(&sessions).unwrap();
+    let script = sessions.join("stop.bw");
+    std::fs::write(&script, "stop --timeout 1\n").unwrap();
+    let game = fake_game(&sessions, After::Finishing);
+    let announced = sessions.join("announced.json");
+    std::fs::rename(sessions.join("default").join("session.json"), &announced).unwrap();
+    let launcher = format!(r#"cp {} "$BIRDWATCH_SESSION_DIR/session.json"; sleep 6"#, announced.display());
+    let started = std::time::Instant::now();
+    let (code, out) = birdwatch(&sessions, &["run", script.to_str().unwrap(), "--", "sh", "-c", &launcher]);
+    let took = started.elapsed();
+    assert_eq!(code, FAILED, "{out}");
+    assert!(took < std::time::Duration::from_secs(4), "the script waited {took:?} on a second stop: {out}");
+    game.join().unwrap();
+    std::fs::remove_file(sessions.join("default").join("session.json")).ok();
 }

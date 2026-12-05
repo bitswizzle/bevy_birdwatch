@@ -347,12 +347,13 @@ fn execute(cli: Cli, p: &mut Printer) -> u8 {
     if !stopping && session.protocol != PROTOCOL {
         return p.fail(FAILED, &mismatch(&session));
     }
+    let asked = std::time::SystemTime::now();
     let response = match ask(&dir, &session, &request) {
         Ok(response) => response,
         Err(why) => return p.fail(GONE, &why),
     };
     print(&response, p);
-    if stopping && let Err(why) = wait_until_gone(&dir, &session, stop_timeout) { return p.fail(FAILED, &why); }
+    if stopping && let Err(why) = wait_until_gone(&dir, &session, stop_timeout, asked) { return p.fail(FAILED, &why); }
     if response.error.is_some() { FAILED } else { OK }
 }
 
@@ -377,6 +378,9 @@ fn run_script(sessions: &Path, session: &str, dir: &Path, path: &Path, command: 
         if code != OK { return code; }
     }
     let mut code = OK;
+    // A script that stopped the game itself leaves nothing to stop, and a game still
+    // finishing that stop accepts no second one, which would wait for an answer (#55).
+    let mut stop_sent = false;
     // Lines are split untrimmed, so a trailing `\ ` keeps its space. A CRLF file's `\r`
     // goes, since a backslash before it would otherwise keep it.
     for (number, raw) in script.lines().enumerate().map(|(index, line)| (index + 1, line.trim_end_matches('\r'))) {
@@ -392,7 +396,10 @@ fn run_script(sessions: &Path, session: &str, dir: &Path, path: &Path, command: 
         let parsed = words.and_then(|words| Cli::try_parse_from(globals(json).into_iter().chain(words)).map_err(|e| e.to_string()));
         code = match parsed {
             Ok(Cli { command: Commands::Run { .. } | Commands::Start { .. }, .. }) => p.fail(FAILED, "a script cannot start a game or run another script"),
-            Ok(cli) => execute(cli, p),
+            Ok(cli) => {
+                stop_sent |= matches!(cli.command, Commands::Stop { .. });
+                execute(cli, p)
+            }
             Err(why) => p.fail(FAILED, why.trim_end()),
         };
         if code != OK {
@@ -400,9 +407,7 @@ fn run_script(sessions: &Path, session: &str, dir: &Path, path: &Path, command: 
             break;
         }
     }
-    // A script that stopped the game itself leaves nothing to stop (#55).
-    let still_served = dir.join(SESSION_FILE).exists();
-    if started && still_served && let Ok(cli) = Cli::try_parse_from(globals(false).into_iter().chain(["stop".to_string()])) {
+    if started && !stop_sent && dir.join(SESSION_FILE).exists() && let Ok(cli) = Cli::try_parse_from(globals(false).into_iter().chain(["stop".to_string()])) {
         // A failed script still stops the game it started, and keeps its own code.
         let stopped = execute(cli, p);
         if code == OK { code = stopped; }
@@ -746,33 +751,43 @@ fn ask(dir: &Path, session: &Session, request: &Request) -> Result<Response, Str
     serde_json::from_str(&answer).map_err(|e| format!("not a response: {e}"))
 }
 
-/// Waits up to `timeout` for the game `session` announced in `dir`, which answered a stop,
-/// to finish. A game removes its session file once its report is written, so a `start`
-/// right after finds the session free. Fails when the game is still finishing after
-/// `timeout`, such as while it writes a long recording, and when it ended without
-/// removing the file, as when it crashed. The game is left to finish either way: ending
-/// it would lose the files it is writing.
-fn wait_until_gone(dir: &Path, session: &Session, timeout: Duration) -> Result<(), String> {
+/// Waits up to `timeout` for the game `session` announced in `dir`, which answered a stop
+/// asked at `asked`, to finish. A game removes its session file once its report is
+/// written, so a `start` right after finds the session free. Fails when the game is
+/// still finishing after `timeout`, such as while it writes a long recording, when it
+/// ended without removing the file, as when it crashed, and when it finished without
+/// writing `report.json`. The game is left to finish either way: ending it would lose the
+/// files it is writing.
+fn wait_until_gone(dir: &Path, session: &Session, timeout: Duration, asked: std::time::SystemTime) -> Result<(), String> {
     let file = dir.join(SESSION_FILE);
+    // A game started in the session meanwhile replaces the file, which then names another
+    // game, and this one is gone.
+    let announced = || read_session(dir).is_ok_and(|now| now.address == session.address && now.pid == session.pid);
     let started = Instant::now();
-    let mut checked = Instant::now();
-    while file.exists() {
+    let (mut probed, mut probe_every) = (Instant::now(), Duration::from_secs(2));
+    while announced() {
         if started.elapsed() > timeout {
             return Err(format!("the game answered stop but was still finishing after {}s, as while it writes a recording; it finishes on its own and removes {} when its report is written", timeout.as_secs(), file.display()));
         }
         // A stopping game keeps its listener until it has removed the file, so only a
-        // refused connection means it died. Checking every few seconds keeps the
-        // connections it never accepts from filling its backlog.
-        if checked.elapsed() > Duration::from_secs(2) {
-            checked = Instant::now();
+        // refused connection means it died. The game accepts none of these connections,
+        // so the checks back off, to stay far below its listener's backlog of 128.
+        if probed.elapsed() > probe_every {
+            (probed, probe_every) = (Instant::now(), (probe_every * 2).min(Duration::from_secs(60)));
             let refused = session.address.parse().is_ok_and(|address| TcpStream::connect_timeout(&address, Duration::from_secs(1)).is_err_and(|e| e.kind() == std::io::ErrorKind::ConnectionRefused));
-            if refused && file.exists() {
+            if refused && announced() {
                 std::fs::remove_file(&file).ok();
                 return Err(format!("the game ended before it finished stopping, so its report may be missing; see {}", dir.join("app.log").display()));
             }
         }
         std::thread::sleep(Duration::from_millis(50));
     }
+    // File systems keep modification times as coarse as 2 s, so a report written just
+    // after the stop may read as slightly older.
+    let since = asked.checked_sub(Duration::from_secs(2)).unwrap_or(asked);
+    let report = dir.join("report.json");
+    let written = std::fs::metadata(&report).ok().filter(std::fs::Metadata::is_file).and_then(|meta| meta.modified().ok()).is_some_and(|modified| modified >= since);
+    if !written { return Err(format!("the game stopped without writing {}; see {}", report.display(), dir.join("app.log").display())); }
     Ok(())
 }
 

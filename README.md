@@ -614,8 +614,10 @@ birdwatch run menu.bw -- cargo run -p my_game
 The game advances only while a command steps it. Its session folder holds its log, shots,
 and report. `stop` waits until the game has written its report and any recording still
 running, up to `--timeout` seconds, 600 unless given. It fails with code 2 when the game
-is still finishing then, and leaves it to finish. A `start` that fails ends the game and
-every process it started. The folder is `target/birdwatch/sessions/default` under the working directory
+is still finishing then, and leaves it to finish, and when the game ended without
+writing its report. A `start` that fails ends the game and every process it started.
+On Windows, a launcher that exited before its game served, such as a script that starts
+the game and returns, can leave the game running. The folder is `target/birdwatch/sessions/default` under the working directory
 unless `--session` names another session or `--sessions` another folder for them. Each
 command prints a few lines, and its errors to stderr. With `--json`, every line it prints
 is a JSON object on stdout: the game's answer, what `start` started, what `diff` found,
