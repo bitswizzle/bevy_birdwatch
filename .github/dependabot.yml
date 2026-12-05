@@ -1,0 +1,8 @@
+# Actions in CI are pinned to commits, so Dependabot proposes each new release as a pull
+# request that names the version, rather than a moving tag picking it up unreviewed.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly

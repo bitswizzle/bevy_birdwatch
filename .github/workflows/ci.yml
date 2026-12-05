@@ -3,9 +3,33 @@ name: CI
 on:
   push:
     branches: [main]
+    # Changes only to prose that no build or test reads skip CI. README.md is not among
+    # them: a test runs its example script, and the main crate packages it.
+    paths-ignore:
+      - "docs/**"
+      - "CHANGELOG.md"
+      - "CONTRIBUTING.md"
+      - "SECURITY.md"
+      - "AGENTS.md"
+      - "CLAUDE.md"
+      - "CONTEXT.md"
+      - ".github/ISSUE_TEMPLATE/**"
   pull_request:
     # `ready_for_review` runs a draft's checks once it is marked ready.
     types: [opened, synchronize, reopened, ready_for_review]
+    paths-ignore:
+      - "docs/**"
+      - "CHANGELOG.md"
+      - "CONTRIBUTING.md"
+      - "SECURITY.md"
+      - "AGENTS.md"
+      - "CLAUDE.md"
+      - "CONTEXT.md"
+      - ".github/ISSUE_TEMPLATE/**"
+
+# Every job only reads the repository. A job that needs more asks for it itself.
+permissions:
+  contents: read
 
 # A push to a pull request cancels the run of the head it replaced, which tests code
 # nobody will land. Runs on `main` finish, so every commit there has its result.
@@ -26,8 +50,13 @@ jobs:
     # branch and tested once, as AGENTS.md describes under Merging.
     if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-24.04
+    # A cold run took 32 minutes. The limit ends a hung job long before GitHub's 6 hours.
+    timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # No step pushes or calls the API, so the token stays out of .git/config.
+          persist-credentials: false
       - name: Free disk space
         # The runner image ships toolchains this repository does not use. Removing them
         # frees tens of gigabytes for Bevy's build.
@@ -47,10 +76,11 @@ jobs:
           icd=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -n 1)
           echo "VK_DRIVER_FILES=$icd" >> "$GITHUB_ENV"
           echo "VK_ICD_FILENAMES=$icd" >> "$GITHUB_ENV"
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
+          toolchain: stable
           components: clippy
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Clippy without default features
@@ -93,15 +123,21 @@ jobs:
       matrix:
         os: [macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    # Windows took 13 minutes cold, macOS 3.
+    timeout-minutes: 30
     env:
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
       CARGO_INCREMENTAL: "0"
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          # No step pushes or calls the API, so the token stays out of .git/config.
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: stable
           components: clippy
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Test without rendering
@@ -118,14 +154,21 @@ jobs:
     # branch and tested once, as AGENTS.md describes under Merging.
     if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-24.04
+    # The check took 4 minutes cold.
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # No step pushes or calls the API, so the token stays out of .git/config.
+          persist-credentials: false
       - name: Install system packages
         # Build scripts probe Bevy's Linux dependencies.
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends pkg-config libudev-dev libasound2-dev libwayland-dev libxkbcommon-dev libx11-dev
-      - uses: dtolnay/rust-toolchain@1.97.1
-      - uses: Swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: "1.97.1"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Check
         run: cargo check --workspace --all-targets
