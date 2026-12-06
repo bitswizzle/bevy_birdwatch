@@ -333,9 +333,11 @@ pointer actions take, and each finger call takes no step. A finger goes down onc
 moves or lifts. `tap` and `swipe` use the lowest free id, so a finger held elsewhere stays
 down. With the `picking` feature, each finger is also picking's touch pointer of its id, so
 a tap presses and clicks what is under it and a swipe drags and drops, as a click and a
-drag do. Picking retires a lifted finger's pointer at the end of the next step, so its id
-is free again only after that step: `down` on it fails with `DriveError::FingerLifting`
-until then. Touch moves neither the window's cursor nor the mouse pointer.
+drag do. The driver retires a lifted finger's pointer after the next step, so its id is
+free again only after that step: `down` on it fails with `DriveError::FingerLifting` until
+then. A finger lifted after the game turned touch off in picking's `PointerInputSettings`
+cancels its pointer's press, so it clicks nothing. Touch moves neither the window's cursor
+nor the mouse pointer.
 
 Gamepads are virtual. Games see them as ordinary Bevy gamepads, and `headless` keeps
 gamepads plugged into the machine out:

@@ -43,6 +43,10 @@ or an exit code raises the minor version.
   `down` on it fails with the new `DriveError::FingerLifting`. `tap` and `swipe` skip such
   an id. A finger lifted after the game turned touch off in picking's settings no longer
   leaves its pointer behind (#99).
+- A finger lifted after the game turned touch off in picking's settings cancels its
+  pointer's press, so a later finger on the same id no longer drags what it pressed. The
+  driver, not picking, retires touch pointers, each by its own entity: picking took the
+  pointer of a finger put down on the id after touch was turned on again (#99).
 - A UI node's selector position and its `birdwatch ui` rect include the UI camera's
   viewport origin, so a click or tap on a selector lands on its node under a camera
   viewport that does not start at the image's top left (#98).

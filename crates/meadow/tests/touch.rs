@@ -143,9 +143,9 @@ fn touch_actions_appear_in_the_report() -> Result<(), DriveError> {
 }
 
 /// Pins a finger id lifted and put down again before the step that retires its picking
-/// pointer: picking's `deactivate_touch_pointers` despawns every touch pointer of a lifted
-/// id at the end of the step that reads the lift (bevy_picking 0.20, `input.rs`), which
-/// took the new finger's pointer too. So the id stays taken until that step has run.
+/// pointer: retiring the old pointer drops the id from picking's `PointerMap`, whatever
+/// entity holds it (bevy_picking 0.20, `PointerId`'s remove hook), which would unmap the
+/// new finger's pointer. So the id stays taken until that step has run.
 #[test]
 fn a_lifted_id_goes_down_again_after_the_next_step() -> Result<(), DriveError> {
     let mut bw = meadow()?;
@@ -177,8 +177,8 @@ fn a_swipe_after_a_lift_keeps_its_pointer() -> Result<(), DriveError> {
     Ok(())
 }
 
-/// Pins a finger lifted after the game turned touch off in picking's settings: picking's
-/// own cleanup no longer runs, so the driver retires the pointer it spawned.
+/// Pins a finger lifted after the game turned touch off in picking's settings: the driver
+/// retires the pointer it spawned, which picking's own cleanup skips while touch is off.
 #[test]
 fn a_finger_lifted_with_touch_picking_off_leaves_no_pointer() -> Result<(), DriveError> {
     use bevy::picking::input::PointerInputSettings;
@@ -191,4 +191,54 @@ fn a_finger_lifted_with_touch_picking_off_leaves_no_pointer() -> Result<(), Driv
     assert_eq!(pressed(&bw), Vec::<u64>::new());
     assert_eq!(touch_pointers(&mut bw), Vec::<u64>::new(), "the lifted finger's pointer stayed");
     Ok(())
+}
+
+/// The targets of every drag start picking sent for `pointer`, from when this is called.
+fn record_drag_starts(bw: &mut Driver, pointer: PointerId) -> std::sync::Arc<std::sync::Mutex<Vec<Entity>>> {
+    use bevy::picking::events::PointerDragStart;
+    let targets = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = targets.clone();
+    bw.world_mut().add_observer(move |drag: On<PointerDragStart>| {
+        if drag.pointer.id == pointer { seen.lock().unwrap().push(drag.entity); }
+    });
+    targets
+}
+
+/// Pins a finger that pressed PLAY and lifted while the game had touch turned off in
+/// picking's settings, followed by the same id going down elsewhere once touch is on again.
+/// The lift cancels the pointer's press, so PLAY is not clicked, and moving the new finger
+/// drags nothing from PLAY. Picking's own cleanup, which retires touch pointers by id when it
+/// reads a lift, would also take the new finger's pointer: at a frame time of 1 ms the lift
+/// stays in Bevy's message buffer until touch is on again (bevy_picking 0.20,
+/// `deactivate_touch_pointers`), so the driver retires its pointers by entity instead.
+fn lift_with_touch_picking_off_then_reuse_the_id(frame_time: std::time::Duration) -> Result<(), DriveError> {
+    use bevy::picking::{input::PointerInputSettings, pointer::PointerMap};
+    let mut bw = Driver::builder(meadow::app(bevy_birdwatch::headless(DefaultPlugins.build(), default()))).frame_time(frame_time).build()?;
+    bw.step(2)?;
+    let play = bw.find(Select::id("play"))?;
+    let drag_starts = record_drag_starts(&mut bw, PointerId::Touch(7));
+    bw.touch(7).down(Select::id("play"))?.step(1)?;
+    bw.world_mut().resource_mut::<PointerInputSettings>().is_touch_enabled = false;
+    bw.touch(7).up()?.step(1)?;
+    assert_eq!(screen(&bw), Screen::Menu, "the lift clicked PLAY although the game turned touch picking off");
+    bw.world_mut().resource_mut::<PointerInputSettings>().is_touch_enabled = true;
+    bw.touch(7).down(Vec2::new(40.0, 40.0))?.step(1)?;
+    bw.touch(7).move_to(Vec2::new(120.0, 60.0))?.step(1)?;
+    assert_eq!(pressed(&bw), [7]);
+    assert_eq!(touch_pointers(&mut bw), [7], "finger 7 has no picking pointer");
+    assert!(bw.world().resource::<PointerMap>().get_entity(PointerId::Touch(7)).is_some(), "picking's pointer map lost finger 7");
+    assert!(!drag_starts.lock().unwrap().contains(&play), "the new finger dragged PLAY, which the lifted one pressed");
+    bw.touch(7).up()?.step(1)?;
+    assert_eq!(touch_pointers(&mut bw), Vec::<u64>::new());
+    Ok(())
+}
+
+#[test]
+fn a_lift_with_touch_picking_off_clears_the_press_at_the_default_frame_time() -> Result<(), DriveError> {
+    lift_with_touch_picking_off_then_reuse_the_id(std::time::Duration::from_secs_f64(1.0 / 60.0))
+}
+
+#[test]
+fn a_lift_with_touch_picking_off_spares_the_next_pointer_at_1_ms() -> Result<(), DriveError> {
+    lift_with_touch_picking_off_then_reuse_the_id(std::time::Duration::from_millis(1))
 }

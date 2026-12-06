@@ -113,8 +113,9 @@ impl Driver {
     /// of, and would locate the pointer on the window, where no camera draws. So the
     /// driver spawns the touch pointer as that input does, when the finger goes down with
     /// touch turned on in picking's settings, and retires it after the step that lifts the
-    /// finger. Without picking's input plugin, or with touch turned off, picking sees no
-    /// touches, as under a real touch screen.
+    /// finger. Without picking's input plugin, or with touch turned off when the finger
+    /// goes down, picking sees no touches, as under a real touch screen. A finger lifted
+    /// after the game turned touch off cancels its pointer's press.
     #[cfg(feature = "picking")]
     fn pick_touch(&mut self, id: u64, phase: TouchPhase, position: Vec2) -> Result<(), DriveError> {
         use bevy::picking::{
@@ -141,8 +142,13 @@ impl Driver {
             }
             TouchPhase::Ended | TouchPhase::Canceled => {
                 let Some(entity) = held else { return Ok(()) };
-                let action = if phase == TouchPhase::Ended { PointerAction::Release(PointerButton::Primary) } else { PointerAction::Cancel };
-                if touch_on { self.pick(pointer, position, action)?; }
+                // The pointer's press stays in picking's state, keyed by id, until a release
+                // or cancel reaches it, and a later finger on the id would drag what this one
+                // pressed. So a pointer always gets one. With touch turned off it gets a
+                // cancel: a release would click what the finger pressed, a touch the game
+                // chose not to pick.
+                let action = if phase == TouchPhase::Ended && touch_on { PointerAction::Release(PointerButton::Primary) } else { PointerAction::Cancel };
+                self.pick(pointer, position, action)?;
                 self.touch_pointers.held.remove(&id);
                 self.touch_pointers.retiring.push((id, entity));
                 Ok(())
@@ -163,26 +169,43 @@ impl Driver {
         false
     }
 
-    /// Despawns the touch pointers of fingers the last step lifted, where picking's own
-    /// cleanup left them, and frees their ids. The driver runs it after every step.
+    /// Despawns the touch pointers of fingers the last step lifted and frees their ids.
+    /// The driver runs it after every step.
     #[cfg(feature = "picking")]
     pub(crate) fn retire_touch_pointers(&mut self) {
-        // Picking's `deactivate_touch_pointers` despawns them in `Last` while touch is on.
-        // A game that turned touch off since the finger went down skips that system, and
-        // the pointer would stay pressed at the finger's last place for good.
         for (_, entity) in std::mem::take(&mut self.touch_pointers.retiring) {
             if let Ok(pointer) = self.app.world_mut().get_entity_mut(entity) { pointer.despawn(); }
         }
     }
 }
 
+/// Leaves the retirement of touch pointers to the driver, which despawns each by its own
+/// entity, by removing picking's `deactivate_touch_pointers` from `Last`. An app without
+/// picking's input plugin has no such system and keeps its schedule.
+///
+/// That system despawns every touch pointer whose id a lift names, whatever entity holds
+/// it, when it reads the lift (bevy_picking 0.20, `input.rs`). It runs only while touch is
+/// turned on in picking's settings, and its message cursor waits while it does not run. A
+/// lift written with touch turned off stays in Bevy's message buffer for two buffer
+/// updates, and `bevy_time` updates the buffers only in a frame after a fixed update has
+/// run (bevy_time 0.20, `signal_message_update_system`). So at a frame time of 1 ms picking
+/// read the lift after the game turned touch on again, and took the pointer of a finger
+/// that went down on the same id since. Picking's touch input spawns no pointer in a
+/// driven run, since it reads only window events, so every touch pointer the system would
+/// retire is one the driver spawned and retires.
+#[cfg(feature = "picking")]
+pub(crate) fn retire_touch_pointers_by_entity(app: &mut App) {
+    use bevy::{ecs::schedule::ScheduleCleanupPolicy, picking::input::deactivate_touch_pointers};
+    // Fails only when the app has no such system, which then has nothing to remove.
+    let _ = app.remove_systems_in_set(Last, deactivate_touch_pointers, ScheduleCleanupPolicy::RemoveSystemsOnly);
+}
+
 /// The picking touch pointers the driver spawned for its fingers.
 ///
-/// Picking's `deactivate_touch_pointers` despawns every touch pointer of a lifted id in
-/// the `Last` of the step that reads the lift, matching by id rather than by entity
-/// (bevy_picking 0.20, `input.rs`). A finger put down again on that id before the step
-/// would lose its new pointer with the old one, so a lifted id stays retiring until the
-/// step has run.
+/// A lifted id stays retiring until the step has run, because two pointers under one id
+/// break picking: `PointerId`'s remove hook drops the id from picking's `PointerMap`
+/// whatever entity holds it (bevy_picking 0.20, `pointer.rs`), so despawning the lifted
+/// finger's pointer would unmap a new one on the same id.
 #[cfg(feature = "picking")]
 #[derive(Debug, Default)]
 pub(crate) struct TouchPointers {
