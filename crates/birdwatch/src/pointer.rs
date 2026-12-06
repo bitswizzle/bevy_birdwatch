@@ -149,14 +149,20 @@ impl Driver {
     /// real mouse's does. Bevy's pointer input turns only window events into picking
     /// input, so this message does not move picking's pointer a second time.
     ///
-    /// Pointer positions are pixels of the offscreen image. `CursorMoved` and the window's
-    /// cursor take logical pixels, which [`Driver::input_scale_factor`] turns them into.
+    /// Pointer positions are pixels of the offscreen image, which are the window's physical
+    /// pixels. `CursorMoved` takes logical pixels, which [`Driver::input_scale_factor`]
+    /// turns them into. The window keeps its cursor in physical pixels and divides by its
+    /// own scale factor when the game reads it.
     fn move_cursor(&mut self, position: Vec2, previous: Option<Vec2>) {
         let window = self.input_window();
         let scale = self.input_scale_factor();
         let world = self.app.world_mut();
         let Some(mut cursor) = world.get_mut::<Window>(window) else { return };
-        cursor.set_cursor_position(Some(position / scale));
+        // A logical position at the image's factor, multiplied back by the window's, put
+        // the cursor off the window once the game changed its override after the build:
+        // at 3 over 2, a point at the corner of a 640x480 shot became (957, 717), and
+        // `Window::cursor_position` returned `None`.
+        cursor.set_physical_cursor_position(Some(position.as_dvec2()));
         world.write_message(CursorMoved { window, position: position / scale, delta: previous.map(|from| (position - from) / scale) });
     }
 

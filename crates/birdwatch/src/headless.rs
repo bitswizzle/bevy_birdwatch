@@ -38,8 +38,9 @@ static LOGGER_CLAIMED: AtomicBool = AtomicBool::new(false);
 /// The image takes the window's physical size and scale factor once, when the driver is
 /// built. A game that resizes its window or changes its scale factor later, even in
 /// `Startup`, keeps the image it had: shots keep their size, cameras and UI keep laying
-/// out at the image's scale factor, and the driver's cursor and fingers keep converting
-/// shot pixels at it.
+/// out at the image's scale factor, and the driver's `CursorMoved` and fingers keep
+/// converting shot pixels at it. The window's cursor takes a shot's pixel as its physical
+/// position, so `Window::cursor_position` reads it at the window's own factor.
 ///
 /// Only the first driven app in a process keeps its `LogPlugin`, since the global logger
 /// can be set once. Later apps log through it.

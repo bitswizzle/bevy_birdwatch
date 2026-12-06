@@ -55,6 +55,10 @@ or an exit code raises the minor version.
   `scale_factor_override` after the build no longer sees its cursor and fingers off what
   it draws. The README and docs state that the window's size and scale factor are fixed
   when the driver is built (#98).
+- The window's cursor holds a pointer's position in physical pixels, so it stays inside
+  the window after the game changes its scale factor override. At an override raised from
+  2 to 3, a point near the far corner of the shot left both of the window's cursor
+  accessors at `None` (#98).
 - A window whose physical size is past the GPU's largest texture side fails the build
   with `DriveError::BadWindow`, and a served game exits with code 2, where making the
   offscreen image panicked for a window such as 65536x65536. `--window` refuses a side past

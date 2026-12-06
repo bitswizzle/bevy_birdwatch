@@ -103,7 +103,9 @@ Shots are the window's physical pixels, its logical size times the scale factor.
 `scale_factor_override` the game sets on its window wins over the emulated screen's, as it
 does on a real screen. The size and scale factor are fixed when the driver is built: a game
 that resizes its window or changes its scale factor later, even in `Startup`, keeps the
-image it had, and the cursor and fingers keep that image's scale factor.
+image it had. `CursorMoved` and the fingers keep that image's scale factor, and the
+window's cursor takes a shot's pixel as its physical position, which `cursor_position`
+divides by the window's own factor.
 
 `meadow` is a small example game that uses every part of the crate, and its tests in
 `crates/meadow/tests` show the API in use. Run it in a window with `cargo run -p meadow --features dev`,

@@ -290,8 +290,10 @@ fn world_selectors_land_under_a_viewport() -> Result<(), DriveError> {
 
 /// Pins input against a scale factor the game changes after the build: the offscreen
 /// image keeps the factor it was made with, 2, which cameras render and picking locates
-/// at, so the cursor and `Touches` take shot pixels at that factor too, though the game's
-/// `scale_factor_override` of 3 in `Startup` changed its `Window`.
+/// at, so `CursorMoved` and `Touches` take shot pixels at that factor too, though the
+/// game's `scale_factor_override` of 3 in `Startup` changed its `Window`. The window holds
+/// its cursor in physical pixels, which a shot's pixels are, and reads it back in logical
+/// pixels at its own factor, as Bevy's `Window` does.
 #[test]
 fn input_keeps_the_image_s_scale_factor_after_a_game_override() -> Result<(), DriveError> {
     use bevy::{input::touch::Touches, window::CursorMoved};
@@ -306,7 +308,8 @@ fn input_keeps_the_image_s_scale_factor_after_a_game_override() -> Result<(), Dr
     assert_eq!(window(&mut bw).scale_factor(), 3.0, "the game's override applies to its window");
     bw.point_at(Vec2::new(200.0, 150.0))?;
     assert_eq!(bw.world().resource::<Moved>().0, [Vec2::new(100.0, 75.0)], "CursorMoved");
-    assert_eq!(window(&mut bw).cursor_position(), Some(Vec2::new(100.0, 75.0)), "the window's cursor");
+    assert_eq!(window(&mut bw).physical_cursor_position(), Some(Vec2::new(200.0, 150.0)), "the window's physical cursor");
+    assert_eq!(window(&mut bw).cursor_position(), Some(Vec2::new(200.0, 150.0) / 3.0), "the window's cursor");
     bw.touch(0).down(Vec2::new(200.0, 150.0))?.step(1)?;
     assert_eq!(bw.world().resource::<Touches>().get_pressed(0).map(|touch| touch.position()), Some(Vec2::new(100.0, 75.0)), "Touches");
     Ok(())
@@ -350,4 +353,26 @@ fn start_refuses_a_window_past_16384_pixels() {
         assert!(out.contains("16384"), "{window}: {out}");
         assert!(!sessions.join("default").join("app.log").exists(), "a game started for {window}");
     }
+}
+
+/// Pins the window's cursor at the far corner of a 640x480 shot after the game raised its
+/// scale factor override from 2 to 3 after the build. Kept as a logical position at the
+/// image's factor, 2, the cursor became (957, 717) physical pixels at the window's 3, past
+/// its 640x480, and both of the window's cursor accessors returned `None`.
+#[test]
+fn the_window_s_cursor_stays_inside_after_the_override_rises() -> Result<(), DriveError> {
+    let mut bw = meadow().window(320, 240).scale_factor(2.0).build()?;
+    bw.step(1)?;
+    {
+        let world = bw.world_mut();
+        let mut window = world.query_filtered::<&mut Window, With<PrimaryWindow>>().single_mut(world).unwrap();
+        window.resolution.set_scale_factor_override(Some(3.0));
+    }
+    bw.step(1)?;
+    assert_eq!(window(&mut bw).scale_factor(), 3.0, "the game's override applies to its window");
+    bw.point_at(Vec2::new(638.0, 478.0))?;
+    let window = window(&mut bw);
+    assert_eq!(window.physical_cursor_position(), Some(Vec2::new(638.0, 478.0)), "the window's physical cursor");
+    assert_eq!(window.cursor_position(), Some(Vec2::new(638.0, 478.0) / 3.0), "the window's cursor");
+    Ok(())
 }
