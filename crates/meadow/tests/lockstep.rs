@@ -349,8 +349,12 @@ struct TcpServer {
     closed: bool,
 }
 
-fn tcp_server(address: SocketAddr) -> Result<Driver, DriveError> {
-    let listener = std::net::TcpListener::bind(address).unwrap();
+/// A [`TcpServer`] driver on a loopback port of its own, and that port's address. The port
+/// comes from a TCP bind: `free_udp_address` checks a port only for UDP, so a TCP test
+/// in parallel could already hold it, which failed the bind about once in 50 runs (#100).
+fn tcp_server() -> Result<(Driver, SocketAddr), DriveError> {
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let address = listener.local_addr().unwrap();
     listener.set_nonblocking(true).unwrap();
     let mut app = App::new();
     app.add_plugins(MinimalPlugins).insert_resource(TcpServer { listener, streams: Vec::new(), closed: false }).add_systems(Update, |mut server: ResMut<TcpServer>| {
@@ -372,7 +376,7 @@ fn tcp_server(address: SocketAddr) -> Result<Driver, DriveError> {
         }
         if closed { server.closed = true; }
     });
-    Driver::new(app)
+    Ok((Driver::new(app)?, address))
 }
 
 /// A render-less TCP client that writes the next of `messages` each frame, until they
@@ -413,10 +417,9 @@ fn tcp_text(game: &Lockstep, client: usize) -> String {
 /// server on frame 4, and its echo reaches the client on frame 7.
 #[test]
 fn a_link_delays_tcp_bytes_by_frames() -> Result<(), DriveError> {
-    let address = free_udp_address()?;
+    let (server, address) = tcp_server()?;
     let link = Link::to(address).tcp().delay(3).bind()?;
     let joining = link.address();
-    let server = tcp_server(address)?;
     let mut game = Lockstep::new([server, tcp_client(joining, &["hi"])?]).with_link(link);
     game.step(8)?;
     assert_eq!(game[1].world().resource::<TcpClient>().received, [(7, "hi".to_string())]);
@@ -427,12 +430,12 @@ fn a_link_delays_tcp_bytes_by_frames() -> Result<(), DriveError> {
 /// it was written.
 #[test]
 fn a_link_keeps_tcp_order_under_jitter_and_stalls() -> Result<(), DriveError> {
-    let address = free_udp_address()?;
+    let (server, address) = tcp_server()?;
     let link = Link::to(address).tcp().delay(2).jitter(2).loss(0.3).stall(5).seed(3).bind()?;
     let joining = link.address();
     let messages: Vec<String> = (0..30).map(|i| format!("{i},")).collect();
     let messages: Vec<&str> = messages.iter().map(String::as_str).collect();
-    let mut game = Lockstep::new([tcp_server(address)?, tcp_client(joining, &messages)?]).with_link(link);
+    let mut game = Lockstep::new([server, tcp_client(joining, &messages)?]).with_link(link);
     game.step(200)?;
     assert_eq!(tcp_text(&game, 1), messages.concat());
     Ok(())
@@ -442,10 +445,10 @@ fn a_link_keeps_tcp_order_under_jitter_and_stalls() -> Result<(), DriveError> {
 /// the end of its stream.
 #[test]
 fn a_link_passes_a_tcp_close_through() -> Result<(), DriveError> {
-    let address = free_udp_address()?;
+    let (server, address) = tcp_server()?;
     let link = Link::to(address).tcp().delay(2).bind()?;
     let joining = link.address();
-    let mut game = Lockstep::new([tcp_server(address)?, tcp_client(joining, &["bye"])?]).with_link(link);
+    let mut game = Lockstep::new([server, tcp_client(joining, &["bye"])?]).with_link(link);
     game.step(2)?;
     game.driver(1).world_mut().resource::<TcpClient>().stream.shutdown(std::net::Shutdown::Write).unwrap();
     game.step(10)?;
