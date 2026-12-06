@@ -561,11 +561,14 @@ fn parse_window(text: &str) -> Result<WindowSize, String> {
     Ok(window)
 }
 
-/// The target `text` names: a position `X,Y` in pixels of a shot, or a selector.
+/// The target `text` names: a position `X,Y` in pixels of a shot, or a selector. Fails
+/// on a position with a coordinate that is not a finite number, such as `NaN,100`, which
+/// Rust's float parsing takes and JSON would carry as `null`.
 fn parse_target(text: &str) -> Result<Target, String> {
     if let Some((x, y)) = text.split_once(',')
-        && let (Ok(x), Ok(y)) = (x.trim().parse(), y.trim().parse())
+        && let (Ok(x), Ok(y)) = (x.trim().parse::<f32>(), y.trim().parse::<f32>())
     {
+        if !(x.is_finite() && y.is_finite()) { return Err(format!("the target {text:?} has a coordinate that is not a finite number; give X,Y in pixels of a shot, such as 640,360")); }
         return Ok(Target::Position { x, y });
     }
     parse_selector(text).map(Target::Selector)
@@ -1068,6 +1071,16 @@ mod tests {
     fn targets_are_positions_or_selectors() {
         assert_eq!(parse_target("640, 360").unwrap(), Target::Position { x: 640.0, y: 360.0 });
         assert!(matches!(parse_target("id:play").unwrap(), Target::Selector(_)));
+    }
+
+    /// Pins that a position's coordinates are finite: `NaN`, `inf` and `-inf` parse as
+    /// floats, and a target holding one is refused, naming the target.
+    #[test]
+    fn targets_refuse_coordinates_that_are_not_finite() {
+        for wrong in ["NaN,100", "100,NaN", "inf,1", "1,-inf"] {
+            let error = parse_target(wrong).unwrap_err();
+            assert!(error.contains(&format!("{wrong:?}")) && error.contains("finite"), "{wrong}: {error}");
+        }
     }
 
     /// Pins the crop text forms of #74: `X,Y,WIDTHxHEIGHT` is a region, `WIDTHxHEIGHT`
