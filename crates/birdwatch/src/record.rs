@@ -646,7 +646,9 @@ mod av1 {
         };
         let mut muxer = builder.build()?;
         // The muxer takes the tracks interleaved in time order, and no sound before the
-        // first video frame, so the sound due by each video packet follows it.
+        // first video frame, so the sound due by each video packet follows it. The closure
+        // mutates only the sound packets it captures with `opus`.
+        #[cfg_attr(not(feature = "opus"), allow(unused_mut))]
         let mut drain = |ctx: &mut Context<u8>, muxer: &mut muxide::api::Muxer<BufWriter<File>>| -> Result<(), Box<dyn std::error::Error>> {
             loop {
                 match ctx.receive_packet() {
