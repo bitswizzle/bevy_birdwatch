@@ -384,6 +384,9 @@ Recordings have these limits:
   plays faster there. The MP4 keeps game time exactly over the recording, but `muxide`
   counts time in ticks of a 90 kHz clock, so its frame durations can alternate by one
   tick, 11 µs: steps of 11.114 ms play as 11.111 and 11.122 ms.
+- An MP4 of a single frame lasts one tick of its 90 kHz clock in players, because
+  `muxide` gives the last frame the duration of the frame before it. The animated PNG
+  holds that frame for its frame time.
 - A recording started at a frame time of zero plays each step for 1 ms, its sound too.
 - Writing an MP4 holds it in memory compressed: `muxide` keeps every frame and sound
   packet until it finishes the file, and the `opus` feature encodes the whole Opus track

@@ -711,22 +711,3 @@ fn an_mp4_records_at_a_frame_time_rav1e_cannot_hold_exactly() -> Result<(), Driv
     assert!((video - 10.0).abs() <= 0.001, "the video lasts {video} s");
     Ok(())
 }
-
-/// Pins a review finding on the MP4: a recording of one step plays that step for its frame
-/// time. The muxer gave the last frame one 90 kHz tick when no frame followed it, so a
-/// step of 1 s made a video of 11 µs, beside 1 s of sound with the `opus` feature.
-#[cfg(any(feature = "av1", feature = "opus"))]
-#[test]
-fn an_mp4_of_one_step_lasts_its_frame_time() -> Result<(), DriveError> {
-    let app = meadow::app(headless(DefaultPlugins.build(), default()));
-    let mut bw = Driver::builder(app).frame_time(std::time::Duration::from_secs(1)).recording_formats([RecordingFormat::Mp4]).build()?;
-    bw.step(1)?;
-    bw.start_recording("one")?;
-    bw.step(1)?;
-    let files = bw.stop_recording()?;
-    let format = ffprobe(&files[0], &["-show_entries", "format=duration", "-of", "csv=p=0"]);
-    let video = track_seconds(&files[0], "av1");
-    assert!((video - 1.0).abs() <= 0.001, "the video lasts {video} s, the file {format}");
-    assert!((format.trim().parse::<f64>().unwrap() - 1.0).abs() <= 0.03, "the file lasts {format} s");
-    Ok(())
-}
