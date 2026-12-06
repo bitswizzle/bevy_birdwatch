@@ -378,6 +378,9 @@ Recordings have these limits:
   counts time in ticks of a 90 kHz clock, so its frame durations can alternate by one
   tick, 11 µs: steps of 11.114 ms play as 11.111 and 11.122 ms.
 - A recording started at a frame time of zero plays each step for 1 ms, its sound too.
+- Writing an MP4 holds it in memory compressed: `muxide` keeps every frame and sound
+  packet until it finishes the file, and the `opus` feature encodes the whole Opus track
+  before muxing starts. The sound alone takes about 1 MB per minute at 128 kbit/s.
 - `save_burst` holds every shot in memory until it tiles them, about 3.7 MB per 720p
   shot.
 
