@@ -124,11 +124,12 @@ pub(crate) struct Frames {
     size: Option<(u32, u32)>,
     /// The steps kept, with a frame each when the recording keeps frames.
     count: u32,
-    /// The frame time when the recording started. It plays every step for this long,
-    /// also steps after [`Driver::set_frame_time`] changed the driver's (#73).
+    /// The frame time when the recording started. It plays every step for this long, or
+    /// 1 ms when it is zero, as [`step_playback`] gives, also steps after
+    /// [`Driver::set_frame_time`] changed the driver's (#73).
     frame_time: Duration,
     /// The sound the run played meanwhile, when it plays through birdwatch and a format
-    /// writes sound. A step adds `frame_time` of it.
+    /// writes sound. A step adds its [`step_playback`] of it.
     sound: Option<Sound>,
 }
 
@@ -384,8 +385,9 @@ pub(crate) fn write_stitched(name: &str, mut parts: Vec<Frames>, labels: Option<
         (None, None)
     };
     // A stitched video carries one sound, its first view's, since mixing several players'
-    // would repeat every sound they share. It moves over with its scratch file.
-    let stitched = Frames { pictures, size, count, frame_time: parts[0].frame_time, sound: parts[0].sound.take() };
+    // would repeat every sound they share. It moves over with its scratch file, and ends
+    // with the stitched frames when the first view kept more steps than the shortest.
+    let stitched = Frames { pictures, size, count, frame_time: parts[0].frame_time, sound: parts[0].take_sound(count) };
     write_formats(&stitched, name, out, formats, files)
 }
 
@@ -453,11 +455,23 @@ impl Frames {
         }))
     }
 
+    /// Takes the recording's sound, cut to its first `steps` steps.
+    // Only `audio` collects sound, so without it there is none to cut.
+    #[cfg_attr(not(feature = "audio"), allow(unused_mut, unused_variables))]
+    fn take_sound(&mut self, steps: u32) -> Option<Sound> {
+        let mut sound = self.sound.take()?;
+        #[cfg(feature = "audio")]
+        {
+            sound.samples = sound.samples.min(2 * sound.frames_due(self.frame_time, steps));
+        }
+        Some(sound)
+    }
+
     /// Adds the sound of the step just kept, interleaved stereo at 48 kHz, when the
     /// recording collects sound.
     ///
-    /// The recording plays the step for its own frame time, so it keeps that long of
-    /// sound, counted as the mixer counts it from the recording's start. A step at that
+    /// The recording plays the step for its own [`step_playback`], so it keeps that long
+    /// of sound, counted as the mixer counts it from the recording's start. A step at that
     /// frame time mixed exactly as much, which goes in as it is. A step that advanced
     /// another frame time, after [`Driver::set_frame_time`], mixed more or less, which is
     /// stretched or squeezed to fit, as slow or fast motion (#73). Cutting or padding it
@@ -465,9 +479,8 @@ impl Frames {
     /// silence between them.
     #[cfg(feature = "audio")]
     fn keep_sound(&mut self, step: &[f32]) -> Result<(), DriveError> {
-        use crate::sound::frames_due;
         let Some(sound) = &mut self.sound else { return Ok(()) };
-        let due = frames_due(sound.start + self.frame_time * self.count) - frames_due(sound.start);
+        let due = sound.frames_due(self.frame_time, self.count);
         let frames = usize::try_from(due.saturating_sub(sound.samples / 2)).unwrap_or(usize::MAX);
         let stretched;
         let step = if step.len() == frames * 2 {
@@ -503,6 +516,15 @@ fn stretch(step: &[f32], frames: usize) -> Vec<f32> {
 }
 
 impl Sound {
+    /// The stereo frames that the recording's first `steps` steps of `frame_time` hold,
+    /// each step lasting its [`step_playback`], counted as the mixer counts frames from the
+    /// recording's start. Steps at the mixer's own frame time therefore hold what it mixed.
+    #[cfg(feature = "audio")]
+    fn frames_due(&self, frame_time: Duration, steps: u32) -> u64 {
+        use crate::sound::frames_due;
+        frames_due(self.start + step_playback(frame_time) * steps) - frames_due(self.start)
+    }
+
     /// The samples in chunks of `len`, the last one shorter when they do not divide
     /// evenly. A chunk that cannot be read is an error rather than the end, as
     /// [`Frames::read`] treats a frame.
@@ -532,13 +554,20 @@ struct FrameRate {
     apng: (u16, u16),
 }
 
+/// How long a recording at `frame_time` plays each step, picture and sound alike: the
+/// frame time, and 1 ms for a frame time of zero.
+///
+/// A frame time of zero freezes game time, and no fraction of zero plays: an MP4 needs a
+/// positive time base, and viewers play a PNG delay of zero as fast as they can or as a
+/// default. The sound follows the picture, so a step mixed at another frame time is
+/// squeezed into the 1 ms. Counted from the frame time instead, the sound held nothing.
+fn step_playback(frame_time: Duration) -> Duration {
+    if frame_time.is_zero() { Duration::from_millis(1) } else { frame_time }
+}
+
 impl FrameRate {
     fn of(frame_time: Duration) -> Self {
-        // A frame time of zero freezes game time, and no fraction of zero plays: an MP4
-        // needs a positive time base, and viewers play a PNG delay of zero as fast as
-        // they can or as a default. Such a recording plays at 1 ms a frame.
-        let nanos = if frame_time.is_zero() { 1_000_000 } else { frame_time.as_nanos() };
-        let nanos = u64::try_from(nanos).unwrap_or(u64::MAX);
+        let nanos = u64::try_from(step_playback(frame_time).as_nanos()).unwrap_or(u64::MAX);
         let common = gcd(nanos, 1_000_000_000);
         Self { exact: (nanos / common, 1_000_000_000 / common), apng: closest_u16_fraction(u128::from(nanos), 1_000_000_000) }
     }

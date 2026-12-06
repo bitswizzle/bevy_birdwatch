@@ -620,6 +620,38 @@ fn a_lockstep_recording_needs_frames_from_every_view() -> Result<(), DriveError>
     Ok(())
 }
 
+/// Pins a review finding on #61: a stitched recording ends with its shortest view, and so
+/// does its sound. The first view kept one step more, as when its app exited during a
+/// lockstep step and the view after it did not step, and the WAV held that step's sound
+/// too.
+#[test]
+fn a_stitched_recording_s_sound_ends_with_its_frames() -> Result<(), DriveError> {
+    let formats = [RecordingFormat::AnimatedPng, RecordingFormat::Wav];
+    let mut game = lockstep_of_views([&formats, &formats], [None, None])?;
+    game.start_recording("match")?;
+    game.step(2)?;
+    game.driver(1).world_mut().write_message(AppExit::Success);
+    assert!(matches!(game.step(1).unwrap_err(), DriveError::AppExited { .. }));
+    let files = game.stop_recording()?;
+    assert_eq!(apng_frames(&files[0]).0.len(), 2, "the shorter view's frames");
+    assert_eq!(wav_frames(&files[1]), 2 * 800, "the sound of the stitched frames");
+    Ok(())
+}
+
+/// Pins a review finding on #63: a recording started at a frame time of zero plays each
+/// step for 1 ms, and its sound lasts as long. Three steps after the clock went back to
+/// 1/60 s kept 3 ms of frames and no sound.
+#[test]
+fn a_recording_at_frame_time_zero_keeps_1_ms_of_sound_per_step() -> Result<(), DriveError> {
+    let mut bw = Driver::builder(server(true)).frame_time(std::time::Duration::ZERO).recording_formats([RecordingFormat::Wav]).build()?;
+    bw.step(1)?;
+    bw.start_recording("frozen")?;
+    bw.set_frame_time(std::time::Duration::from_secs_f64(1.0 / 60.0));
+    bw.step(3)?;
+    assert_eq!(wav_frames(&bw.stop_recording()?[0]), 3 * 48);
+    Ok(())
+}
+
 /// Pins a review finding on #62: a recording holds 48 stereo frames of sound per
 /// millisecond exactly. Nine steps of 1 ms held 431, since the time counted in floating
 /// point fell short of 9 ms.

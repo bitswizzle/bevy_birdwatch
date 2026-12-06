@@ -375,6 +375,7 @@ Recordings have these limits:
 - The animated PNG shows each frame for the closest fraction of two 16-bit numbers, such
   as 2/15 s for a frame time of 1/7.5 s, and at most 65,535 s, so a longer frame time
   plays faster there. The MP4 keeps the frame time exactly.
+- A recording started at a frame time of zero plays each step for 1 ms, its sound too.
 - `save_burst` holds every shot in memory until it tiles them, about 3.7 MB per 720p
   shot.
 

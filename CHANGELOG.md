@@ -54,6 +54,10 @@ or an exit code raises the minor version.
   fail after the run, since that view kept no frames to stitch.
 - Recorded sound holds exactly 48 stereo frames per millisecond. A 9 ms recording held 431
   instead of 432, since the mixer counted time in floating-point seconds.
+- A recording started at a frame time of zero keeps 1 ms of sound per step, as its frames
+  play. Its WAV and Opus track held no sound.
+- A stitched lockstep recording's sound ends with its frames. When the first view kept a
+  step more than another, the sound held that step too.
 
 ## 0.1.0 - 2026-12-05
 
