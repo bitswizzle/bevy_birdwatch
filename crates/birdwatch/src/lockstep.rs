@@ -5,7 +5,7 @@ use std::ops::{Deref, DerefMut, Index};
 
 use std::path::PathBuf;
 
-use crate::{driver::{run_call, step_until, CallEnd, CallTarget}, record, shot, DriveError, Driver, Link};
+use crate::{driver::{run_call, step_until, CallEnd, CallTarget}, record, shot, DriveError, Driver, Link, RecordingFormat};
 
 /// Several drivers stepped together: each step advances every driver one frame, in the
 /// order they were given, so a server given first runs each frame before its clients do.
@@ -103,14 +103,23 @@ impl Lockstep {
     /// [`Lockstep::stop_recording`] to stitch into one video. Drivers without one, such
     /// as a dedicated server, are left out.
     ///
-    /// Fails while a lockstep recording runs, when no driver has a renderer, and when a
-    /// driver's recording cannot start, as [`Driver::start_recording`] fails, in which
-    /// case none starts.
+    /// Fails while a lockstep recording runs, when no driver has a renderer, with
+    /// [`DriveError::ViewKeepsNoFrames`] when the first recorded driver's formats write a
+    /// picture and another's write none, so it would keep no frames to stitch, and when a
+    /// driver's recording cannot start, as [`Driver::start_recording`] fails. In each case
+    /// none starts.
     pub fn start_recording(&mut self, name: &str) -> Result<&mut Self, DriveError> {
         self.as_one_call(|| format!("lockstep start_recording({name:?})"), |lockstep| {
             if lockstep.recording.is_some() { return Err(DriveError::AlreadyRecording); }
             let views: Vec<usize> = (0..lockstep.drivers.len()).filter(|&i| shot::check_renderer(&lockstep.drivers[i].app) != Err(DriveError::NoRenderer)).collect();
             if views.is_empty() { return Err(DriveError::NoRenderer); }
+            // The stitched recording writes the first view's formats, and a picture in them
+            // reads every view's frames, which a view whose own formats write no picture
+            // never keeps. The stop found that only after every view had recorded.
+            if RecordingFormat::keep_frames(&lockstep.drivers[views[0]].recording_formats) {
+                let frameless = views.iter().find(|&&view| !RecordingFormat::keep_frames(&lockstep.drivers[view].recording_formats));
+                if let Some(&driver) = frameless { return Err(DriveError::ViewKeepsNoFrames { driver }); }
+            }
             for (started, &view) in views.iter().enumerate() {
                 if let Err(error) = lockstep.drivers[view].start_recording(name) {
                     // Dropping a recording removes its scratch file.

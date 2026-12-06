@@ -186,13 +186,19 @@ fn a_driver_can_record_mp4_only() -> Result<(), DriveError> {
 /// A lockstep of a render-less server and two rendered meadows named `names`, the second
 /// playing, so their views differ, each drawn.
 fn lockstep_of_two_views(formats: &[RecordingFormat], names: [Option<&str>; 2]) -> Result<Lockstep, DriveError> {
+    lockstep_of_views([formats, formats], names)
+}
+
+/// A lockstep as [`lockstep_of_two_views`] builds it, each view recording in its own
+/// `formats`.
+fn lockstep_of_views(formats: [&[RecordingFormat]; 2], names: [Option<&str>; 2]) -> Result<Lockstep, DriveError> {
     let mut server = App::new();
     server.add_plugins(MinimalPlugins);
-    let view = |name: Option<&str>| {
+    let view = |formats: &[RecordingFormat], name: Option<&str>| {
         let builder = Driver::builder(meadow::app(headless(DefaultPlugins.build(), default()))).recording_formats(formats.iter().copied());
         match name { Some(name) => builder.name(name), None => builder }.build()
     };
-    let mut game = Lockstep::new([Driver::new(server)?, view(names[0])?, view(names[1])?]);
+    let mut game = Lockstep::new([Driver::new(server)?, view(formats[0], names[0])?, view(formats[1], names[1])?]);
     game.driver(2).world_mut().resource_mut::<NextState<Screen>>().set(Screen::Playing);
     // A driver that never stepped has no frame to shoot.
     game.step(3)?;
@@ -593,5 +599,23 @@ fn recordings_of_one_name_in_one_folder_keep_their_own_sound() -> Result<(), Dri
     assert_eq!(wav_frames(&second.stop_recording()?[0]), 2 * 800, "the second driver's sound");
     drop((first, second));
     std::fs::remove_dir_all(&out).ok();
+    Ok(())
+}
+
+/// Pins a review finding on #62: a lockstep recording whose stitched output writes
+/// pictures needs frames from every view, and a view whose driver records only the WAV
+/// keeps none. Its start fails and starts no recording, where the stop used to fail after
+/// both views had recorded.
+#[test]
+fn a_lockstep_recording_needs_frames_from_every_view() -> Result<(), DriveError> {
+    let mut game = lockstep_of_views([&[RecordingFormat::AnimatedPng], &[RecordingFormat::Wav]], [None, None])?;
+    assert_eq!(game.start_recording("match").unwrap_err(), DriveError::ViewKeepsNoFrames { driver: 2 });
+    for view in [1, 2] { assert!(scratch_files(game[view].out()).is_empty(), "view {view} kept {:?}", scratch_files(game[view].out())); }
+    assert_eq!(game.stop_recording().unwrap_err(), DriveError::NotRecording);
+    // A stitched WAV needs only the first view's sound.
+    let mut sound_first = lockstep_of_views([&[RecordingFormat::Wav], &[RecordingFormat::AnimatedPng]], [None, None])?;
+    sound_first.start_recording("match")?;
+    sound_first.step(2)?;
+    assert_eq!(wav_frames(&sound_first.stop_recording()?[0]), 2 * 800);
     Ok(())
 }

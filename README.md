@@ -503,7 +503,9 @@ step as one call, such as `lockstep step(60)`. A loan appears as one call,
 `game.start_recording(name)` records every driver with a renderer from the same frame.
 `game.stop_recording()` stitches the views into one recording in the first driver's
 folder: side by side for two drivers, or in a grid for more, with a thin line between
-them. A driver without a renderer, such as a dedicated server, is left out.
+them. A driver without a renderer, such as a dedicated server, is left out. The
+recording takes the first view's formats. When they write a picture, every view needs a
+picture format of its own, or `start_recording` fails with `DriveError::ViewKeepsNoFrames`.
 
 To label the views, name drivers with `Driver::builder(app).name("host")`. Once any driver
 has a name, each view gets a bar above it with its name, drawn in a public-domain 8×8

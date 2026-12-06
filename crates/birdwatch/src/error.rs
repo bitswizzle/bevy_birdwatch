@@ -103,6 +103,13 @@ pub enum DriveError {
     /// A recording would write only sound, such as the WAV alone, and the app plays none
     /// through birdwatch's mixer.
     NoSound,
+    /// A lockstep recording was started whose first view's recording formats write a
+    /// picture, which stitches every view's frames, and this view's driver records in
+    /// formats that write none, so it would keep no frames.
+    ViewKeepsNoFrames {
+        /// The driver's index in the lockstep.
+        driver: usize,
+    },
     /// A client of [`crate::serve`] asked for a frame time that no `Duration` holds, such
     /// as a negative one.
     BadFrameTime {
@@ -167,6 +174,7 @@ impl std::fmt::Display for DriveError {
             Self::AlreadyRecording => write!(f, "a recording is already running"),
             Self::NotRecording => write!(f, "no recording is running"),
             Self::NoSound => write!(f, "the app plays no sound through birdwatch, so a recording that writes only sound has nothing to keep; build the app with headless() from plugins that hold Bevy's AudioPlugin, or record a picture format too"),
+            Self::ViewKeepsNoFrames { driver } => write!(f, "lockstep driver {driver} records in formats that write no picture, so it keeps no frames for the stitched recording; give it a picture format such as RecordingFormat::AnimatedPng, or record the first view in sound formats only"),
             Self::BadFrameTime { seconds } => write!(f, "{seconds} s is no frame time; give 0 or more seconds, such as 0.001"),
             Self::OffScreen { selector } => write!(f, "{selector} does not show on screen"),
             Self::BadCrop { region, shot } => {

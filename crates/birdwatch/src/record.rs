@@ -72,6 +72,12 @@ impl RecordingFormat {
         }
     }
 
+    /// Whether a recording in `formats` keeps frames, which it does when any of them
+    /// writes a picture.
+    pub(crate) fn keep_frames(formats: &[Self]) -> bool {
+        formats.iter().any(|format| format.writes_picture())
+    }
+
     /// The formats a driver records in unless told otherwise: the animated PNG, which keeps
     /// exact pixels for checks against shots, with the `av1` feature the MP4 too, and with
     /// the `audio` feature the WAV.
@@ -216,7 +222,7 @@ impl Driver {
     pub fn start_recording(&mut self, name: &str) -> Result<&mut Self, DriveError> {
         self.call(|| format!("start_recording({name:?})"), |driver| {
             if driver.recording.is_some() { return Err(DriveError::AlreadyRecording); }
-            if driver.recording_formats.iter().any(|format| format.writes_picture()) { shot::check_renderer(&driver.app)?; }
+            if RecordingFormat::keep_frames(&driver.recording_formats) { shot::check_renderer(&driver.app)?; }
             // The mixer counts real time, which a driver steps by the frame time as it steps
             // game time.
             #[cfg(feature = "audio")]
@@ -279,7 +285,7 @@ impl Recording {
     /// `mixer` gives with the real time the run has played, and one of `formats` writes
     /// it. Fails with [`DriveError::NoSound`] when it would keep neither.
     fn start(name: &str, out: &Path, formats: &[RecordingFormat], frame_time: Duration, mixer: Option<Duration>) -> Result<Self, DriveError> {
-        let keeps_pictures = formats.iter().any(|format| format.writes_picture());
+        let keeps_pictures = RecordingFormat::keep_frames(formats);
         let sound_start = mixer.filter(|_| formats.iter().any(|format| format.writes_sound()));
         if !keeps_pictures && sound_start.is_none() { return Err(DriveError::NoSound); }
         let pictures = if keeps_pictures { Some(Scratch::create(out, name, "frames")?) } else { None };
@@ -369,7 +375,7 @@ fn write_formats(frames: &Frames, name: &str, out: &Path, formats: &[RecordingFo
 pub(crate) fn write_stitched(name: &str, mut parts: Vec<Frames>, labels: Option<&[String]>, out: &Path, formats: &[RecordingFormat], files: &mut Vec<PathBuf>) -> Result<(), DriveError> {
     let count = parts.iter().map(|part| part.count).min().unwrap_or(0);
     if count == 0 { return Ok(()); }
-    let (pictures, size) = if formats.iter().any(|format| format.writes_picture()) {
+    let (pictures, size) = if RecordingFormat::keep_frames(formats) {
         let mut pictures = Scratch::create(out, name, "stitched-frames")?;
         let size = stitch(&parts, count, labels, &mut pictures)?;
         pictures.close()?;

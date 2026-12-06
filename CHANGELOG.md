@@ -49,6 +49,9 @@ or an exit code raises the minor version.
 - Two drivers that record under one name into one folder keep their frames and sound in
   scratch files of their own. They shared one, so the second start emptied the first's
   sound, and the second stop wrote a WAV of no samples.
+- `Lockstep::start_recording` fails with the new `DriveError::ViewKeepsNoFrames` when the
+  first view's formats write a picture and another view's write none. The stop used to
+  fail after the run, since that view kept no frames to stitch.
 
 ## 0.1.0 - 2026-12-05
 
