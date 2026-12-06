@@ -151,11 +151,11 @@ impl Lockstep {
         }
         let parts = parts.into_iter().collect::<Result<Vec<_>, _>>()?;
         let first = &self.drivers[views[0]];
-        let (frame_time, formats) = (first.frame_time, first.recording_formats.clone());
+        let formats = first.recording_formats.clone();
         let named = views.iter().any(|&view| self.drivers[view].name.is_some());
         let labels: Option<Vec<String>> = named.then(|| views.iter().map(|&view| self.drivers[view].name.clone().unwrap_or_else(|| format!("driver {view}"))).collect());
         let mut files = Vec::new();
-        let written = record::write_stitched(&name, parts, labels.as_deref(), self.drivers[0].out(), frame_time, &formats, &mut files);
+        let written = record::write_stitched(&name, parts, labels.as_deref(), self.drivers[0].out(), &formats, &mut files);
         self.drivers[0].note_files(&files);
         written.map(|()| files)
     }

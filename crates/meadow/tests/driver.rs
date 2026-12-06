@@ -58,6 +58,24 @@ fn a_long_frame_time_advances_game_time_by_the_whole_frame() -> Result<(), Drive
     Ok(())
 }
 
+/// Pins #73: `set_frame_time` changes the game time each later step advances. A 1 s frame
+/// time set mid-run advances game time by the whole second per step, since it raises
+/// `max_delta` as `build` does, and `FixedUpdate` gets the whole second too.
+#[test]
+fn a_frame_time_set_mid_run_advances_each_later_step() -> Result<(), DriveError> {
+    let second = Duration::from_secs(1);
+    let sixtieth = Duration::from_secs_f64(1.0 / 60.0);
+    let mut bw = timed_driver(sixtieth)?;
+    bw.step(2)?;
+    bw.set_frame_time(second).step(3)?;
+    assert_eq!(game_time(&bw), sixtieth * 2 + second * 3);
+    let fixed = bw.world().resource::<FixedRuns>().0;
+    bw.set_frame_time(Duration::from_millis(1)).step(4)?;
+    assert_eq!(game_time(&bw), sixtieth * 2 + second * 3 + Duration::from_millis(4));
+    assert!((64 * 3..=64 * 3 + 2).contains(&fixed), "{fixed} FixedUpdate runs, not about 64 a second");
+    Ok(())
+}
+
 /// Pins #56's limits: a `max_delta` the game set above the frame time stays, and pause
 /// and relative speed scale game time as they do in Bevy.
 #[test]

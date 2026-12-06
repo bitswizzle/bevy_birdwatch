@@ -236,6 +236,16 @@ enum Commands {
         /// The recording's name, or `stop`.
         name: String,
     },
+    /// Set the game time each step advances from the next step on, such as `frame-time
+    /// 0.001` to look at a quick animation step by step, or with no value 1/60 s again.
+    /// Steps stay steps: `step N` and `wait --max N` count frames, so a slowed game takes
+    /// more of them to get anywhere. A recording running keeps its frame rate, so it plays
+    /// the slowed steps in slow motion, their sound stretched to match.
+    FrameTime {
+        /// The game time each step advances, in seconds. 1/60 unless given.
+        #[arg(allow_negative_numbers = true)]
+        seconds: Option<f64>,
+    },
     /// Run a script of these commands, one per line as typed after `birdwatch`, with `#`
     /// comments and quotes as a shell takes them. It stops at the first command that
     /// fails and exits with that command's code. With a game command after `--`, it starts
@@ -396,6 +406,12 @@ fn execute(cli: Cli, p: &mut Printer) -> u8 {
         },
         Commands::Record { name } if name == "stop" => Request::RecordStop,
         Commands::Record { name } => Request::Record { name },
+        // The game checks the value too, for clients other than this one. Checking here
+        // keeps NaN, which JSON cannot carry, from reaching it.
+        Commands::FrameTime { seconds } => match seconds.unwrap_or(1.0 / 60.0) {
+            seconds if Duration::try_from_secs_f64(seconds).is_ok() => Request::FrameTime { seconds },
+            seconds => return p.fail(FAILED, &format!("{seconds} s is no frame time; give 0 or more seconds, such as 0.001")),
+        },
     };
     let stopping = request == Request::Stop;
     // The session is read once, so the game whose version passed the check is the game

@@ -237,6 +237,53 @@ fn the_readme_s_script_runs_as_written() {
     assert!(sessions.join("default").join("round.png").exists(), "{out}");
 }
 
+/// Meadow's game time in nanoseconds, as its `elapsed_ns` probe reads it now.
+fn elapsed_ns(sessions: &std::path::Path) -> u64 {
+    let (code, out) = birdwatch(sessions, &["--json", "probes"]);
+    assert_eq!(code, OK, "{out}");
+    let response: serde_json::Value = serde_json::from_str(out.trim()).unwrap();
+    response["probes"]["elapsed_ns"].as_str().and_then(|ns| ns.parse().ok()).unwrap_or_else(|| panic!("no elapsed_ns probe: {out}"))
+}
+
+/// Pins #73: `frame-time 0.001` makes each later step advance 1 ms of game time, which
+/// meadow's `elapsed_ns` probe shows, and `frame-time` with no value restores 1/60 s,
+/// which a `Duration` holds as 16,666,667 ns. A negative frame time fails with code 2 and
+/// changes nothing.
+#[test]
+fn the_command_line_sets_the_frame_time() {
+    let sessions = sessions("frame-time");
+    assert_eq!(birdwatch(&sessions, &["start", "--", env!("CARGO_BIN_EXE_meadow")]).0, OK);
+    assert_eq!(birdwatch(&sessions, &["step", "2"]).0, OK);
+    let start = elapsed_ns(&sessions);
+    let (code, out) = birdwatch(&sessions, &["frame-time", "0.001"]);
+    assert_eq!(code, OK, "{out}");
+    assert_eq!(birdwatch(&sessions, &["step", "3"]).0, OK);
+    assert_eq!(elapsed_ns(&sessions) - start, 3_000_000);
+    let (code, out) = birdwatch(&sessions, &["frame-time", "-1"]);
+    assert_eq!(code, FAILED, "{out}");
+    assert!(out.contains("-1 s is no frame time"), "{out}");
+    assert_eq!(birdwatch(&sessions, &["frame-time"]).0, OK);
+    assert_eq!(birdwatch(&sessions, &["step", "1"]).0, OK);
+    assert_eq!(elapsed_ns(&sessions) - start, 3_000_000 + 16_666_667);
+    assert_eq!(birdwatch(&sessions, &["stop"]).0, OK);
+}
+
+/// Pins #73 in a script: `run` takes `frame-time` like any other command, and the report
+/// the game leaves shows the steps after it advancing 1 ms each.
+#[test]
+fn a_script_sets_the_frame_time() {
+    let sessions = sessions("frame-time-script");
+    std::fs::create_dir_all(&sessions).unwrap();
+    let script = sessions.join("slow.bw");
+    std::fs::write(&script, "step 2\nframe-time 0.001\nstep 2\n").unwrap();
+    let (code, out) = birdwatch(&sessions, &["run", script.to_str().unwrap(), "--", env!("CARGO_BIN_EXE_meadow")]);
+    assert_eq!(code, OK, "{out}");
+    let report: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(sessions.join("default").join("report.json")).unwrap()).unwrap();
+    let elapsed: Vec<u64> = report["probes"].as_array().unwrap().iter().filter(|change| change["probe"] == "elapsed_ns").map(|change| change["value"].as_str().unwrap().parse().unwrap()).collect();
+    let steps: Vec<u64> = elapsed.windows(2).map(|pair| pair[1] - pair[0]).collect();
+    assert_eq!(steps, [16_666_667, 16_666_667, 1_000_000, 1_000_000], "elapsed_ns read {elapsed:?}");
+}
+
 /// Pins a failing script: it stops at the failing line with that command's code, names
 /// the line, and still stops the game it started.
 #[test]

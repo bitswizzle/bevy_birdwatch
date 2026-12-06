@@ -20,6 +20,13 @@ or an exit code raises the minor version.
 - `DriverBuilder::scale_factor` and `--window WIDTHxHEIGHT@SCALE`, which emulate a screen
   with another scale factor. Pointer positions and `birdwatch ui` rects stay in pixels of
   a shot (#98).
+- A recording that writes only the WAV keeps no frames and needs no renderer, so a
+  dedicated server on `MinimalPlugins` can record its sound. Such a recording fails to
+  start with `DriveError::NoSound` on an app that plays no sound through birdwatch (#62).
+- `Driver::set_frame_time`, the protocol's `frame_time` request, and `birdwatch
+  frame-time [SECONDS]` change the game time each later step advances, to look at a quick
+  animation step by step. A recording running keeps its frame rate and plays the changed
+  steps in slow or fast motion, with their sound stretched to match (#73).
 
 ### Changed
 
@@ -31,6 +38,14 @@ or an exit code raises the minor version.
 - Point and spot light shadows in driven runs take their level-of-detail origin from the
   camera the window would have used, and Bevy no longer warns that no entity has
   `ShadowLodOrigin`. A `ShadowLodOrigin` the game places wins (#77).
+- A recording streams its sound to a scratch file, as it does its frames, so a long
+  recording no longer holds about 23 MB of sound per minute in memory. It collects sound
+  only when one of its formats writes sound (#61).
+- A recording no longer rounds a frame time that is not one over a whole number of
+  seconds, such as 1/7.5 s, to the millisecond, which let a long MP4's picture drift
+  from its sound. The MP4 keeps the frame time exactly. The animated PNG takes the
+  closest fraction its 16-bit delay holds, 2/15 s for 1/7.5 s, and holds a frame up to
+  65,535 s rather than 65.535 s (#63).
 
 ## 0.1.0 - 2026-12-05
 

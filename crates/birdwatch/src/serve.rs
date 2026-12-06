@@ -230,6 +230,13 @@ fn run(driver: &mut Driver, request: Request) -> Response {
         Request::Burst { name, every, count, crop, scale, undrawn } => shot_options(crop, scale, undrawn).and_then(|options| driver.save_burst(&name, every, count.get(), options)).map(|_| ()),
         Request::Record { name } => driver.start_recording(&name).map(|_| ()),
         Request::RecordStop => driver.stop_recording().map(|_| ()),
+        Request::FrameTime { seconds } => match std::time::Duration::try_from_secs_f64(seconds) {
+            Ok(frame_time) => {
+                driver.set_frame_time(frame_time);
+                Ok(())
+            }
+            Err(_) => Err(DriveError::BadFrameTime { seconds }),
+        },
         // A recording still running is written before the answer, rather than when the
         // driver drops after it, so the response lists its files and any error.
         Request::Stop if driver.recording.is_some() => driver.stop_recording().map(|_| ()),

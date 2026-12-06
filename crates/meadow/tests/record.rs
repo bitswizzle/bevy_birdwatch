@@ -83,11 +83,11 @@ fn recorded_frames_are_as_complete_as_shots() -> Result<(), DriveError> {
     Ok(())
 }
 
-/// Pins the frame rate a frame time gives: one over a whole number of seconds exactly,
-/// anything else to the millisecond, since animated PNG delays are 16-bit fractions.
+/// Pins the frame rate a frame time gives: the closest fraction an animated PNG's two
+/// 16-bit numbers hold, which keeps 1/30 s exact and plays 1/7.5 s at 2/15 s (#63).
 #[test]
 fn a_recording_plays_at_the_frame_rate() -> Result<(), DriveError> {
-    for (frame_time, delay) in [(1.0 / 30.0, (1, 30)), (1.0 / 7.5, (133, 1000))] {
+    for (frame_time, delay) in [(1.0 / 30.0, (1, 30)), (1.0 / 7.5, (2, 15))] {
         let mut bw = Driver::builder(meadow::app(headless(DefaultPlugins.build(), default()))).frame_time(std::time::Duration::from_secs_f64(frame_time)).build()?;
         bw.step(2)?;
         bw.start_recording("rate")?;
@@ -129,6 +129,31 @@ fn a_recording_also_writes_av1_video() -> Result<(), DriveError> {
     let mp4 = files.iter().find(|f| f.extension().is_some_and(|e| e == "mp4")).expect("an MP4");
     let probed = probe(mp4);
     assert!(probed.contains("codec_name=av1") && probed.contains("nb_read_frames=60") && probed.contains("avg_frame_rate=60/1"), "ffprobe: {probed}");
+    Ok(())
+}
+
+/// Pins #63: an MP4 at a frame time that is not one over a whole number of seconds keeps
+/// game time exactly. 75 frames of 1/7.5 s last 10 s, within one 20 ms Opus packet, and
+/// with the `opus` feature its sound ends with it. At the millisecond the video lasted
+/// 9.975 s.
+#[cfg(any(feature = "av1", feature = "opus"))]
+#[test]
+fn an_mp4_keeps_exact_time() -> Result<(), DriveError> {
+    let app = meadow::app(headless(DefaultPlugins.build(), default()));
+    let mut bw = Driver::builder(app).frame_time(std::time::Duration::from_secs_f64(1.0 / 7.5)).recording_formats([RecordingFormat::Mp4]).build()?;
+    bw.step(2)?;
+    bw.start_recording("slow")?;
+    bw.step(75)?;
+    let files = bw.stop_recording()?;
+    let streams = ffprobe(&files[0], &["-show_entries", "stream=codec_name,duration", "-of", "csv=p=0"]);
+    let duration = |codec: &str| -> Option<f64> { streams.lines().find_map(|line| line.strip_prefix(codec)?.strip_prefix(',')?.parse().ok()) };
+    let video = duration("av1").unwrap_or_else(|| panic!("no AV1 track: {streams}"));
+    assert!((video - 10.0).abs() <= 0.02, "the video lasts {video} s: {streams}");
+    #[cfg(feature = "opus")]
+    {
+        let sound = duration("opus").unwrap_or_else(|| panic!("no Opus track: {streams}"));
+        assert!((sound - video).abs() <= 0.02, "the sound lasts {sound} s and the video {video} s");
+    }
     Ok(())
 }
 
@@ -377,5 +402,163 @@ fn an_mp4_carries_the_sound_as_opus() -> Result<(), DriveError> {
     let audio = streams.lines().find(|line| line.starts_with("opus,")).unwrap_or_else(|| panic!("no Opus track: {streams}"));
     let seconds: f64 = audio.trim_start_matches("opus,").parse().unwrap();
     assert!((seconds - 38.0 / 60.0).abs() < 0.03, "the Opus track lasts {seconds} s: {streams}");
+    Ok(())
+}
+
+/// The scratch files in `out`, hidden files a recording keeps there while it runs, sorted.
+fn scratch_files(out: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(out).unwrap().map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned()).filter(|name| name.starts_with('.')).collect();
+    names.sort();
+    names
+}
+
+/// Pins #61: a recording streams its sound to a scratch file only when one of its formats
+/// writes sound, and leaves no scratch file behind once stopped or dropped.
+#[test]
+fn a_recording_collects_sound_only_for_a_format_that_writes_it() -> Result<(), DriveError> {
+    let cases = [(vec![RecordingFormat::AnimatedPng], vec![".clip.frames"]), (vec![RecordingFormat::AnimatedPng, RecordingFormat::Wav], vec![".clip.frames", ".clip.sound"])];
+    for (formats, scratch) in cases {
+        let mut bw = Driver::builder(meadow::app(headless(DefaultPlugins.build(), default()))).recording_formats(formats.iter().copied()).build()?;
+        bw.step(1)?;
+        bw.start_recording("clip")?;
+        bw.step(2)?;
+        assert_eq!(scratch_files(bw.out()), scratch, "while recording {formats:?}");
+        bw.stop_recording()?;
+        assert_eq!(scratch_files(bw.out()), Vec::<String>::new(), "after stopping {formats:?}");
+        bw.start_recording("dropped")?;
+        bw.step(1)?;
+        let out = bw.out().to_path_buf();
+        drop(bw);
+        assert_eq!(scratch_files(&out), Vec::<String>::new(), "after dropping {formats:?}");
+    }
+    Ok(())
+}
+
+/// The sound of `mp4`'s audio track, decoded by `ffmpeg` to 16-bit mono.
+#[cfg(feature = "opus")]
+fn decoded_sound(mp4: &Path) -> Vec<i16> {
+    let decoded = std::process::Command::new("ffmpeg").args(["-v", "error", "-i"]).arg(mp4).args(["-map", "0:a", "-ac", "1", "-f", "s16le", "-"]).output().expect("ffmpeg, to decode the sound");
+    assert!(decoded.status.success(), "ffmpeg: {}", String::from_utf8_lossy(&decoded.stderr));
+    decoded.stdout.as_chunks::<2>().0.iter().map(|sample| i16::from_le_bytes(*sample)).collect()
+}
+
+/// Pins #61's stitched sound: a lockstep's MP4 carries its first view's sound, read from
+/// that view's scratch file. Only the first view plays a tone, so a silent track would
+/// mean another view's sound, or none.
+#[cfg(feature = "opus")]
+#[test]
+fn a_lockstep_mp4_carries_the_first_view_s_sound() -> Result<(), DriveError> {
+    use bevy::audio::{AudioPlayer, Pitch, PlaybackSettings};
+    let mut game = lockstep_of_two_views(&[RecordingFormat::Mp4], [None, None])?;
+    {
+        let mut first = game.driver(1);
+        let tone = first.world_mut().resource_mut::<Assets<Pitch>>().add(Pitch::new(440.0, std::time::Duration::from_secs(2)));
+        first.world_mut().spawn((AudioPlayer(tone), PlaybackSettings::ONCE));
+    }
+    game.start_recording("match")?;
+    game.step(30)?;
+    let files = game.stop_recording()?;
+    let sound = decoded_sound(&files[0]);
+    let seconds = sound.len() as f64 / 48_000.0;
+    assert!((seconds - 0.5).abs() < 0.03, "the sound lasts {seconds} s, not the video's 0.5 s");
+    let loudest = sound.iter().map(|sample| sample.unsigned_abs()).max().unwrap_or(0);
+    assert!(loudest > 3000, "the first view's tone is missing, the loudest sample is {loudest}");
+    for view in [1, 2] { assert_eq!(scratch_files(game[view].out()), Vec::<String>::new(), "view {view} kept a scratch file"); }
+    Ok(())
+}
+
+/// A dedicated server's app: `MinimalPlugins` with no renderer, and with `sound` Bevy's
+/// assets and `AudioPlugin`, which `headless` swaps for birdwatch's mixer.
+fn server(sound: bool) -> App {
+    let mut app = App::new();
+    if sound {
+        let plugins = MinimalPlugins.build().add(bevy::asset::AssetPlugin::default()).add(bevy::audio::AudioPlugin::default());
+        app.add_plugins(headless(plugins, default()));
+    } else {
+        app.add_plugins(MinimalPlugins);
+    }
+    app
+}
+
+/// Pins #62: a `MinimalPlugins` server without a renderer records its sound as a WAV
+/// alone, one frame time of samples per step, 800 stereo frames at 60 a second, and its
+/// tone sounds in it.
+#[test]
+fn a_server_without_a_renderer_records_its_sound() -> Result<(), DriveError> {
+    use bevy::audio::{AudioPlayer, Pitch, PlaybackSettings};
+    let mut bw = Driver::builder(server(true)).recording_formats([RecordingFormat::Wav]).build()?;
+    bw.step(2)?;
+    let tone = bw.world_mut().resource_mut::<Assets<Pitch>>().add(Pitch::new(440.0, std::time::Duration::from_secs(2)));
+    bw.world_mut().spawn((AudioPlayer(tone), PlaybackSettings::ONCE));
+    bw.start_recording("server")?;
+    bw.step(12)?;
+    let files = bw.stop_recording()?;
+    assert_eq!(files, [bw.out().join("server.wav")]);
+    let left = wav_left(&std::fs::read(&files[0]).unwrap());
+    assert_eq!(left.len(), 12 * 800, "one frame time of samples per step");
+    assert!((86..=90).contains(&rising(&left)), "{} crossings in 0.2 s, not about 88 for 440 Hz", rising(&left));
+    Ok(())
+}
+
+/// Pins #62: a recording that writes only the WAV keeps no frames on a rendered app
+/// either, so its only scratch file holds the sound.
+#[test]
+fn a_wav_only_recording_keeps_no_frames() -> Result<(), DriveError> {
+    let mut bw = Driver::builder(meadow::app(headless(DefaultPlugins.build(), default()))).recording_formats([RecordingFormat::Wav]).build()?;
+    bw.step(1)?;
+    bw.start_recording("sound")?;
+    bw.step(3)?;
+    assert_eq!(scratch_files(bw.out()), [".sound.sound"]);
+    let files = bw.stop_recording()?;
+    assert_eq!(wav_left(&std::fs::read(&files[0]).unwrap()).len(), 3 * 800);
+    Ok(())
+}
+
+/// Pins #62's failures: the WAV alone on an app without birdwatch's mixer has nothing to
+/// keep and fails to start, while a picture format still needs a renderer, and a
+/// recording of no step still writes nothing.
+#[test]
+fn a_recording_needs_something_to_keep() -> Result<(), DriveError> {
+    let mut silent = Driver::builder(server(false)).recording_formats([RecordingFormat::Wav]).build()?;
+    let error = silent.start_recording("nothing").unwrap_err();
+    assert_eq!(error, DriveError::NoSound);
+    assert!(error.to_string().contains("no sound"), "{error}");
+    assert!(scratch_files(silent.out()).is_empty(), "a failed start left {:?}", scratch_files(silent.out()));
+    let mut unrendered = Driver::builder(server(true)).recording_formats([RecordingFormat::AnimatedPng, RecordingFormat::Wav]).build()?;
+    assert_eq!(unrendered.start_recording("picture").unwrap_err(), DriveError::NoRenderer);
+    for formats in [vec![RecordingFormat::AnimatedPng, RecordingFormat::Wav], vec![RecordingFormat::Wav]] {
+        let mut bw = Driver::builder(meadow::app(headless(DefaultPlugins.build(), default()))).recording_formats(formats.iter().copied()).build()?;
+        bw.start_recording("empty")?;
+        assert_eq!(bw.stop_recording()?, Vec::<std::path::PathBuf>::new(), "{formats:?}");
+    }
+    Ok(())
+}
+
+/// Pins #73: a recording keeps the frame rate it started with when the frame time changes
+/// on its way. Started at 1/60 s and slowed to 1/600 s halfway, it keeps one frame per
+/// step, every frame at 1/60 s, and its WAV lasts exactly as long as its frames. The
+/// slowed half's sound is the game's 0.02 s stretched over 0.2 s, so its 440 Hz tone
+/// sounds at 44 Hz.
+#[test]
+fn a_slowed_recording_plays_in_slow_motion() -> Result<(), DriveError> {
+    use bevy::audio::{AudioPlayer, Pitch, PlaybackSettings};
+    let app = meadow::app(headless(DefaultPlugins.build(), default()));
+    let mut bw = Driver::builder(app).recording_formats([RecordingFormat::AnimatedPng, RecordingFormat::Wav]).build()?;
+    bw.step(1)?;
+    let tone = bw.world_mut().resource_mut::<Assets<Pitch>>().add(Pitch::new(440.0, std::time::Duration::from_secs(2)));
+    bw.world_mut().spawn((AudioPlayer(tone), PlaybackSettings::ONCE));
+    bw.start_recording("slow")?;
+    bw.step(12)?;
+    bw.set_frame_time(std::time::Duration::from_secs_f64(1.0 / 600.0));
+    bw.step(12)?;
+    let files = bw.stop_recording()?;
+    let (frames, delays) = apng_frames(&files[0]);
+    assert_eq!(frames.len(), 24, "one frame per step");
+    assert!(delays.iter().all(|delay| *delay == (1, 60)), "delays: {delays:?}");
+    let left = wav_left(&std::fs::read(&files[1]).unwrap());
+    assert_eq!(left.len(), 24 * 800, "the sound lasts as long as the frames");
+    let (normal, slowed) = left.split_at(12 * 800);
+    assert!((86..=90).contains(&rising(normal)), "{} crossings at 1/60 s", rising(normal));
+    assert!((7..=10).contains(&rising(slowed)), "{} crossings in the slowed half, not about 9 for 44 Hz", rising(slowed));
     Ok(())
 }

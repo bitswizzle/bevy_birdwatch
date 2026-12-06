@@ -53,7 +53,7 @@ fn a_probe_reads_its_current_value() -> Result<(), DriveError> {
     bw.step(1)?;
     assert_eq!(bw.probe("screen")?, "Playing");
     let DriveError::UnknownProbe { name, known } = bw.probe("lives").unwrap_err() else { panic!("not an unknown probe") };
-    assert_eq!((name.as_str(), known), ("lives", vec!["screen".to_string(), "score".to_string()]));
+    assert_eq!((name.as_str(), known), ("lives", vec!["screen".to_string(), "score".to_string(), "elapsed_ns".to_string()]));
     Ok(())
 }
 

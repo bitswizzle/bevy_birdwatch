@@ -126,6 +126,10 @@ machines. A frame time longer than `Time<Virtual>`'s `max_delta`, 250 ms unless 
 sets another, still advances game time by the whole frame, since the driver raises
 `max_delta` to the frame time. Pause and relative speed scale game time as they do in
 Bevy. A frame time of zero runs every schedule on each step with game time frozen.
+`set_frame_time` changes the frame time from the next step on, such as to 1 ms to look
+at a quick animation step by step. Steps stay steps, so a slowed game takes more of them
+to get anywhere, and a recording running plays the slowed steps in slow motion, as
+[Record](#record) describes.
 `step_until(max_frames, condition)` steps until a condition over the world holds and
 returns how many steps it took. When it gives up, its `DriveError::NeverHeld` names
 the line it was called on. A helper that waits for its callers marks itself
@@ -353,21 +357,24 @@ let files = bw.stop_recording()?;   // walk.png, and walk.mp4 with the `av1` fea
 
 Between the start and the stop, every step keeps a shot of the frame it rendered. A
 recording therefore has one frame per step and plays at the rate the frame time gives, 60
-frames a second by default. Each frame is kept as it drew, so a recording that starts
-with the run shows a first frame without Bevy's shaders. Frames stream to a scratch file, so long recordings do not grow memory by their frames. A driver that drops
-mid-recording still writes the recording.
+frames a second by default. A recording keeps the frame time it started with, so after
+`set_frame_time` slows the game, the slowed steps play in slow motion, and their sound is
+stretched to match, its pitch lowered as on a slowed tape. Each frame is kept as it drew, so a recording that starts
+with the run shows a first frame without Bevy's shaders. Frames and sound stream to
+scratch files in the driver's folder, so long recordings do not grow memory. A driver
+that drops mid-recording still writes the recording.
 
 Recordings have these limits:
 
-- The run's sound stays in memory while it records, about 23 MB per minute of game time,
-  also when no format writes sound. A stitched lockstep recording holds its first view's
-  sound twice while it writes.
-- A recording needs a renderer and keeps every frame, also when it writes only the WAV.
-- A frame time that is not one over a whole number of seconds, such as 1/7.5 s, plays at
-  a rate rounded to the millisecond, so a long recording's picture drifts from its sound,
-  about 9 s per hour at 1/7.5 s. Frame times of 1/30 s, 1/60 s, or 1/144 s are exact.
-  The animated PNG holds each frame at most 65.535 s, so a longer frame time plays
-  faster there.
+- A recording with a picture format needs a renderer. A recording that writes only the
+  WAV keeps no frames and needs no renderer, but its app must play sound through
+  birdwatch: the `audio` feature, and an app built with `headless` from plugins that hold
+  Bevy's `AudioPlugin`. A dedicated server on `MinimalPlugins` adds `AssetPlugin` and
+  `AudioPlugin` for that. Without that sound, `start_recording` fails with
+  `DriveError::NoSound`.
+- The animated PNG shows each frame for the closest fraction of two 16-bit numbers, such
+  as 2/15 s for a frame time of 1/7.5 s, and at most 65,535 s, so a longer frame time
+  plays faster there. The MP4 keeps the frame time exactly.
 - `save_burst` holds every shot in memory until it tiles them, about 3.7 MB per 720p
   shot.
 
@@ -650,7 +657,15 @@ birdwatch mouse left --frames 2
 birdwatch type "Robin"
 birdwatch burst walk 10 6 --crop 640x360     # six shots ten frames apart, tiled
 birdwatch record clip                        # ... steps ... then `birdwatch record stop`
+birdwatch frame-time 0.001                   # each later step advances 1 ms of game time
+birdwatch frame-time                         # 1/60 s again
 ```
+
+`frame-time` slows the game's clock to look at a quick animation step by step, without
+changing the game. Steps stay steps: `step 30` still takes 30 frames, which cover 30 ms
+at 0.001, and `wait --max 600` gives up after 600 frames, so a slowed game needs more
+steps to get anywhere. A recording running keeps its frame rate and plays the slowed
+steps in slow motion.
 
 ### Crop, compare, and measure shots
 
