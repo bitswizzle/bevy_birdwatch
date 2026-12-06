@@ -1,8 +1,8 @@
 //! Recordings: the shots of every step between a start and a stop, kept as one animation.
 //!
 //! Each step of a recording asks for a shot before it updates and keeps it after, so the
-//! frame is the one the step rendered. Frames stream to a scratch file in the driver's
-//! folder, so a long recording does not grow memory, and become the driver's
+//! frame is the one the step rendered. Frames and sound stream to scratch files in the
+//! driver's folder, so a long recording does not grow memory, and become the driver's
 //! [`RecordingFormat`]s when the recording stops.
 
 use std::{
@@ -49,6 +49,17 @@ impl RecordingFormat {
         }
     }
 
+    /// Whether this format writes the run's sound, so a recording in it collects the sound.
+    fn writes_sound(self) -> bool {
+        match self {
+            Self::AnimatedPng => false,
+            #[cfg(feature = "av1")]
+            Self::Mp4 => cfg!(feature = "opus"),
+            #[cfg(feature = "audio")]
+            Self::Wav => true,
+        }
+    }
+
     /// The formats a driver records in unless told otherwise: the animated PNG, which keeps
     /// exact pixels for checks against shots, with the `av1` feature the MP4 too, and with
     /// the `audio` feature the WAV.
@@ -77,34 +88,72 @@ const LABEL_SCALE: usize = 2;
 /// the left.
 const LABEL_PADDING: usize = 4;
 
-/// A recording in progress. Dropping it removes its scratch file.
+/// A recording in progress. Dropping it removes its scratch files.
 pub(crate) struct Recording {
     name: String,
-    // Fields drop in order, so the file closes before `frames` removes it, which Windows
-    // refuses for a file still open.
-    writer: BufWriter<File>,
     frames: Frames,
 }
 
-/// The frames a recording has kept: RGBA pixels of one size, one frame after another, in
-/// a scratch file.
+/// What a recording has kept, each in a scratch file: its frames, RGBA pixels of one size
+/// one frame after another, and its sound.
 pub(crate) struct Frames {
-    path: PathBuf,
+    pictures: Scratch,
     /// The frame size, set by the first frame. The offscreen image keeps the size the
     /// window had at startup, and a frame of another size, from an output attachment the
     /// game put in place, fails its step.
     size: Option<(u32, u32)>,
     count: u32,
-    /// The sound the run played meanwhile, interleaved stereo at 48 kHz, when it plays
-    /// through birdwatch. A step adds one frame time of it. It stays in memory, about 23 MB
-    /// per minute of game time, also when no format writes sound (#61).
-    audio: Option<Vec<f32>>,
+    /// The sound the run played meanwhile, when it plays through birdwatch and a format
+    /// writes sound. A step adds one frame time of it.
+    sound: Option<Sound>,
 }
 
-/// Removes the scratch file, whether the frames were written out, failed to be, or were
-/// never wanted, so no path through a recording leaves one in the output folder.
-impl Drop for Frames {
+/// A recording's sound: interleaved stereo `f32` samples at 48 kHz, little-endian, in a
+/// scratch file, so a long recording holds no more of it in memory than its write buffer
+/// (#61).
+// Only `audio` collects sound, so without it nothing reads a `Sound`.
+#[cfg_attr(not(feature = "audio"), allow(dead_code))]
+pub(crate) struct Sound {
+    file: Scratch,
+    /// The samples written, both channels counted.
+    samples: u64,
+}
+
+/// A file in the driver's folder that a recording streams into. Dropping it removes the
+/// file, whether it was written out, failed to be, or was never wanted, so no path
+/// through a recording leaves one in the output folder.
+struct Scratch {
+    path: PathBuf,
+    /// Open while the recording runs, and closed before the file is read.
+    writer: Option<BufWriter<File>>,
+}
+
+impl Scratch {
+    fn create(path: PathBuf) -> Result<Self, DriveError> {
+        let file = File::create(&path).map_err(|e| DriveError::Io(format!("cannot create {}: {e}", path.display())))?;
+        Ok(Self { path, writer: Some(BufWriter::new(file)) })
+    }
+
+    fn write(&mut self, bytes: &[u8]) -> Result<(), DriveError> {
+        let writer = self.writer.as_mut().expect("a scratch file is written only while it is open");
+        writer.write_all(bytes).map_err(|e| cannot_write(&self.path, e))
+    }
+
+    /// Flushes and closes the file, so it can be read.
+    fn close(&mut self) -> Result<(), DriveError> {
+        let Some(writer) = self.writer.take() else { return Ok(()) };
+        writer.into_inner().map(drop).map_err(|e| cannot_write(&self.path, e))
+    }
+
+    fn open(&self) -> std::io::Result<BufReader<File>> {
+        File::open(&self.path).map(BufReader::new)
+    }
+}
+
+impl Drop for Scratch {
     fn drop(&mut self) {
+        // The file closes first, since Windows refuses to remove a file still open.
+        self.writer.take();
         std::fs::remove_file(&self.path).ok();
     }
 }
@@ -123,13 +172,11 @@ impl Driver {
         self.call(|| format!("start_recording({name:?})"), |driver| {
             if driver.recording.is_some() { return Err(DriveError::AlreadyRecording); }
             shot::check_renderer(&driver.app)?;
-            let path = driver.out().join(format!(".{name}.frames"));
-            let file = File::create(&path).map_err(|e| DriveError::Io(format!("cannot create {}: {e}", path.display())))?;
             #[cfg(feature = "audio")]
-            let audio = driver.app.world().contains_resource::<crate::sound::Mixer>().then(Vec::new);
+            let mixer = driver.app.world().contains_resource::<crate::sound::Mixer>();
             #[cfg(not(feature = "audio"))]
-            let audio = None;
-            driver.recording = Some(Recording { name: name.to_string(), writer: BufWriter::new(file), frames: Frames { path, size: None, count: 0, audio } });
+            let mixer = false;
+            driver.recording = Some(Recording::start(name, driver.out(), &driver.recording_formats, mixer)?);
             Ok(())
         })?;
         Ok(self)
@@ -159,12 +206,11 @@ impl Driver {
     pub(crate) fn keep_frame(&mut self) -> Result<(), DriveError> {
         let frame = shot::read_back(&self.app)?;
         let Some(recording) = self.recording.as_mut() else { return Ok(()) };
+        recording.push(&frame)?;
         // The step's sound comes with its frame, so the two stay in step.
         #[cfg(feature = "audio")]
-        if let (Some(audio), Some(mixer)) = (recording.frames.audio.as_mut(), self.app.world().get_resource::<crate::sound::Mixer>()) {
-            audio.extend_from_slice(&mixer.step);
-        }
-        recording.push(&frame)
+        if let Some(mixer) = self.app.world().get_resource::<crate::sound::Mixer>() { recording.frames.keep_sound(&mixer.step)?; }
+        Ok(())
     }
 
     /// Writes a recording still running when the driver drops, so the run's frames are
@@ -179,6 +225,15 @@ impl Driver {
 }
 
 impl Recording {
+    /// Starts a recording named `name` in `out`, with its scratch files there. It collects
+    /// sound only when the app plays it through birdwatch's `mixer` and one of `formats`
+    /// writes it.
+    fn start(name: &str, out: &Path, formats: &[RecordingFormat], mixer: bool) -> Result<Self, DriveError> {
+        let pictures = Scratch::create(out.join(format!(".{name}.frames")))?;
+        let sound = if mixer && formats.iter().any(|format| format.writes_sound()) { Some(Sound { file: Scratch::create(out.join(format!(".{name}.sound")))?, samples: 0 }) } else { None };
+        Ok(Self { name: name.to_string(), frames: Frames { pictures, size: None, count: 0, sound } })
+    }
+
     fn push(&mut self, frame: &Image) -> Result<(), DriveError> {
         let size = (frame.width(), frame.height());
         let first = *self.frames.size.get_or_insert(size);
@@ -195,24 +250,25 @@ impl Recording {
                 converted.as_raw()
             }
         };
-        self.writer.write_all(rgba).map_err(|e| cannot_write(&self.frames.path, e))?;
+        self.frames.pictures.write(rgba)?;
         self.frames.count += 1;
         Ok(())
     }
 
-    /// Writes the recording's files into `out` in `formats`, removes the scratch file, and
-    /// returns the paths written.
+    /// Writes the recording's files into `out` in `formats`, removes the scratch files, and
+    /// adds the paths written to `files`.
     fn finish(self, out: &Path, frame_time: Duration, formats: &[RecordingFormat], files: &mut Vec<PathBuf>) -> Result<(), DriveError> {
         let name = self.name.clone();
         let frames = self.into_frames()?;
         write_formats(&frames, &name, out, frame_time, formats, files)
     }
 
-    /// Ends the recording and returns its frames, still in their scratch file, for a
-    /// lockstep to stitch.
+    /// Ends the recording and returns its frames and sound, still in their scratch files,
+    /// for a lockstep to stitch.
     pub(crate) fn into_frames(self) -> Result<Frames, DriveError> {
-        let Self { writer, frames, .. } = self;
-        drop(writer.into_inner().map_err(|e| cannot_write(&frames.path, e))?);
+        let mut frames = self.frames;
+        frames.pictures.close()?;
+        if let Some(sound) = &mut frames.sound { sound.file.close()?; }
         Ok(frames)
     }
 }
@@ -231,8 +287,8 @@ fn write_formats(frames: &Frames, name: &str, out: &Path, frame_time: Duration, 
             RecordingFormat::Mp4 => av1::write_mp4(frames, rate, &file),
             // An app without sound through birdwatch has nothing to write.
             #[cfg(feature = "audio")]
-            RecordingFormat::Wav => match &frames.audio {
-                Some(audio) => write_wav(audio, &file),
+            RecordingFormat::Wav => match &frames.sound {
+                Some(sound) => write_wav(sound, &file),
                 None => continue,
             },
         };
@@ -249,22 +305,22 @@ fn write_formats(frames: &Frames, name: &str, out: &Path, frame_time: Duration, 
 /// part, each cell gets a bar above its view with its label. The video ends with the
 /// shortest part. `parts` must not be empty. Adds each written file to `files`, as
 /// [`write_formats`] does.
-pub(crate) fn write_stitched(name: &str, parts: Vec<Frames>, labels: Option<&[String]>, out: &Path, frame_time: Duration, formats: &[RecordingFormat], files: &mut Vec<PathBuf>) -> Result<(), DriveError> {
+pub(crate) fn write_stitched(name: &str, mut parts: Vec<Frames>, labels: Option<&[String]>, out: &Path, frame_time: Duration, formats: &[RecordingFormat], files: &mut Vec<PathBuf>) -> Result<(), DriveError> {
+    let count = parts.iter().map(|part| part.count).min().unwrap_or(0);
+    if count == 0 { return Ok(()); }
     // The first part's own scratch file can sit in `out` under the recording's name.
-    let path = out.join(format!(".{name}.stitched.frames"));
-    let stitched = stitch(&parts, labels, &path).map_err(|e| {
-        // A stitch that failed partway has written no `Frames` to remove its file.
-        std::fs::remove_file(&path).ok();
-        cannot_write(&path, e)
-    })?;
+    let mut pictures = Scratch::create(out.join(format!(".{name}.stitched.frames")))?;
+    let size = stitch(&parts, count, labels, &mut pictures)?;
+    pictures.close()?;
+    // A stitched video carries one sound, its first view's, since mixing several players'
+    // would repeat every sound they share. It moves over with its scratch file.
+    let stitched = Frames { pictures, size: Some(size), count, sound: parts[0].sound.take() };
     write_formats(&stitched, name, out, frame_time, formats, files)
 }
 
-/// Composes `parts` frame by frame into a scratch file at `path`, as [`write_stitched`]
-/// lays them out.
-fn stitch(parts: &[Frames], labels: Option<&[String]>, path: &Path) -> std::io::Result<Frames> {
-    let count = parts.iter().map(|part| part.count).min().unwrap_or(0);
-    if count == 0 { return Ok(Frames { path: path.to_path_buf(), size: None, count: 0, audio: None }); }
+/// Composes the first `count` frames of `parts` into `pictures`, as [`write_stitched`]
+/// lays them out, and returns the stitched size. Every part must have `count` frames.
+fn stitch(parts: &[Frames], count: u32, labels: Option<&[String]>, pictures: &mut Scratch) -> Result<(u32, u32), DriveError> {
     let sizes: Vec<(usize, usize)> = parts.iter().map(|part| { let (w, h) = part.size(); (w as usize, h as usize) }).collect();
     let cell_width = sizes.iter().map(|size| size.0).max().unwrap_or(0);
     let bar = if labels.is_some() { crate::font::line_height(LABEL_SCALE) + 2 * LABEL_PADDING } else { 0 };
@@ -286,14 +342,13 @@ fn stitch(parts: &[Frames], labels: Option<&[String]>, path: &Path) -> std::io::
         let top = (index / columns) * (cell_height + DIVIDER);
         crate::font::draw(&mut background, width, (left + 2 * LABEL_PADDING, top + LABEL_PADDING), left + cell_width, label, LABEL_SCALE, [255, 255, 255, 255]);
     }
-    let mut readers = parts.iter().map(Frames::read).collect::<std::io::Result<Vec<_>>>()?;
-    let mut writer = BufWriter::new(File::create(path)?);
+    let mut readers = parts.iter().map(Frames::read).collect::<Result<Vec<_>, _>>()?;
     // Every frame writes each view over the same rectangle and leaves the rest, so one
     // canvas, drawn on the background once, serves every frame.
     let mut canvas = background;
     for _ in 0..count {
         for (index, reader) in readers.iter_mut().enumerate() {
-            let frame = reader.next().expect("every part has at least `count` frames")?;
+            let frame = reader.next().expect("every part has at least `count` frames").map_err(|e| DriveError::Io(format!("cannot read {}: {e}", parts[index].pictures.path.display())))?;
             let (w, h) = sizes[index];
             let left = (index % columns) * (cell_width + DIVIDER) + (cell_width - w) / 2;
             let top = (index / columns) * (cell_height + DIVIDER) + bar + (cell_height - bar - h) / 2;
@@ -301,12 +356,9 @@ fn stitch(parts: &[Frames], labels: Option<&[String]>, path: &Path) -> std::io::
                 canvas[((top + y) * width + left) * 4..][..w * 4].copy_from_slice(&frame[y * w * 4..][..w * 4]);
             }
         }
-        writer.write_all(&canvas)?;
+        pictures.write(&canvas)?;
     }
-    writer.flush()?;
-    // A stitched video carries one sound, its first view's, since mixing several players'
-    // would repeat every sound they share.
-    Ok(Frames { path: path.to_path_buf(), size: Some((width as u32, height as u32)), count, audio: parts[0].audio.clone() })
+    Ok((width as u32, height as u32))
 }
 
 impl Frames {
@@ -318,12 +370,41 @@ impl Frames {
     /// Each frame's RGBA pixels, in order, all `count` of them. A frame that cannot be
     /// read is an error rather than the end, so a damaged scratch file fails the write
     /// instead of writing a shorter video.
-    fn read(&self) -> std::io::Result<impl Iterator<Item = std::io::Result<Vec<u8>>>> {
+    fn read(&self) -> Result<impl Iterator<Item = std::io::Result<Vec<u8>>>, DriveError> {
         let (width, height) = self.size();
-        let mut reader = BufReader::new(File::open(&self.path)?);
+        let mut reader = self.pictures.open().map_err(|e| DriveError::Io(format!("cannot read {}: {e}", self.pictures.path.display())))?;
         Ok((0..self.count).map(move |_| {
             let mut frame = vec![0; (width * height * 4) as usize];
             reader.read_exact(&mut frame).map(|()| frame)
+        }))
+    }
+
+    /// Adds a step's sound, interleaved stereo at 48 kHz, when the recording collects
+    /// sound.
+    #[cfg(feature = "audio")]
+    fn keep_sound(&mut self, step: &[f32]) -> Result<(), DriveError> {
+        let Some(sound) = &mut self.sound else { return Ok(()) };
+        let bytes: Vec<u8> = step.iter().flat_map(|sample| sample.to_le_bytes()).collect();
+        sound.file.write(&bytes)?;
+        sound.samples += step.len() as u64;
+        Ok(())
+    }
+}
+
+impl Sound {
+    /// The samples in chunks of `len`, the last one shorter when they do not divide
+    /// evenly. A chunk that cannot be read is an error rather than the end, as
+    /// [`Frames::read`] treats a frame.
+    #[cfg(feature = "audio")]
+    fn chunks(&self, len: usize) -> std::io::Result<impl Iterator<Item = std::io::Result<Vec<f32>>>> {
+        let mut reader = self.file.open()?;
+        let mut left = self.samples;
+        Ok(std::iter::from_fn(move || {
+            if left == 0 { return None; }
+            let take = left.min(len as u64) as usize;
+            left -= take as u64;
+            let mut bytes = vec![0; take * 4];
+            Some(reader.read_exact(&mut bytes).map(|()| bytes.as_chunks::<4>().0.iter().map(|sample| f32::from_le_bytes(*sample)).collect()))
         }))
     }
 }
@@ -364,14 +445,13 @@ fn write_apng(frames: &Frames, rate: FrameRate, out: &Path) -> Result<(), Box<dy
     Ok(())
 }
 
-/// Writes `audio`, interleaved stereo at 48 kHz, as a 16-bit PCM WAV at `out`, each
-/// sample clipped to full scale.
+/// Writes `sound` as a 16-bit PCM WAV at `out`, each sample clipped to full scale.
 #[cfg(feature = "audio")]
-fn write_wav(audio: &[f32], out: &Path) -> Result<(), Box<dyn std::error::Error>> {
+fn write_wav(sound: &Sound, out: &Path) -> Result<(), Box<dyn std::error::Error>> {
     const CHANNELS: u16 = 2;
     const BITS: u16 = 16;
     let rate = crate::sound::RATE;
-    let data_len = u32::try_from(audio.len() * 2)?;
+    let data_len = u32::try_from(sound.samples * 2)?;
     let mut file = BufWriter::new(File::create(out)?);
     file.write_all(b"RIFF")?;
     file.write_all(&(36 + data_len).to_le_bytes())?;
@@ -385,8 +465,10 @@ fn write_wav(audio: &[f32], out: &Path) -> Result<(), Box<dyn std::error::Error>
     file.write_all(&BITS.to_le_bytes())?;
     file.write_all(b"data")?;
     file.write_all(&data_len.to_le_bytes())?;
-    for sample in audio {
-        file.write_all(&((sample.clamp(-1.0, 1.0) * f32::from(i16::MAX)).round() as i16).to_le_bytes())?;
+    for chunk in sound.chunks(8192)? {
+        for sample in chunk? {
+            file.write_all(&((sample.clamp(-1.0, 1.0) * f32::from(i16::MAX)).round() as i16).to_le_bytes())?;
+        }
     }
     file.flush()?;
     Ok(())
@@ -428,8 +510,8 @@ mod av1 {
         let seconds_per_frame = f64::from(rate.num) / f64::from(rate.den);
         let builder = MuxerBuilder::new(BufWriter::new(File::create(out)?)).video(VideoCodec::Av1, width, height, 1.0 / seconds_per_frame);
         #[cfg(feature = "opus")]
-        let (builder, mut sound) = match &frames.audio {
-            Some(audio) => (builder.audio(AudioCodec::Opus, crate::sound::RATE, 2), opus::packets(audio)?.into_iter().peekable()),
+        let (builder, mut sound) = match &frames.sound {
+            Some(sound) => (builder.audio(AudioCodec::Opus, crate::sound::RATE, 2), opus::packets(sound)?.into_iter().peekable()),
             None => (builder, Vec::new().into_iter().peekable()),
         };
         let mut muxer = builder.build()?;
@@ -473,7 +555,7 @@ mod av1 {
     mod opus {
         use rusty_opus::{Application, OpusEncoder};
 
-        use crate::sound::RATE;
+        use crate::{record::Sound, sound::RATE};
 
         /// Samples per channel in an Opus packet: 20 ms, the length players expect.
         const PACKET: usize = 960;
@@ -481,15 +563,15 @@ mod av1 {
         /// Opus packets, each with its start in seconds.
         type Packets = Vec<(f64, Vec<u8>)>;
 
-        /// `audio`, interleaved stereo at 48 kHz, as Opus packets with their start in
-        /// seconds. The last packet is padded with silence to full length.
-        pub(super) fn packets(audio: &[f32]) -> Result<Packets, Box<dyn std::error::Error>> {
+        /// `sound` as Opus packets with their start in seconds. The last packet is padded
+        /// with silence to full length.
+        pub(in crate::record) fn packets(sound: &Sound) -> Result<Packets, Box<dyn std::error::Error>> {
             let mut encoder = OpusEncoder::new(RATE as i32, 2, Application::Audio)?;
             encoder.bitrate_bps = 128_000;
             let mut packet = [0u8; 4000];
             let mut packets = Vec::new();
-            for (index, chunk) in audio.chunks(PACKET * 2).enumerate() {
-                let mut frame = chunk.to_vec();
+            for (index, chunk) in sound.chunks(PACKET * 2)?.enumerate() {
+                let mut frame = chunk?;
                 frame.resize(PACKET * 2, 0.0);
                 let len = encoder.encode(&frame, PACKET, &mut packet)?;
                 packets.push(((index * PACKET) as f64 / f64::from(RATE), packet[..len].to_vec()));
@@ -528,5 +610,55 @@ mod av1 {
             }
         }
         (y, u, v)
+    }
+}
+
+#[cfg(all(test, feature = "audio"))]
+mod tests {
+    use super::*;
+
+    /// Mixer samples in one step at 60 a second: 800 stereo frames.
+    const STEP: usize = 1600;
+
+    /// Pins #61: a recording's sound streams to its scratch file. Over a minute of steps
+    /// at 60 a second, the sound waiting in memory stays below two steps' worth, the file
+    /// holds every sample, and dropping the recording removes the file.
+    #[test]
+    fn a_long_recording_holds_its_sound_on_disk() {
+        let out = crate::out::default_folder();
+        std::fs::create_dir_all(&out).unwrap();
+        let mut recording = Recording::start("long", &out, &[RecordingFormat::Wav], true).unwrap();
+        let step = vec![0.5; STEP];
+        for _ in 0..3600 {
+            recording.frames.keep_sound(&step).unwrap();
+            let sound = recording.frames.sound.as_ref().expect("a WAV recording collects sound");
+            let held = sound.file.writer.as_ref().expect("an open scratch file").buffer().len();
+            assert!(held < 2 * STEP * 4, "{held} bytes of sound held in memory");
+        }
+        let frames = recording.into_frames().unwrap();
+        let sound = frames.sound.as_ref().unwrap();
+        assert_eq!(std::fs::metadata(&sound.file.path).unwrap().len(), 3600 * STEP as u64 * 4);
+        let path = sound.file.path.clone();
+        drop(frames);
+        assert!(!path.exists(), "the sound's scratch file outlived its recording");
+    }
+
+    /// Pins #61: only a format that writes sound makes a recording collect it.
+    #[test]
+    fn only_a_format_with_sound_collects_it() {
+        let out = crate::out::default_folder();
+        std::fs::create_dir_all(&out).unwrap();
+        let cases = [
+            (vec![RecordingFormat::AnimatedPng], false),
+            (vec![RecordingFormat::AnimatedPng, RecordingFormat::Wav], true),
+            #[cfg(feature = "av1")]
+            (vec![RecordingFormat::Mp4], cfg!(feature = "opus")),
+        ];
+        for (formats, collects) in cases {
+            let recording = Recording::start("which", &out, &formats, true).unwrap();
+            assert_eq!(recording.frames.sound.is_some(), collects, "{formats:?}");
+        }
+        let without_mixer = Recording::start("which", &out, &[RecordingFormat::Wav], false).unwrap();
+        assert!(without_mixer.frames.sound.is_none(), "sound collected without a mixer");
     }
 }

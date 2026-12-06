@@ -379,3 +379,65 @@ fn an_mp4_carries_the_sound_as_opus() -> Result<(), DriveError> {
     assert!((seconds - 38.0 / 60.0).abs() < 0.03, "the Opus track lasts {seconds} s: {streams}");
     Ok(())
 }
+
+/// The scratch files in `out`, hidden files a recording keeps there while it runs, sorted.
+fn scratch_files(out: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(out).unwrap().map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned()).filter(|name| name.starts_with('.')).collect();
+    names.sort();
+    names
+}
+
+/// Pins #61: a recording streams its sound to a scratch file only when one of its formats
+/// writes sound, and leaves no scratch file behind once stopped or dropped.
+#[test]
+fn a_recording_collects_sound_only_for_a_format_that_writes_it() -> Result<(), DriveError> {
+    let cases = [(vec![RecordingFormat::AnimatedPng], vec![".clip.frames"]), (vec![RecordingFormat::AnimatedPng, RecordingFormat::Wav], vec![".clip.frames", ".clip.sound"])];
+    for (formats, scratch) in cases {
+        let mut bw = Driver::builder(meadow::app(headless(DefaultPlugins.build(), default()))).recording_formats(formats.iter().copied()).build()?;
+        bw.step(1)?;
+        bw.start_recording("clip")?;
+        bw.step(2)?;
+        assert_eq!(scratch_files(bw.out()), scratch, "while recording {formats:?}");
+        bw.stop_recording()?;
+        assert_eq!(scratch_files(bw.out()), Vec::<String>::new(), "after stopping {formats:?}");
+        bw.start_recording("dropped")?;
+        bw.step(1)?;
+        let out = bw.out().to_path_buf();
+        drop(bw);
+        assert_eq!(scratch_files(&out), Vec::<String>::new(), "after dropping {formats:?}");
+    }
+    Ok(())
+}
+
+/// The sound of `mp4`'s audio track, decoded by `ffmpeg` to 16-bit mono.
+#[cfg(feature = "opus")]
+fn decoded_sound(mp4: &Path) -> Vec<i16> {
+    let decoded = std::process::Command::new("ffmpeg").args(["-v", "error", "-i"]).arg(mp4).args(["-map", "0:a", "-ac", "1", "-f", "s16le", "-"]).output().expect("ffmpeg, to decode the sound");
+    assert!(decoded.status.success(), "ffmpeg: {}", String::from_utf8_lossy(&decoded.stderr));
+    decoded.stdout.as_chunks::<2>().0.iter().map(|sample| i16::from_le_bytes(*sample)).collect()
+}
+
+/// Pins #61's stitched sound: a lockstep's MP4 carries its first view's sound, read from
+/// that view's scratch file. Only the first view plays a tone, so a silent track would
+/// mean another view's sound, or none.
+#[cfg(feature = "opus")]
+#[test]
+fn a_lockstep_mp4_carries_the_first_view_s_sound() -> Result<(), DriveError> {
+    use bevy::audio::{AudioPlayer, Pitch, PlaybackSettings};
+    let mut game = lockstep_of_two_views(&[RecordingFormat::Mp4], [None, None])?;
+    {
+        let mut first = game.driver(1);
+        let tone = first.world_mut().resource_mut::<Assets<Pitch>>().add(Pitch::new(440.0, std::time::Duration::from_secs(2)));
+        first.world_mut().spawn((AudioPlayer(tone), PlaybackSettings::ONCE));
+    }
+    game.start_recording("match")?;
+    game.step(30)?;
+    let files = game.stop_recording()?;
+    let sound = decoded_sound(&files[0]);
+    let seconds = sound.len() as f64 / 48_000.0;
+    assert!((seconds - 0.5).abs() < 0.03, "the sound lasts {seconds} s, not the video's 0.5 s");
+    let loudest = sound.iter().map(|sample| sample.unsigned_abs()).max().unwrap_or(0);
+    assert!(loudest > 3000, "the first view's tone is missing, the loudest sample is {loudest}");
+    for view in [1, 2] { assert_eq!(scratch_files(game[view].out()), Vec::<String>::new(), "view {view} kept a scratch file"); }
+    Ok(())
+}

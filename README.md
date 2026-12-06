@@ -328,14 +328,12 @@ let files = bw.stop_recording()?;   // walk.png, and walk.mp4 with the `av1` fea
 Between the start and the stop, every step keeps a shot of the frame it rendered. A
 recording therefore has one frame per step and plays at the rate the frame time gives, 60
 frames a second by default. Each frame is kept as it drew, so a recording that starts
-with the run shows a first frame without Bevy's shaders. Frames stream to a scratch file, so long recordings do not grow memory by their frames. A driver that drops
-mid-recording still writes the recording.
+with the run shows a first frame without Bevy's shaders. Frames and sound stream to
+scratch files in the driver's folder, so long recordings do not grow memory. A driver
+that drops mid-recording still writes the recording.
 
 Recordings have these limits:
 
-- The run's sound stays in memory while it records, about 23 MB per minute of game time,
-  also when no format writes sound. A stitched lockstep recording holds its first view's
-  sound twice while it writes.
 - A recording needs a renderer and keeps every frame, also when it writes only the WAV.
 - A frame time that is not one over a whole number of seconds, such as 1/7.5 s, plays at
   a rate rounded to the millisecond, so a long recording's picture drifts from its sound,

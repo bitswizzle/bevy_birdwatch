@@ -5,6 +5,14 @@ Every release of `bevy_birdwatch`, `birdwatch`, `birdwatch-diff`, and
 release that breaks a public item, the script format, the report's fields, the protocol,
 or an exit code raises the minor version.
 
+## 0.1.x - unreleased
+
+### Fixed
+
+- A recording streams its sound to a scratch file, as it does its frames, so a long
+  recording no longer holds about 23 MB of sound per minute in memory. It collects sound
+  only when one of its formats writes sound (#61).
+
 ## 0.1.0 - unreleased
 
 The first release on crates.io. Before it, games depended on the repository through Git,
