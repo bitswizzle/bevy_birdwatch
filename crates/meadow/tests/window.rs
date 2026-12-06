@@ -311,3 +311,43 @@ fn input_keeps_the_image_s_scale_factor_after_a_game_override() -> Result<(), Dr
     assert_eq!(bw.world().resource::<Touches>().get_pressed(0).map(|touch| touch.position()), Some(Vec2::new(100.0, 75.0)), "Touches");
     Ok(())
 }
+
+/// Pins a window past the GPU's largest texture side, 16384 pixels on lavapipe: the build
+/// fails with `BadWindow`, naming the physical size, where making the offscreen image
+/// overflowed Bevy's pixel count and panicked. The physical size counts, so 10000 logical
+/// pixels at factor 2 fail too.
+#[test]
+fn a_window_past_the_gpu_s_limit_fails_the_build() {
+    let Err(error) = meadow().window(65536, 65536).build() else { panic!("a window of 65536x65536 built") };
+    assert!(matches!(&error, DriveError::BadWindow(why) if why.contains("65536x65536")), "{error}");
+    let Err(error) = meadow().window(10000, 100).scale_factor(2.0).build() else { panic!("a window of 20000x200 physical pixels built") };
+    assert!(matches!(&error, DriveError::BadWindow(why) if why.contains("20000x200")), "{error}");
+}
+
+/// Pins a served game given a window past the GPU's limit in `BIRDWATCH_WINDOW`: it exits
+/// with code 2 and says why, rather than panicking with code 101.
+#[test]
+fn a_served_game_refuses_a_window_past_the_gpu_s_limit() {
+    let sessions = sessions("huge-window");
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_meadow"))
+        .env(birdwatch_protocol::SESSION_DIR_VAR, sessions.join("default"))
+        .env(birdwatch_protocol::WINDOW_VAR, "65536x65536")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "{stderr}");
+    assert!(stderr.contains("65536x65536"), "{stderr}");
+}
+
+/// Pins `start --window` past 16384 pixels on a side: the command line refuses it before
+/// starting a game, counting the physical size.
+#[test]
+fn start_refuses_a_window_past_16384_pixels() {
+    let sessions = sessions("too-big-window");
+    for window in ["16385x600", "10000x600@2"] {
+        let (code, out) = birdwatch(&sessions, &["start", "--window", window, "--", env!("CARGO_BIN_EXE_meadow")]);
+        assert_ne!(code, OK, "{window}: {out}");
+        assert!(out.contains("16384"), "{window}: {out}");
+        assert!(!sessions.join("default").join("app.log").exists(), "a game started for {window}");
+    }
+}

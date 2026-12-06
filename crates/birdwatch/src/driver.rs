@@ -169,8 +169,9 @@ impl DriverBuilder {
     /// its window or changes its scale factor later, even in `Startup`, keeps the
     /// offscreen image it had, at its size and scale factor.
     ///
-    /// [`DriverBuilder::build`] fails with [`DriveError::BadWindow`] for a side of 0, and
-    /// with [`DriveError::NoWindow`] on an app without a primary window.
+    /// [`DriverBuilder::build`] fails with [`DriveError::BadWindow`] for a side of 0 or a
+    /// physical side past the GPU's largest texture, and with [`DriveError::NoWindow`] on
+    /// an app without a primary window.
     pub fn window(mut self, width: u32, height: u32) -> Self {
         self.window = Some(UVec2::new(width, height));
         self
@@ -198,8 +199,10 @@ impl DriverBuilder {
     }
 
     /// Readies the app to step and returns its driver. Fails when the output folder
-    /// cannot be created, when no recording format was chosen, and when the window size or
-    /// scale factor set cannot apply.
+    /// cannot be created, when no recording format was chosen, when the window size or
+    /// scale factor set cannot apply, and with [`DriveError::BadWindow`] when the primary
+    /// window's physical size, set here or by the game, is past the GPU's largest texture
+    /// side, or past 16384 pixels on an app without Bevy's renderer.
     ///
     /// It raises the game's [`Time<Virtual>`] `max_delta` to the frame time when that is
     /// lower, so a frame time above Bevy's 250 ms default still advances game time by the
@@ -227,6 +230,7 @@ impl DriverBuilder {
         });
         lock(&report).running = None;
         app.finish();
+        if let Some(crate::headless::UnfitWindow(why)) = app.world_mut().remove_resource() { return Err(DriveError::BadWindow(why)); }
         app.cleanup();
         use_frame_time(&mut app, self.frame_time);
         // Bevy's first update only notes the time it ran and advances nothing, so the

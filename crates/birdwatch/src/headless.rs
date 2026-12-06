@@ -92,6 +92,16 @@ impl OffscreenTarget {
     }
 }
 
+/// The largest side an offscreen image takes on an app without Bevy's renderer: wgpu's
+/// `max_texture_dimension_2d` on most desktop GPUs. Bevy's pixel count of a 65536 by 65536
+/// image overflows and panics.
+const MAX_SIDE_WITHOUT_GPU: u32 = 16384;
+
+/// Why the primary window could get no offscreen image, left by [`OffscreenPlugin`] for
+/// [`crate::DriverBuilder::build`] to fail with.
+#[derive(Resource)]
+pub(crate) struct UnfitWindow(pub(crate) String);
+
 /// Renders the primary window's cameras into an [`OffscreenTarget`]; [`headless`] adds it.
 pub(crate) struct OffscreenPlugin;
 
@@ -123,11 +133,22 @@ impl Plugin for OffscreenPlugin {
     /// step's cameras draw into it. `WindowPlugin` spawns the primary window while it
     /// builds, and [`crate::DriverBuilder::build`] sets the size and scale factor it was
     /// given before it finishes the app, so the window's size is known here.
+    ///
+    /// A window past the GPU's largest texture side gets no image. It leaves an
+    /// [`UnfitWindow`] instead, which the build turns into [`crate::DriveError::BadWindow`],
+    /// since `finish` cannot fail.
     fn finish(&self, app: &mut App) {
         let world = app.world_mut();
         let Some(window) = world.query_filtered::<&Window, With<PrimaryWindow>>().iter(world).next() else { return };
         let (width, height) = (window.physical_width().max(1), window.physical_height().max(1));
         let scale_factor = window.scale_factor();
+        // `RenderPlugin::finish` puts the device in the main world before this runs, since
+        // `headless` adds this plugin after the game's.
+        let limit = world.get_resource::<bevy::render::renderer::RenderDevice>().map_or(MAX_SIDE_WITHOUT_GPU, |device| device.limits().max_texture_dimension_2d);
+        if width > limit || height > limit {
+            world.insert_resource(UnfitWindow(format!("the window's physical size, {width}x{height}, is past the GPU's largest texture side of {limit} pixels; give a smaller window or scale factor")));
+            return;
+        }
         let mut image = Image::new_target_texture(width, height, TextureFormat::Rgba8UnormSrgb, None);
         // A screenshot copies out of the texture, which Bevy's render-target defaults leave out.
         image.texture_descriptor.usage |= TextureUsages::COPY_SRC;

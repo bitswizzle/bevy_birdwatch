@@ -637,7 +637,8 @@ birdwatch stop                            # returns once the game wrote its repo
 `start --window WIDTHxHEIGHT` emulates a window of that size in logical pixels, and
 `@SCALE` after it a screen with that scale factor, as `DriverBuilder::window` and
 `DriverBuilder::scale_factor` do. `start` passes it to the game in `BIRDWATCH_WINDOW`,
-which `serve` reads. Without it, the game's own window holds.
+which `serve` reads. Without it, the game's own window holds. `start` refuses a window past
+16384 physical pixels on a side, and the game refuses one past its GPU's largest texture.
 
 ### Act on the game
 

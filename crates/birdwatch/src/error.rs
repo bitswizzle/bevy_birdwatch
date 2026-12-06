@@ -92,9 +92,10 @@ pub enum DriveError {
     /// A driver was built with no recording format to write.
     NoRecordingFormat,
     /// A driver was built with a window of 0 pixels on a side, from
-    /// [`DriverBuilder::window`](crate::DriverBuilder::window), or with a scale factor that
+    /// [`DriverBuilder::window`](crate::DriverBuilder::window), with a scale factor that
     /// is not a finite number above 0, from
-    /// [`DriverBuilder::scale_factor`](crate::DriverBuilder::scale_factor). It says which.
+    /// [`DriverBuilder::scale_factor`](crate::DriverBuilder::scale_factor), or with a
+    /// window whose physical size is past the GPU's largest texture side. It says which.
     BadWindow(String),
     /// A recording was started while another was running.
     AlreadyRecording,

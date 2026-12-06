@@ -56,8 +56,9 @@ enum Commands {
         timeout: u64,
         /// The window to emulate, WIDTHxHEIGHT in logical pixels with an optional @SCALE
         /// for the screen's scale factor, such as 1920x1080 or 640x360@2. Shots are the
-        /// size times the scale factor. Without it, the game's own window holds.
-        #[arg(long)]
+        /// size times the scale factor, up to 16384 pixels on a side. Without it, the
+        /// game's own window holds.
+        #[arg(long, value_parser = parse_window)]
         window: Option<WindowSize>,
         /// The command that runs the game, after `--`.
         #[arg(last = true, required = true)]
@@ -257,7 +258,7 @@ enum Commands {
         #[arg(long, default_value_t = 900)]
         timeout: u64,
         /// The window to emulate for a started game, as `start --window` takes it.
-        #[arg(long, requires = "command")]
+        #[arg(long, requires = "command", value_parser = parse_window)]
         window: Option<WindowSize>,
         /// The command that runs the game, after `--`.
         #[arg(last = true)]
@@ -541,6 +542,23 @@ fn words(line: &str) -> Result<Vec<String>, String> {
     }
     if in_word { words.push(word); }
     Ok(words)
+}
+
+/// The largest physical side `--window` takes. Most desktop GPUs take no larger
+/// texture, and the game checks its own GPU's limit as it starts. Refusing here saves
+/// starting, and compiling, a game that would refuse the window.
+const MAX_WINDOW_SIDE: f32 = 16384.0;
+
+/// The window `text` names, as [`WindowSize`] reads it, with neither physical side, the
+/// logical one times the scale factor, past [`MAX_WINDOW_SIDE`].
+fn parse_window(text: &str) -> Result<WindowSize, String> {
+    let window: WindowSize = text.parse()?;
+    let scale = window.scale_factor.unwrap_or(1.0);
+    let (width, height) = ((window.width as f32 * scale).round(), (window.height as f32 * scale).round());
+    if width > MAX_WINDOW_SIDE || height > MAX_WINDOW_SIDE {
+        return Err(format!("the window {text:?} is {width}x{height} physical pixels, past {MAX_WINDOW_SIDE} on a side; give a smaller size or scale factor"));
+    }
+    Ok(window)
 }
 
 /// The target `text` names: a position `X,Y` in pixels of a shot, or a selector.

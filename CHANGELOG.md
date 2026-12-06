@@ -51,6 +51,10 @@ or an exit code raises the minor version.
   `scale_factor_override` after the build no longer sees its cursor and fingers off what
   it draws. The README and docs state that the window's size and scale factor are fixed
   when the driver is built (#98).
+- A window whose physical size is past the GPU's largest texture side fails the build
+  with `DriveError::BadWindow`, and a served game exits with code 2, where making the
+  offscreen image panicked for a window such as 65536x65536. `--window` refuses a side past
+  16384 physical pixels before starting the game (#97).
 - A recording streams its sound to a scratch file, as it does its frames, so a long
   recording no longer holds about 23 MB of sound per minute in memory. It collects sound
   only when one of its formats writes sound (#61).
