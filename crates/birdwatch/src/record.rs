@@ -553,9 +553,14 @@ impl Sound {
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct FrameRate {
     /// The frame time exactly, as a reduced fraction of its nanoseconds over a second, for
-    /// the MP4. The sound counts samples of the same game time, so the two stay in step
-    /// over any length (#63).
+    /// the MP4's timestamps. The sound counts samples of the same game time, so the two
+    /// stay in step over any length (#63).
     exact: (u64, u64),
+    /// The fraction closest to the frame time with both terms from 1 to `u32::MAX`, which
+    /// rav1e takes as its time base and refuses past those bounds: 5.000000001 s reduces
+    /// to 5,000,000,001 / 1,000,000,000. It steers only rav1e's rate control, since the
+    /// MP4's timestamps come from `exact`.
+    rav1e: (u64, u64),
     /// The fraction closest to the frame time that an animated PNG's delay holds, two
     /// 16-bit numbers. Frame times over 65,535 s play for that long.
     apng: (u16, u16),
@@ -576,7 +581,9 @@ impl FrameRate {
     fn of(frame_time: Duration) -> Self {
         let nanos = u64::try_from(step_playback(frame_time).as_nanos()).unwrap_or(u64::MAX);
         let common = gcd(nanos, 1_000_000_000);
-        Self { exact: (nanos / common, 1_000_000_000 / common), apng: closest_u16_fraction(u128::from(nanos), 1_000_000_000) }
+        let closest = |max: u32| closest_fraction(u128::from(nanos), 1_000_000_000, u128::from(max));
+        let (rav1e, apng) = (closest(u32::MAX), closest(u32::from(u16::MAX)));
+        Self { exact: (nanos / common, 1_000_000_000 / common), rav1e: (rav1e.0 as u64, rav1e.1 as u64), apng: (apng.0 as u16, apng.1 as u16) }
     }
 }
 
@@ -585,35 +592,35 @@ fn gcd(mut a: u64, mut b: u64) -> u64 {
     a
 }
 
-/// The fraction `n / d` closest to `p / q`, with `n` and `d` from 1 to 65,535 each: the
+/// The fraction `n / d` closest to `p / q`, with `n` and `d` from 1 to `max` each: the
 /// last continued-fraction convergent of `p / q` within those bounds, or the
 /// semiconvergent after it when that one is closer, as the theory of best rational
 /// approximations gives. A `Duration` holds whole nanoseconds, so 1/60 s arrives as
-/// 16,666,667 ns, and this still finds 1/60.
-fn closest_u16_fraction(p: u128, q: u128) -> (u16, u16) {
-    const MAX: u128 = u16::MAX as u128;
-    if p >= MAX * q { return (u16::MAX, 1); }
-    if p * MAX <= q { return (1, u16::MAX); }
+/// 16,666,667 ns, and this still finds 1/60 for a `max` of 65,535. `q · max³` must fit a
+/// `u128`, as it does for a second's nanoseconds and terms of 32 bits, so the products
+/// that compare candidates cannot overflow.
+fn closest_fraction(p: u128, q: u128, max: u128) -> (u128, u128) {
+    if p >= max * q { return (max, 1); }
+    if p * max <= q { return (1, max); }
     // `(h1, k1)` is the latest convergent and `(h0, k0)` the one before.
     let (mut h0, mut k0, mut h1, mut k1) = (0u128, 1u128, 1u128, 0u128);
     let (mut num, mut den) = (p, q);
     loop {
         let a = num / den;
         let (h2, k2) = (a * h1 + h0, a * k1 + k0);
-        if h2 > MAX || k2 > MAX {
+        if h2 > max || k2 > max {
             // The first two convergents always fit, so `k1` is at least 1 here, and `h1`
             // is 0 only for the first, `0 / 1`, which bounds nothing.
-            let t = (MAX - h0).checked_div(h1).unwrap_or(MAX).min((MAX - k0) / k1);
+            let t = (max - h0).checked_div(h1).unwrap_or(max).min((max - k0) / k1);
             let semi = (t * h1 + h0, t * k1 + k0);
             // `|n / d - p / q|` compared as `|n q - p d| / d` across both candidates.
             let off = |(n, d): (u128, u128)| (n * q).abs_diff(p * d);
             let semi_closer = t > 0 && off(semi) * k1 < off((h1, k1)) * semi.1;
-            let (n, d) = if semi_closer { semi } else { (h1, k1) };
-            return (n as u16, d as u16);
+            return if semi_closer { semi } else { (h1, k1) };
         }
         (h0, k0, h1, k1) = (h1, k1, h2, k2);
         let rest = num - a * den;
-        if rest == 0 { return (h1 as u16, k1 as u16); }
+        if rest == 0 { return (h1, k1); }
         (num, den) = (den, rest);
     }
 }
@@ -682,7 +689,7 @@ mod av1 {
         let encoder = EncoderConfig {
             width: w,
             height: h,
-            time_base: Rational::new(rate.exact.0, rate.exact.1),
+            time_base: Rational::new(rate.rav1e.0, rate.rav1e.1),
             bit_depth: 8,
             chroma_sampling: ChromaSampling::Cs420,
             pixel_range: PixelRange::Limited,
@@ -814,7 +821,10 @@ mod tests {
     /// Pins #63: the MP4 takes the frame time exactly, and the animated PNG the closest
     /// fraction of two 16-bit numbers, which is exact for the frame times that were exact
     /// before, 2/15 s for 1/7.5 s, and capped at 65,535 s. A frame time of zero plays at
-    /// 1 ms a frame, as before.
+    /// 1 ms a frame, as before. rav1e takes the exact fraction when its terms fit 32 bits,
+    /// and the closest that does otherwise: 5.000000001 s is 5 + 1/1,000,000,000, whose
+    /// best approximations within the bound are the semiconvergents (5t + 1) / t, closest
+    /// at the largest t, 858,993,458.
     #[test]
     fn a_frame_time_becomes_exact_and_closest_fractions() {
         let cases = [
@@ -830,8 +840,10 @@ mod tests {
             (Duration::ZERO, (1, 1000), (1, 1000)),
         ];
         for (frame_time, exact, apng) in cases {
-            assert_eq!(FrameRate::of(frame_time), FrameRate { exact, apng }, "{frame_time:?}");
+            assert_eq!(FrameRate::of(frame_time), FrameRate { exact, rav1e: exact, apng }, "{frame_time:?}");
         }
+        let rate = FrameRate::of(Duration::from_nanos(5_000_000_001));
+        assert_eq!((rate.exact, rate.rav1e, rate.apng), ((5_000_000_001, 1_000_000_000), (4_294_967_291, 858_993_458), (5, 1)));
     }
 
     /// The closest 16-bit fraction is the closest of every fraction with a denominator
@@ -840,9 +852,9 @@ mod tests {
     #[test]
     fn the_closest_fraction_beats_every_other() {
         for (p, q) in [(133_333_333u128, 1_000_000_000u128), (314_159_265, 100_000_000), (16_666_667, 1_000_000_000), (1_234_567, 1_000_000), (999_999_999, 1_000_000_000)] {
-            let (n, d) = closest_u16_fraction(p, q);
+            let (n, d) = closest_fraction(p, q, u128::from(u16::MAX));
             let off = |n: u128, d: u128| (n * q).abs_diff(p * d) as f64 / (d * q) as f64;
-            let found = off(u128::from(n), u128::from(d));
+            let found = off(n, d);
             for d in 1..=u128::from(u16::MAX) {
                 // The closest numerator for this denominator rounds `p d / q`.
                 let n = ((p * d + q / 2) / q).clamp(1, u128::from(u16::MAX));

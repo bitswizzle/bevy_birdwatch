@@ -374,7 +374,9 @@ Recordings have these limits:
   `DriveError::NoSound`.
 - The animated PNG shows each frame for the closest fraction of two 16-bit numbers, such
   as 2/15 s for a frame time of 1/7.5 s, and at most 65,535 s, so a longer frame time
-  plays faster there. The MP4 keeps the frame time exactly.
+  plays faster there. The MP4 keeps game time exactly over the recording, but `muxide`
+  counts time in ticks of a 90 kHz clock, so its frame durations can alternate by one
+  tick, 11 µs: steps of 11.114 ms play as 11.111 and 11.122 ms.
 - A recording started at a frame time of zero plays each step for 1 ms, its sound too.
 - `save_burst` holds every shot in memory until it tiles them, about 3.7 MB per 720p
   shot.

@@ -686,3 +686,28 @@ fn a_format_that_fails_leaves_the_others_written() -> Result<(), DriveError> {
     assert!(!files.iter().any(|f| f.ends_with("clip.png")), "{files:?}");
     Ok(())
 }
+
+/// The duration of `mp4`'s track of `codec`, in seconds, as ffprobe reads it.
+#[cfg(any(feature = "av1", feature = "opus"))]
+fn track_seconds(mp4: &Path, codec: &str) -> f64 {
+    let streams = ffprobe(mp4, &["-show_entries", "stream=codec_name,duration", "-of", "csv=p=0"]);
+    streams.lines().find_map(|line| line.strip_prefix(codec)?.strip_prefix(',')?.parse().ok()).unwrap_or_else(|| panic!("no {codec} track: {streams}"))
+}
+
+/// Pins a review finding on #63: a frame time whose exact fraction of a second has terms
+/// past rav1e's 32-bit limit still records. At 5.000000001 s rav1e refused the time base.
+#[cfg(any(feature = "av1", feature = "opus"))]
+#[test]
+fn an_mp4_records_at_a_frame_time_rav1e_cannot_hold_exactly() -> Result<(), DriveError> {
+    let app = meadow::app(headless(DefaultPlugins.build(), default()));
+    let mut bw = Driver::builder(app).frame_time(std::time::Duration::from_nanos(5_000_000_001)).recording_formats([RecordingFormat::Mp4]).build()?;
+    bw.step(1)?;
+    bw.start_recording("long")?;
+    bw.step(2)?;
+    let files = bw.stop_recording()?;
+    let probed = probe(&files[0]);
+    assert!(probed.contains("codec_name=av1") && probed.contains("nb_read_frames=2"), "ffprobe: {probed}");
+    let video = track_seconds(&files[0], "av1");
+    assert!((video - 10.0).abs() <= 0.001, "the video lasts {video} s");
+    Ok(())
+}

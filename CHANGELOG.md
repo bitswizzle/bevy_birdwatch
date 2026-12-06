@@ -64,6 +64,9 @@ or an exit code raises the minor version.
 - A recording format that cannot be written no longer stops the others. `stop_recording`
   writes every format it can, lists them in the report, and returns the first failure.
   A folder in the MP4's place lost the WAV after it, and its sound with it.
+- An MP4 records at any frame time. rav1e refuses a time base with a term past 32 bits,
+  so at 5.000000001 s a recording that wrote before #63 failed. rav1e now takes the
+  closest fraction it holds, and the MP4's timestamps stay exact.
 
 ## 0.1.0 - 2026-12-05
 
