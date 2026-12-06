@@ -60,9 +60,10 @@ enum Commands {
     },
     /// End the game, and wait until it has written its report into the session folder.
     Stop {
-        /// How many seconds to wait for the game to finish, which includes writing a
-        /// recording that is still running. A game that takes longer keeps running and
-        /// finishes on its own.
+        /// How many seconds to wait, once the game answered, for it to write its report
+        /// and exit. The game writes a recording that is still running before it
+        /// answers, and that takes as long as it takes. A game that runs past the
+        /// timeout keeps running and finishes on its own.
         #[arg(long, default_value_t = 600)]
         timeout: u64,
     },
@@ -855,7 +856,7 @@ fn wait_until_gone(dir: &Path, session: &Session, timeout: Duration, asked: std:
     let (mut probed, mut probe_every) = (Instant::now(), Duration::from_secs(2));
     while announced() {
         if started.elapsed() > timeout {
-            return Err(format!("the game answered stop but was still finishing after {}s, as while it writes a recording; it finishes on its own and removes {} when its report is written", timeout.as_secs(), file.display()));
+            return Err(format!("the game answered stop but was still finishing after {}s; it finishes on its own and removes {} when its report is written", timeout.as_secs(), file.display()));
         }
         // A stopping game keeps its listener until it has removed the file, so only a
         // refused connection means it died. The game accepts none of these connections,
