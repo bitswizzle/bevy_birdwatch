@@ -663,6 +663,26 @@ fn the_report_sums_up_step_times_and_stalls() -> Result<(), DriveError> {
     Ok(())
 }
 
+/// Pins a review finding on #73: a stall is three of the frame time its own step used, also
+/// after `set_frame_time` changed it. Steps of 13 ms are no stall at 1 s a frame and are
+/// at 1 ms. The threshold came from the frame time at build, so 1 ms steps stalled only
+/// from 3 s on.
+#[test]
+fn a_stall_counts_the_frame_time_of_its_step() -> Result<(), DriveError> {
+    let mut app = App::new();
+    app.add_plugins(MinimalPlugins).add_systems(Update, || std::thread::sleep(Duration::from_millis(13)));
+    let mut bw = Driver::builder(app).frame_time(Duration::from_secs(1)).build()?;
+    let out = bw.out().to_path_buf();
+    bw.step(2)?;
+    bw.set_frame_time(Duration::from_millis(1));
+    bw.step(2)?;
+    drop(bw);
+    let report = common::report(&out);
+    let frames: Vec<u64> = report["stalls"].as_array().unwrap().iter().map(|stall| stall["frame"].as_u64().unwrap()).collect();
+    assert_eq!(frames, [3, 4], "stalls: {}", report["stalls"]);
+    Ok(())
+}
+
 /// Pins #51: a panic inside a call, here in a `step_until` condition, fails that call in
 /// the report with the error `panicked` and reaches the test with its own payload. A test
 /// that catches it can go on, and the report records the calls after it. The condition

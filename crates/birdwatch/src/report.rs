@@ -14,7 +14,8 @@ pub(crate) struct Report {
     /// Every change of a probe's value, in order, starting with each probe's value when
     /// the driver was built.
     pub(crate) probes: Vec<ProbeChange>,
-    /// Every step that took [`Report::stall_ms`] or longer, in step order.
+    /// Every step that took three of its frame times or longer, in step order: 50 ms at
+    /// 60 frames a second, when a player would see the game hitch.
     pub(crate) stalls: Vec<Stall>,
     /// The wall time of every step in milliseconds, in step order.
     pub(crate) step_ms: Vec<f32>,
@@ -26,10 +27,6 @@ pub(crate) struct Report {
     /// The call running now, for the watchdog to name.
     #[serde(skip)]
     pub(crate) running: Option<Call>,
-    /// How long a step takes to be a stall: three frame times, 50 ms at 60 frames a
-    /// second, when a player would see the game hitch.
-    #[serde(skip)]
-    stall_ms: f32,
 }
 
 #[derive(Serialize, Default, Debug)]
@@ -118,16 +115,16 @@ impl Call {
 }
 
 impl Report {
-    /// An empty report for a driver whose steps advance `frame_time`.
-    pub(crate) fn new(frame_time: Duration) -> Self {
-        Self { stall_ms: 3.0 * frame_time.as_secs_f32() * 1000.0, ..Self::default() }
-    }
-
-    /// Records that the step to `frame` took `ms` of wall time, as a stall if it was long.
-    pub(crate) fn record_step(&mut self, frame: u64, ms: f32) {
+    /// Records that the step to `frame` took `ms` of wall time and advanced `frame_time`,
+    /// as a stall if it took three of those frame times or longer.
+    ///
+    /// Each step brings its own frame time, since [`crate::Driver::set_frame_time`] can
+    /// change it mid-run. A threshold taken once from the frame time at build missed
+    /// every stall of a game slowed from 1 s to 1 ms a frame.
+    pub(crate) fn record_step(&mut self, frame: u64, ms: f32, frame_time: Duration) {
         self.step_ms.push(ms);
         self.summary.frames = frame;
-        if ms >= self.stall_ms { self.stalls.push(Stall { frame, ms }); }
+        if ms >= 3.0 * frame_time.as_secs_f32() * 1000.0 { self.stalls.push(Stall { frame, ms }); }
     }
 
     /// Records the running call as finished, failed with `error` when it has one.

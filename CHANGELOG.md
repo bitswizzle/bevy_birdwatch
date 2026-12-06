@@ -58,6 +58,9 @@ or an exit code raises the minor version.
   play. Its WAV and Opus track held no sound.
 - A stitched lockstep recording's sound ends with its frames. When the first view kept a
   step more than another, the sound held that step too.
+- The report's `stalls` measure each step against three of the frame time that step
+  advanced. After `set_frame_time`, the threshold still came from the frame time at
+  build, so a game slowed from 1 s to 1 ms a frame reported no stall under 3 s.
 
 ## 0.1.0 - 2026-12-05
 
