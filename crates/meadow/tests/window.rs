@@ -242,3 +242,48 @@ fn taps_land_at_scale_factors_1_and_2() -> Result<(), DriveError> {
     }
     Ok(())
 }
+
+/// Steps Meadow once, which spawns its camera, and gives the camera a viewport from shot
+/// pixel `origin` of `size` shot pixels.
+fn with_viewport(bw: &mut Driver, origin: UVec2, size: UVec2) -> Result<(), DriveError> {
+    use bevy::camera::Viewport;
+    bw.step(1)?;
+    let world = bw.world_mut();
+    let mut camera = world.query::<&mut Camera>().single_mut(world).unwrap();
+    camera.viewport = Some(Viewport { physical_position: origin, physical_size: size, ..default() });
+    Ok(())
+}
+
+/// Pins positions under a camera viewport at factor 2: Bevy lays UI out from the UI
+/// camera's viewport origin and picks UI there (bevy_ui 0.20, `picking_backend.rs`), so a
+/// tap and a click on PLAY by its test id press it with the viewport at shot pixel
+/// (200, 150).
+#[test]
+fn ui_selectors_land_under_a_viewport() -> Result<(), DriveError> {
+    let menu = || -> Result<Driver, DriveError> {
+        let mut bw = meadow().window(640, 360).scale_factor(2.0).build()?;
+        with_viewport(&mut bw, UVec2::new(200, 150), UVec2::new(1000, 560))?;
+        bw.step(2)?;
+        Ok(bw)
+    };
+    let mut bw = menu()?;
+    bw.tap(Select::id("play"))?.step(1)?;
+    assert_eq!(*bw.world().resource::<State<Screen>>().get(), Screen::Playing, "a tap on id:play under the viewport");
+    let mut bw = menu()?;
+    bw.click(Select::id("play"))?.step(1)?;
+    assert_eq!(*bw.world().resource::<State<Screen>>().get(), Screen::Playing, "a click on id:play under the viewport");
+    Ok(())
+}
+
+/// Pins world positions under a camera viewport at factor 2: a click on Robin by name
+/// spots it with the viewport at shot pixel (200, 150).
+#[test]
+fn world_selectors_land_under_a_viewport() -> Result<(), DriveError> {
+    let mut bw = meadow().window(800, 600).scale_factor(2.0).build()?;
+    with_viewport(&mut bw, UVec2::new(200, 150), UVec2::new(1400, 1050))?;
+    bw.world_mut().resource_mut::<NextState<Screen>>().set(Screen::Playing);
+    bw.step(2)?;
+    bw.click(Select::name("Robin"))?;
+    assert_eq!(bw.world().resource::<Score>().birds, 1);
+    Ok(())
+}

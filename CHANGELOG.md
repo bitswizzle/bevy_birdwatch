@@ -43,6 +43,9 @@ or an exit code raises the minor version.
   `down` on it fails with the new `DriveError::FingerLifting`. `tap` and `swipe` skip such
   an id. A finger lifted after the game turned touch off in picking's settings no longer
   leaves its pointer behind (#99).
+- A UI node's selector position and its `birdwatch ui` rect include the UI camera's
+  viewport origin, so a click or tap on a selector lands on its node under a camera
+  viewport that does not start at the image's top left (#98).
 - A recording streams its sound to a scratch file, as it does its frames, so a long
   recording no longer holds about 23 MB of sound per minute in memory. It collects sound
   only when one of its formats writes sound (#61).
