@@ -1,6 +1,13 @@
 //! Shots of the sunlit scene, whose sun casts shadows.
 
-use bevy::prelude::*;
+use bevy::{
+    camera::{ImageRenderTarget, RenderTarget, ShadowLodOrigin},
+    ecs::system::RunSystemOnce,
+    light::get_shadow_lod_origin,
+    prelude::*,
+    render::render_resource::TextureFormat,
+    window::WindowRef,
+};
 use bevy_birdwatch::{headless, DriveError, Driver};
 use sunlit::{IN_SHADOW, IN_SUN};
 
@@ -55,5 +62,92 @@ fn shots_survive_point_and_spot_light_shadows() -> Result<(), DriveError> {
     bw.shot()?;
     bw.step(1)?;
     bw.shot()?;
+    Ok(())
+}
+
+/// Point and spot lights, whose shadows take the LOD origin.
+type Lights = Or<(With<PointLight>, With<SpotLight>)>;
+
+/// The entity Bevy takes point and spot light shadows' level-of-detail origin from in the
+/// world `bw` drives, by bevy_light's own choice.
+fn shadow_lod_origin(bw: &mut Driver) -> Option<Entity> {
+    bw.world_mut()
+        .run_system_once(
+            |mut cameras: Query<(Entity, &RenderTarget), With<Camera>>,
+             mut origins: Query<Entity, With<ShadowLodOrigin>>,
+             mut lights: Query<Entity, Lights>| {
+                get_shadow_lod_origin(cameras.transmute_lens_filtered(), origins.transmute_lens_filtered(), lights.transmute_lens_filtered())
+            },
+        )
+        .unwrap()
+}
+
+/// The cameras of [`with_texture_cameras`], in entity order.
+struct Cameras {
+    /// Renders to a texture.
+    lower: Entity,
+    /// Renders to the primary window.
+    window: Entity,
+    /// Renders to a texture of its own.
+    higher: Entity,
+}
+
+/// A driven run of the sunlit scene with two more cameras, stepped once. Bevy does not
+/// hand out entities in spawn order, so the cameras take their targets by entity once all
+/// three exist: the middle one renders to the primary window, and the others to textures.
+fn with_texture_cameras() -> Result<(Driver, Cameras), DriveError> {
+    let mut app = sunlit::app(headless(DefaultPlugins.build(), default()), false);
+    // Orders of their own keep the three cameras apart while all draw offscreen, which
+    // Bevy otherwise warns about.
+    app.world_mut().spawn((Camera3d::default(), Camera { order: 1, ..default() }));
+    app.world_mut().spawn((Camera3d::default(), Camera { order: 2, ..default() }));
+    let mut bw = Driver::new(app)?;
+    bw.step(1)?;
+    let mut entities: Vec<Entity> = bw.world_mut().query_filtered::<Entity, With<Camera>>().iter(bw.world()).collect();
+    entities.sort();
+    let [lower, window, higher] = entities[..] else { panic!("the scene has {} cameras, not three", entities.len()) };
+    for camera in [lower, higher] {
+        let image = bw.world_mut().resource_mut::<Assets<Image>>().add(Image::new_target_texture(64, 64, TextureFormat::Rgba8UnormSrgb, None));
+        bw.world_mut().entity_mut(camera).insert(RenderTarget::Image(ImageRenderTarget { handle: image, scale_factor: 1.0 }));
+    }
+    bw.world_mut().entity_mut(window).insert(RenderTarget::Window(WindowRef::Primary));
+    bw.step(1)?;
+    Ok((bw, Cameras { lower, window, higher }))
+}
+
+/// Pins #77: in a window, Bevy takes the shadow LOD origin from the lowest camera on a
+/// window, so the window camera beats a lower camera that renders to a texture
+/// (bevy_light 0.20, `get_shadow_lod_origin`). A driven run, whose window camera draws
+/// offscreen, chooses the same camera, and moves to a lower camera the game puts on the
+/// window, as Bevy would.
+#[test]
+fn driven_runs_take_shadow_lod_origin_from_the_window_camera() -> Result<(), DriveError> {
+    let (mut bw, cameras) = with_texture_cameras()?;
+    assert_eq!(shadow_lod_origin(&mut bw), Some(cameras.window));
+    bw.world_mut().entity_mut(cameras.lower).insert(RenderTarget::Window(WindowRef::Primary));
+    bw.step(1)?;
+    assert_eq!(shadow_lod_origin(&mut bw), Some(cameras.lower));
+    assert!(!bw.world().entity(cameras.window).contains::<ShadowLodOrigin>(), "the window camera kept its marker");
+    Ok(())
+}
+
+/// Pins #77: a `ShadowLodOrigin` the game places wins over birdwatch's choice, from the
+/// moment the game inserts it. On a higher entity, birdwatch's marker goes, since Bevy
+/// takes the lowest marked entity. On the camera birdwatch chose, the marker becomes the
+/// game's, and stays when a lower camera joins the window.
+#[test]
+fn a_game_s_own_shadow_lod_origin_wins() -> Result<(), DriveError> {
+    let (mut bw, cameras) = with_texture_cameras()?;
+    bw.world_mut().entity_mut(cameras.higher).insert(ShadowLodOrigin);
+    assert_eq!(shadow_lod_origin(&mut bw), Some(cameras.higher));
+    bw.step(1)?;
+    assert_eq!(shadow_lod_origin(&mut bw), Some(cameras.higher));
+    bw.world_mut().entity_mut(cameras.higher).remove::<ShadowLodOrigin>();
+    bw.step(1)?;
+    assert_eq!(shadow_lod_origin(&mut bw), Some(cameras.window));
+    bw.world_mut().entity_mut(cameras.window).insert(ShadowLodOrigin);
+    bw.world_mut().entity_mut(cameras.lower).insert(RenderTarget::Window(WindowRef::Primary));
+    bw.step(1)?;
+    assert_eq!(shadow_lod_origin(&mut bw), Some(cameras.window));
     Ok(())
 }

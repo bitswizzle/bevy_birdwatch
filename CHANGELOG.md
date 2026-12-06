@@ -16,6 +16,12 @@ or an exit code raises the minor version.
 - `birdwatch --version`, which prints the command line's release, so a game's docs can
   check it matches the game's bevy_birdwatch.
 
+### Fixed
+
+- Point and spot light shadows in driven runs take their level-of-detail origin from the
+  camera the window would have used, and Bevy no longer warns that no entity has
+  `ShadowLodOrigin`. A `ShadowLodOrigin` the game places wins (#77).
+
 ## 0.1.0 - 2026-12-05
 
 The first release on crates.io. Before it, games depended on the repository through Git,
