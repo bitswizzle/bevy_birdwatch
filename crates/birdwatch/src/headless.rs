@@ -98,6 +98,10 @@ impl Plugin for OffscreenPlugin {
         app.init_resource::<MarkingUiCamera>()
             .add_observer(yield_ui_camera)
             .add_systems(PostUpdate, mark_ui_camera.run_if(windowed).after(retarget_cameras).before(bevy::camera::CameraUpdateSystems));
+        #[cfg(feature = "light")]
+        app.init_resource::<MarkingShadowLodOrigin>()
+            .add_observer(yield_shadow_lod_origin)
+            .add_systems(PostUpdate, mark_shadow_lod_origin.run_if(windowed).after(retarget_cameras).before(bevy::light::SimulationLightSystems::CheckLightVisibility));
     }
 
     /// Creates the image once every plugin is built, before the first step, so the first
@@ -235,5 +239,81 @@ fn redirect_screenshot(add: On<Add<Screenshot>>, mut screenshots: Query<&mut Scr
     let (Some(target), Ok(primary), Ok(mut screenshot)) = (target, primary.single(), screenshots.get_mut(add.entity)) else { return };
     if is_primary(&screenshot.0, primary) {
         screenshot.0 = target.render_target();
+    }
+}
+
+/// Marks the camera [`mark_shadow_lod_origin`] gave Bevy's `ShadowLodOrigin` to. An entity
+/// with Bevy's marker and without this one was marked by the game.
+#[cfg(feature = "light")]
+#[derive(Component)]
+struct ChosenShadowLodOrigin;
+
+/// Set while [`mark_shadow_lod_origin`] inserts Bevy's `ShadowLodOrigin`, so
+/// [`yield_shadow_lod_origin`] can tell that insert from the game's.
+#[cfg(feature = "light")]
+#[derive(Resource, Default)]
+struct MarkingShadowLodOrigin(bool);
+
+/// Point and spot light shadows take their level-of-detail origin from the lowest entity
+/// marked `ShadowLodOrigin`, else from the lowest camera on any window, else from the
+/// lowest camera at all, with a warning (bevy_light 0.20, `get_shadow_lod_origin`). After
+/// [`retarget_cameras`] no camera is on the primary window, so Bevy would fall through to
+/// the last rule and could pick a camera that renders to a texture (#77). This marks the
+/// camera the second rule would have picked in a window: the lowest among the cameras on
+/// the offscreen image and those still on a window. When that camera is still on a window,
+/// Bevy picks it unaided and nothing is marked. Bevy chooses again every frame, so this
+/// does too, and a marker the game placed on any entity wins: this never moves or removes
+/// one, and [`yield_shadow_lod_origin`] gives way to it.
+///
+/// It is an exclusive system for the reason `mark_ui_camera` is one: its insert lands
+/// inside [`MarkingShadowLodOrigin`], apart from any insert of the game's.
+#[cfg(feature = "light")]
+fn mark_shadow_lod_origin(world: &mut World) {
+    use bevy::camera::ShadowLodOrigin;
+    let Some(image) = world.get_resource::<OffscreenTarget>().map(|target| target.image.clone()) else { return };
+    let game_chose = world.query_filtered::<(), (With<ShadowLodOrigin>, Without<ChosenShadowLodOrigin>)>().iter(world).next().is_some();
+    let chosen = if game_chose {
+        None
+    } else {
+        world
+            .query_filtered::<(Entity, &RenderTarget), With<Camera>>()
+            .iter(world)
+            .filter_map(|(entity, render_target)| match render_target {
+                RenderTarget::Window(_) => Some((entity, false)),
+                RenderTarget::Image(target) if target.handle == image => Some((entity, true)),
+                _ => None,
+            })
+            .min_by_key(|(entity, _)| *entity)
+            .and_then(|(entity, offscreen)| offscreen.then_some(entity))
+    };
+    let before: Vec<(Entity, bool)> = world.query_filtered::<(Entity, Has<ShadowLodOrigin>), With<ChosenShadowLodOrigin>>().iter(world).collect();
+    let mut kept = false;
+    for (entity, marked) in before {
+        if Some(entity) == chosen && marked {
+            kept = true;
+        } else {
+            world.entity_mut(entity).remove::<(ShadowLodOrigin, ChosenShadowLodOrigin)>();
+        }
+    }
+    if let Some(entity) = chosen && !kept {
+        world.resource_mut::<MarkingShadowLodOrigin>().0 = true;
+        world.entity_mut(entity).insert((ShadowLodOrigin, ChosenShadowLodOrigin));
+        world.resource_mut::<MarkingShadowLodOrigin>().0 = false;
+    }
+}
+
+/// Gives way to a `ShadowLodOrigin` the game inserts, in the flush that inserts it. Bevy
+/// takes the lowest marked entity, so birdwatch's marker on a lower camera would win over
+/// the game's until the next step. On the camera [`mark_shadow_lod_origin`] chose, the
+/// marker becomes the game's, so a later choice never takes it away.
+#[cfg(feature = "light")]
+fn yield_shadow_lod_origin(insert: On<Insert<bevy::camera::ShadowLodOrigin>>, marking: Res<MarkingShadowLodOrigin>, chosen: Query<Entity, With<ChosenShadowLodOrigin>>, mut commands: Commands) {
+    if marking.0 { return; }
+    for entity in &chosen {
+        if entity == insert.entity {
+            commands.entity(entity).try_remove::<ChosenShadowLodOrigin>();
+        } else {
+            commands.entity(entity).try_remove::<(bevy::camera::ShadowLodOrigin, ChosenShadowLodOrigin)>();
+        }
     }
 }

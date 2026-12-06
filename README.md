@@ -711,6 +711,7 @@ for `stop`.
 |---|---|---|
 | `winit` | yes | `headless` removes the OS window. winit needs a platform backend, such as Bevy's `x11` or `wayland` feature, which a windowed game already enables. |
 | `ui` | yes | Bevy's UI keeps drawing through the camera it would have used, and selectors find UI text and point at UI nodes. |
+| `light` | yes | Point and spot light shadows take their level-of-detail origin from the camera they would have used in a window, and Bevy does not warn that none has `ShadowLodOrigin`. A `ShadowLodOrigin` the game places wins. |
 | `picking` | yes | Clicks, drags, and scrolls. |
 | `gamepad` | yes | Virtual gamepads. |
 | `gilrs` | yes | Gamepads plugged into the machine do not reach driven runs. Enables `gamepad`. |
