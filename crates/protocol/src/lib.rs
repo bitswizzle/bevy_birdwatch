@@ -107,6 +107,22 @@ pub enum Request {
         /// Where to point.
         target: Target,
     },
+    /// Tap the target with a finger on the touch screen: put it down and lift it, two
+    /// frames in all.
+    Tap {
+        /// What to tap.
+        target: Target,
+    },
+    /// Put a finger down at `from`, move it to `to` in `steps` moves of a frame each, at
+    /// least one, and lift it there, `steps` frames and two more in all.
+    Swipe {
+        /// Where the swipe starts.
+        from: Target,
+        /// Where it ends.
+        to: Target,
+        /// How many moves it takes from `from` to `to`.
+        steps: u32,
+    },
     /// Press a key and keep it down, without stepping.
     KeyPress {
         /// The key, as Bevy's `KeyCode` names it, such as `KeyW` or `Space`.

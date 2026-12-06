@@ -41,7 +41,7 @@ A label a game puts on an entity so drivers can find it, without the label havin
 _Avoid_: tag, ring, marker
 
 **Device handle**:
-A driver's keyboard, mouse, or gamepad, borrowed for a call, through which raw input reaches the game.
+A driver's keyboard, mouse, gamepad, or finger on the touch screen, borrowed for a call, through which raw input reaches the game.
 _Avoid_: device, input proxy
 
 **Selector**:

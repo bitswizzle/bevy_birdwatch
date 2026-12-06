@@ -123,6 +123,21 @@ enum Commands {
         /// Where to point.
         target: String,
     },
+    /// Tap a target with a finger on the touch screen, two frames.
+    Tap {
+        /// What to tap: a selector, or a position `X,Y` in pixels of a shot.
+        target: String,
+    },
+    /// Swipe a finger from one target to another, `--steps` frames and two more.
+    Swipe {
+        /// Where the swipe starts.
+        from: String,
+        /// Where it ends.
+        to: String,
+        /// How many moves it takes, a frame each.
+        #[arg(long, default_value_t = 4)]
+        steps: u32,
+    },
     /// Hold a key for some frames, or press or release it, as Bevy's `KeyCode` names it:
     /// `KeyW` or `W`, `Space`, `ArrowLeft`, `Shift`, `Ctrl`, `Esc`, `Enter`.
     Key {
@@ -336,6 +351,14 @@ fn execute(cli: Cli, p: &mut Printer) -> u8 {
         Commands::Point { target } => match parse_target(&target) {
             Ok(target) => Request::Point { target },
             Err(why) => return p.fail(FAILED, &why),
+        },
+        Commands::Tap { target } => match parse_target(&target) {
+            Ok(target) => Request::Tap { target },
+            Err(why) => return p.fail(FAILED, &why),
+        },
+        Commands::Swipe { from, to, steps } => match (parse_target(&from), parse_target(&to)) {
+            (Ok(from), Ok(to)) => Request::Swipe { from, to, steps },
+            (Err(why), _) | (_, Err(why)) => return p.fail(FAILED, &why),
         },
         Commands::Key { key, frames, down, up } => match (down, up) {
             (true, _) => Request::KeyPress { key },

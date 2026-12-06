@@ -106,6 +106,16 @@ pub enum DriveError {
         /// The shot's width and height.
         shot: UVec2,
     },
+    /// A finger was put down on the touch screen while it was already down.
+    FingerAlreadyDown {
+        /// The finger's id.
+        id: u64,
+    },
+    /// A finger was moved or lifted while it was not down.
+    FingerNotDown {
+        /// The finger's id.
+        id: u64,
+    },
     /// Enlarging a shot would make it larger than 16384 pixels on a side.
     ScaleTooLarge {
         /// The width and height of what was kept of the shot.
@@ -146,6 +156,8 @@ impl std::fmt::Display for DriveError {
                 let what = if region.is_empty() { "holds no pixel of" } else { "reaches past" };
                 write!(f, "the crop {},{},{}x{} {what} the {}x{} shot", region.min.x, region.min.y, region.width(), region.height(), shot.x, shot.y)
             }
+            Self::FingerAlreadyDown { id } => write!(f, "finger {id} is already down; lift it with touch({id}).up() first"),
+            Self::FingerNotDown { id } => write!(f, "finger {id} is not down; put it down with touch({id}).down(...) first"),
             Self::ScaleTooLarge { size, scale } => {
                 write!(f, "enlarging the {}x{} shot {scale} times would make it larger than {} pixels on a side", size.x, size.y, crate::crop::MAX_SIDE)
             }

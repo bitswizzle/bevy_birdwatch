@@ -44,6 +44,8 @@ pub struct Driver {
     /// Where the pointer is, in pixels of a shot, once a pointer action has placed it.
     #[cfg(feature = "picking")]
     pub(crate) pointer_at: Option<Vec2>,
+    /// Each finger on the touch screen, by id, at where it is in pixels of a shot.
+    pub(crate) fingers: std::collections::BTreeMap<u64, Vec2>,
     /// Each probe's value as last read, to record only changes.
     pub(crate) probe_readings: crate::probe::ProbeReadings,
     /// The other drivers of the lockstep that lent this one out, if one did.
@@ -196,7 +198,7 @@ impl DriverBuilder {
             let startup = real.startup();
             real.update_with_instant(startup);
         }
-        let mut driver = Driver { app, frame: 0, out, report, depth: 0, watchdog, frame_time: self.frame_time, recording: None, recording_formats: self.recording_formats, #[cfg(feature = "picking")] pointer_at: None, probe_readings: default(), peers: None, pace: self.paced.then(Pace::default), name: self.name, #[cfg(feature = "serve")] undrawn_warnings: Vec::new() };
+        let mut driver = Driver { app, frame: 0, out, report, depth: 0, watchdog, frame_time: self.frame_time, recording: None, recording_formats: self.recording_formats, #[cfg(feature = "picking")] pointer_at: None, fingers: default(), probe_readings: default(), peers: None, pace: self.paced.then(Pace::default), name: self.name, #[cfg(feature = "serve")] undrawn_warnings: Vec::new() };
         driver.read_probes();
         Ok(driver)
     }

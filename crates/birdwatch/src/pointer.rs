@@ -19,58 +19,7 @@ use bevy::{
     window::CursorMoved,
 };
 
-use crate::{headless::OffscreenTarget, select, DriveError, Driver, Select};
-
-/// Where a pointer action points: at an entity a selector finds, or at a position in
-/// pixels of a shot from its top left. A shot has the window's physical size, so these are
-/// the window's physical pixels, which match its logical ones unless the game sets a
-/// scale factor.
-#[derive(Clone, Debug)]
-#[non_exhaustive]
-pub enum Point {
-    /// Where the one entity this selector matches shows.
-    Selected(Select),
-    /// This position.
-    At(Vec2),
-}
-
-impl From<Select> for Point {
-    fn from(selector: Select) -> Self {
-        Self::Selected(selector)
-    }
-}
-
-impl From<Entity> for Point {
-    fn from(entity: Entity) -> Self {
-        Self::Selected(entity.into())
-    }
-}
-
-impl From<Vec2> for Point {
-    fn from(position: Vec2) -> Self {
-        Self::At(position)
-    }
-}
-
-impl Point {
-    /// The call `name` on this point as the report writes it: `click(200, 150)` for a
-    /// position, `point_at(name:"Robin")` for a selector.
-    fn call_text(&self, name: &str) -> String {
-        match self {
-            Self::At(_) => format!("{name}{self}"),
-            Self::Selected(_) => format!("{name}({self})"),
-        }
-    }
-}
-
-impl std::fmt::Display for Point {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Selected(selector) => write!(f, "{selector}"),
-            Self::At(at) => write!(f, "({}, {})", at.x, at.y),
-        }
-    }
-}
+use crate::{headless::OffscreenTarget, DriveError, Driver, Point};
 
 /// Steps between a drag's press and its release, each moving the pointer a share of the
 /// way, so drag thresholds and hover changes along the way fire.
@@ -150,22 +99,6 @@ impl Driver {
         Ok(self)
     }
 
-    /// The position `point` names, noted in the report with the entity it resolved to.
-    fn resolve(&mut self, point: &Point) -> Result<Vec2, DriveError> {
-        let selector = match point {
-            Point::At(at) => {
-                self.report().resolved(format!("({:.0}, {:.0})", at.x, at.y));
-                return Ok(*at);
-            }
-            Point::Selected(selector) => selector,
-        };
-        let world = self.app.world_mut();
-        let entity = select::find(world, selector)?;
-        let at = select::screen_position(world, entity).ok_or_else(|| DriveError::OffScreen { selector: selector.to_string() })?;
-        self.report().resolved(format!("{entity} at ({:.0}, {:.0})", at.x, at.y));
-        Ok(at)
-    }
-
     /// Moves to `from`, presses, moves to `to` in `moves` steps, and releases, one step
     /// apart.
     fn press_and_release(&mut self, from: Vec2, to: Vec2, moves: u32) -> Result<(), DriveError> {
@@ -203,7 +136,7 @@ impl Driver {
         match action {
             PointerAction::Press(PointerButton::Primary) => self.send_mouse_button(MouseButton::Left, ButtonState::Pressed),
             PointerAction::Release(PointerButton::Primary) => self.send_mouse_button(MouseButton::Left, ButtonState::Released),
-            action => self.pick(position, action),
+            action => self.pick(PointerId::Mouse, position, action),
         }
     }
 
@@ -237,17 +170,23 @@ impl Driver {
             _ => return Ok(()),
         };
         let Some(at) = self.pointer_at else { return Ok(()) };
-        self.pick(at, if state == ButtonState::Pressed { PointerAction::Press(picked) } else { PointerAction::Release(picked) })
+        self.pick(PointerId::Mouse, at, if state == ButtonState::Pressed { PointerAction::Press(picked) } else { PointerAction::Release(picked) })
     }
 
-    /// Sends one message to picking for the mouse pointer, at `position` on the offscreen
-    /// image.
-    fn pick(&mut self, position: Vec2, action: PointerAction) -> Result<(), DriveError> {
-        let window = self.input_window();
-        let world = self.app.world_mut();
-        let target = world.get_resource::<OffscreenTarget>().ok_or(DriveError::NotHeadless)?.render_target();
-        let target = target.normalize(Some(window)).ok_or(DriveError::NotHeadless)?;
-        world.write_message(PointerInput { pointer_id: PointerId::Mouse, location: Location { target, position }, action });
+    /// Sends one message to picking for `pointer`, at `position` on the offscreen image.
+    pub(crate) fn pick(&mut self, pointer: PointerId, position: Vec2, action: PointerAction) -> Result<(), DriveError> {
+        let location = self.offscreen_location(position)?;
+        self.app.world_mut().write_message(PointerInput { pointer_id: pointer, location, action });
         Ok(())
+    }
+
+    /// `position` on the offscreen image, as picking locates a pointer. Cameras draw into
+    /// that image rather than the window, so a pointer located on the window hits nothing.
+    /// Fails on an app not built with [`crate::headless`].
+    pub(crate) fn offscreen_location(&mut self, position: Vec2) -> Result<Location, DriveError> {
+        let window = self.input_window();
+        let target = self.app.world().get_resource::<OffscreenTarget>().ok_or(DriveError::NotHeadless)?.render_target();
+        let target = target.normalize(Some(window)).ok_or(DriveError::NotHeadless)?;
+        Ok(Location { target, position })
     }
 }

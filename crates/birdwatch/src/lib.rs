@@ -24,6 +24,7 @@ mod lockstep;
 mod mouse;
 mod net;
 mod out;
+mod point;
 #[cfg(feature = "picking")]
 mod pointer;
 mod probe;
@@ -35,6 +36,7 @@ mod serve;
 mod shot;
 #[cfg(feature = "audio")]
 mod sound;
+mod touch;
 mod watchdog;
 
 pub use crop::{Crop, ShotOptions};
@@ -49,13 +51,13 @@ pub use error::DriveError;
 pub use headless::headless;
 pub use input::Keyboard;
 pub use mouse::Mouse;
+pub use touch::Finger;
 pub use link::{Link, LinkBuilder};
 pub use lockstep::{Lockstep, LockstepDriver};
 pub use net::free_udp_address;
 #[cfg(feature = "gamepad")]
 pub use gamepad::{GamepadInput, VirtualGamepad};
-#[cfg(feature = "picking")]
-pub use pointer::Point;
+pub use point::Point;
 pub use probe::AddProbe;
 pub use record::RecordingFormat;
 pub use select::{Candidate, Select, TestId};

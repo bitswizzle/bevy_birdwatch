@@ -273,6 +273,28 @@ fn the_command_line_scrolls_down_with_a_negative_dy() {
     assert_eq!(entry_y(), before - 120.0);
 }
 
+/// Pins #99's commands: `tap text:PLAY` starts a round through picking as a click does,
+/// and `swipe 100,100 400,100` takes its four default moves and two more frames, or as
+/// many moves as `--steps` asks for.
+#[test]
+fn the_command_line_taps_and_swipes() {
+    let sessions = sessions("touch");
+    assert_eq!(birdwatch(&sessions, &["start", "--", env!("CARGO_BIN_EXE_meadow")]).0, OK);
+    birdwatch(&sessions, &["wait", "text:PLAY", "--max", "10"]);
+    let (code, out) = birdwatch(&sessions, &["tap", "text:PLAY"]);
+    assert_eq!(code, OK, "{out}");
+    let (code, out) = birdwatch(&sessions, &["wait", "screen=Playing", "--max", "10"]);
+    assert_eq!(code, OK, "{out}");
+    let frame = |out: &str| out.lines().find_map(|line| line.strip_prefix("frame ")).and_then(|f| f.parse::<u64>().ok()).unwrap_or_else(|| panic!("no frame: {out}"));
+    let before = frame(&out);
+    let (code, out) = birdwatch(&sessions, &["swipe", "100,100", "400,100"]);
+    assert_eq!(code, OK, "{out}");
+    assert_eq!(frame(&out), before + 6, "{out}");
+    let (code, out) = birdwatch(&sessions, &["swipe", "100,100", "400,100", "--steps", "1"]);
+    assert_eq!(code, OK, "{out}");
+    assert_eq!(frame(&out), before + 9, "{out}");
+}
+
 /// Pins `--json` errors: one the command line finds itself, before any game answers, is
 /// a JSON object too, so an agent parsing the output reads every line.
 #[test]
