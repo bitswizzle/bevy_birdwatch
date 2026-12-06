@@ -141,3 +141,54 @@ fn touch_actions_appear_in_the_report() -> Result<(), DriveError> {
     assert_eq!(calls, ["step(2) at 0", "touch(2).down(30, 40) at 2", "touch(2).up() at 2", "tap(id:\"play\") at 2", "swipe((1, 2), (3, 4), 2) at 4"]);
     Ok(())
 }
+
+/// Pins a finger id lifted and put down again before the step that retires its picking
+/// pointer: picking's `deactivate_touch_pointers` despawns every touch pointer of a lifted
+/// id at the end of the step that reads the lift (bevy_picking 0.20, `input.rs`), which
+/// took the new finger's pointer too. So the id stays taken until that step has run.
+#[test]
+fn a_lifted_id_goes_down_again_after_the_next_step() -> Result<(), DriveError> {
+    let mut bw = meadow()?;
+    bw.step(2)?;
+    bw.touch(7).down(Vec2::new(100.0, 100.0))?.step(1)?;
+    bw.touch(7).up()?;
+    assert_eq!(bw.touch(7).down(Vec2::new(200.0, 200.0)).unwrap_err(), DriveError::FingerLifting { id: 7 });
+    bw.step(1)?;
+    bw.touch(7).down(Vec2::new(200.0, 200.0))?.step(1)?;
+    assert_eq!(pressed(&bw), [7]);
+    assert_eq!(touch_pointers(&mut bw), [7], "finger 7 has no picking pointer");
+    Ok(())
+}
+
+/// Pins a swipe right after a lift: the swipe takes another id than the one just lifted,
+/// so its pointer lives until its own lift, and the feather it drags lands in the basket.
+/// On the lifted id, picking despawned the swipe's pointer after its first step, and the
+/// drag never reached the basket.
+#[test]
+fn a_swipe_after_a_lift_keeps_its_pointer() -> Result<(), DriveError> {
+    let mut bw = meadow()?;
+    bw.step(2)?;
+    bw.click(Select::id("journal"))?;
+    bw.step(2)?;
+    bw.touch(0).down(Vec2::new(10.0, 10.0))?.step(1)?;
+    bw.touch(0).up()?.swipe(Select::id("feather"), Select::id("basket"), 4)?;
+    assert!(bw.world().resource::<Journal>().feather_in_basket, "the swipe dropped the feather elsewhere");
+    assert_eq!(touch_pointers(&mut bw), Vec::<u64>::new());
+    Ok(())
+}
+
+/// Pins a finger lifted after the game turned touch off in picking's settings: picking's
+/// own cleanup no longer runs, so the driver retires the pointer it spawned.
+#[test]
+fn a_finger_lifted_with_touch_picking_off_leaves_no_pointer() -> Result<(), DriveError> {
+    use bevy::picking::input::PointerInputSettings;
+    let mut bw = meadow()?;
+    bw.step(2)?;
+    bw.touch(0).down(Vec2::new(10.0, 10.0))?.step(1)?;
+    assert_eq!(touch_pointers(&mut bw), [0]);
+    bw.world_mut().resource_mut::<PointerInputSettings>().is_touch_enabled = false;
+    bw.touch(0).up()?.step(1)?;
+    assert_eq!(pressed(&bw), Vec::<u64>::new());
+    assert_eq!(touch_pointers(&mut bw), Vec::<u64>::new(), "the lifted finger's pointer stayed");
+    Ok(())
+}

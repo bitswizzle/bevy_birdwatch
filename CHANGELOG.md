@@ -38,6 +38,11 @@ or an exit code raises the minor version.
 - Point and spot light shadows in driven runs take their level-of-detail origin from the
   camera the window would have used, and Bevy no longer warns that no entity has
   `ShadowLodOrigin`. A `ShadowLodOrigin` the game places wins (#77).
+- A finger lifted and put down again under the same id before a step no longer loses its
+  picking pointer: with the `picking` feature, the id stays taken until the next step, and
+  `down` on it fails with the new `DriveError::FingerLifting`. `tap` and `swipe` skip such
+  an id. A finger lifted after the game turned touch off in picking's settings no longer
+  leaves its pointer behind (#99).
 - A recording streams its sound to a scratch file, as it does its frames, so a long
   recording no longer holds about 23 MB of sound per minute in memory. It collects sound
   only when one of its formats writes sound (#61).
