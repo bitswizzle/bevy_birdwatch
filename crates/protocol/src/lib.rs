@@ -176,6 +176,16 @@ pub enum Request {
     },
     /// Stop recording and write the recording's files.
     RecordStop,
+    /// Set the game time each step advances from the next step on, as
+    /// `Driver::set_frame_time` does. Steps still count frames, so `frames` and
+    /// `max_frames` cover less game time once the frame time is smaller. A recording
+    /// running keeps its frame rate, so the steps after a change play in slow or fast
+    /// motion, their sound stretched to match. Fails for a negative number of seconds.
+    FrameTime {
+        /// The game time each step advances, in seconds, such as `0.001`. Birdwatch steps
+        /// `1/60` unless told otherwise.
+        seconds: f64,
+    },
     /// End the game. It writes its report and exits after answering.
     Stop,
 }

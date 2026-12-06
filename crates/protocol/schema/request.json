@@ -483,6 +483,25 @@
       ]
     },
     {
+      "description": "Set the game time each step advances from the next step on, as\n`Driver::set_frame_time` does. Steps still count frames, so `frames` and\n`max_frames` cover less game time once the frame time is smaller. A recording\nrunning keeps its frame rate, so the steps after a change play in slow or fast\nmotion, their sound stretched to match. Fails for a negative number of seconds.",
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
+          "const": "frame_time"
+        },
+        "seconds": {
+          "description": "The game time each step advances, in seconds, such as `0.001`. Birdwatch steps\n`1/60` unless told otherwise.",
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "required": [
+        "command",
+        "seconds"
+      ]
+    },
+    {
       "description": "End the game. It writes its report and exits after answering.",
       "type": "object",
       "properties": {

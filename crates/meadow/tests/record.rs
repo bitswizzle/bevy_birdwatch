@@ -533,3 +533,32 @@ fn a_recording_needs_something_to_keep() -> Result<(), DriveError> {
     }
     Ok(())
 }
+
+/// Pins #73: a recording keeps the frame rate it started with when the frame time changes
+/// on its way. Started at 1/60 s and slowed to 1/600 s halfway, it keeps one frame per
+/// step, every frame at 1/60 s, and its WAV lasts exactly as long as its frames. The
+/// slowed half's sound is the game's 0.02 s stretched over 0.2 s, so its 440 Hz tone
+/// sounds at 44 Hz.
+#[test]
+fn a_slowed_recording_plays_in_slow_motion() -> Result<(), DriveError> {
+    use bevy::audio::{AudioPlayer, Pitch, PlaybackSettings};
+    let app = meadow::app(headless(DefaultPlugins.build(), default()));
+    let mut bw = Driver::builder(app).recording_formats([RecordingFormat::AnimatedPng, RecordingFormat::Wav]).build()?;
+    bw.step(1)?;
+    let tone = bw.world_mut().resource_mut::<Assets<Pitch>>().add(Pitch::new(440.0, std::time::Duration::from_secs(2)));
+    bw.world_mut().spawn((AudioPlayer(tone), PlaybackSettings::ONCE));
+    bw.start_recording("slow")?;
+    bw.step(12)?;
+    bw.set_frame_time(std::time::Duration::from_secs_f64(1.0 / 600.0));
+    bw.step(12)?;
+    let files = bw.stop_recording()?;
+    let (frames, delays) = apng_frames(&files[0]);
+    assert_eq!(frames.len(), 24, "one frame per step");
+    assert!(delays.iter().all(|delay| *delay == (1, 60)), "delays: {delays:?}");
+    let left = wav_left(&std::fs::read(&files[1]).unwrap());
+    assert_eq!(left.len(), 24 * 800, "the sound lasts as long as the frames");
+    let (normal, slowed) = left.split_at(12 * 800);
+    assert!((86..=90).contains(&rising(normal)), "{} crossings at 1/60 s", rising(normal));
+    assert!((7..=10).contains(&rising(slowed)), "{} crossings in the slowed half, not about 9 for 44 Hz", rising(slowed));
+    Ok(())
+}

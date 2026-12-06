@@ -12,6 +12,10 @@ or an exit code raises the minor version.
 - A recording that writes only the WAV keeps no frames and needs no renderer, so a
   dedicated server on `MinimalPlugins` can record its sound. Such a recording fails to
   start with `DriveError::NoSound` on an app that plays no sound through birdwatch (#62).
+- `Driver::set_frame_time`, the protocol's `frame_time` request, and `birdwatch
+  frame-time [SECONDS]` change the game time each later step advances, to look at a quick
+  animation step by step. A recording running keeps its frame rate and plays the changed
+  steps in slow or fast motion, with their sound stretched to match (#73).
 
 ### Fixed
 

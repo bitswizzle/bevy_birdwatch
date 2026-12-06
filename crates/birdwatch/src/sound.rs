@@ -335,12 +335,19 @@ fn remove_sound<T: Decodable + Asset>(commands: &mut Commands, entity: Entity) {
     commands.entity(entity).remove::<(AudioPlayer<T>, PlaybackSettings, RecordedAudioSink)>();
 }
 
+/// The stereo frames at [`RATE`] that `elapsed` real time holds, rounded down. The mixer
+/// mixes up to it each step, and a recording that counts its own time with it lines up
+/// with the mixer whenever the two agree on the time.
+pub(crate) fn frames_due(elapsed: Duration) -> u64 {
+    (elapsed.as_secs_f64() * f64::from(RATE)).floor() as u64
+}
+
 /// Mixes the sounds playing into the step's share of samples: the real time a driven run
 /// stepped, which is its frame time, at [`RATE`], so steps of 1/60 s get 800 frames each.
 /// Rounding carries over, so other frame times average exactly. A sound that plays out
 /// or is stopped ends here, as [`Voice::end`] describes.
 fn mix(mut commands: Commands, time: Res<Time<Real>>, global: Res<GlobalVolume>, mut mixer: ResMut<Mixer>, alive: Query<(), With<RecordedAudioSink>>) {
-    let due = (time.elapsed().as_secs_f64() * f64::from(RATE)).floor() as u64;
+    let due = frames_due(time.elapsed());
     let frames = usize::try_from(due.saturating_sub(mixer.mixed)).unwrap_or(0);
     let mixer = &mut *mixer;
     mixer.mixed += frames as u64;

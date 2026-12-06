@@ -117,8 +117,11 @@ pub(crate) struct Frames {
     size: Option<(u32, u32)>,
     /// The steps kept, with a frame each when the recording keeps frames.
     count: u32,
+    /// The frame time when the recording started. It plays every step for this long,
+    /// also steps after [`Driver::set_frame_time`] changed the driver's (#73).
+    frame_time: Duration,
     /// The sound the run played meanwhile, when it plays through birdwatch and a format
-    /// writes sound. A step adds one frame time of it.
+    /// writes sound. A step adds `frame_time` of it.
     sound: Option<Sound>,
 }
 
@@ -131,6 +134,9 @@ pub(crate) struct Sound {
     file: Scratch,
     /// The samples written, both channels counted.
     samples: u64,
+    /// The real time the run had played when the recording started, from which the
+    /// recording counts its own time, a frame time per step.
+    start: Duration,
 }
 
 /// A file in the driver's folder that a recording streams into. Dropping it removes the
@@ -194,18 +200,21 @@ impl Driver {
         self.call(|| format!("start_recording({name:?})"), |driver| {
             if driver.recording.is_some() { return Err(DriveError::AlreadyRecording); }
             if driver.recording_formats.iter().any(|format| format.writes_picture()) { shot::check_renderer(&driver.app)?; }
+            // The mixer counts real time, which a driver steps by the frame time as it steps
+            // game time.
             #[cfg(feature = "audio")]
-            let mixer = driver.app.world().contains_resource::<crate::sound::Mixer>();
+            let mixer = driver.app.world().contains_resource::<crate::sound::Mixer>().then(|| driver.app.world().get_resource::<Time<Real>>().map_or(Duration::ZERO, Time::elapsed));
             #[cfg(not(feature = "audio"))]
-            let mixer = false;
-            driver.recording = Some(Recording::start(name, driver.out(), &driver.recording_formats, mixer)?);
+            let mixer = None;
+            driver.recording = Some(Recording::start(name, driver.out(), &driver.recording_formats, driver.frame_time, mixer)?);
             Ok(())
         })?;
         Ok(self)
     }
 
     /// Stops the recording and writes it to [`Driver::out`] in the driver's
-    /// [`RecordingFormat`]s, each playing one frame per frame time: by default
+    /// [`RecordingFormat`]s, each playing one frame per step at the frame time the
+    /// recording started with, as [`Driver::set_frame_time`] describes: by default
     /// `<name>.png`, an animated PNG, with the `av1` feature `<name>.mp4`, AV1 video, and
     /// with the `audio` feature `<name>.wav`, the sound. A shot saved under the same name
     /// shares the PNG's path, and whichever is written last wins. Returns the written
@@ -217,7 +226,7 @@ impl Driver {
         self.call(|| "stop_recording()".into(), |driver| {
             let recording = driver.recording.take().ok_or(DriveError::NotRecording)?;
             let mut files = Vec::new();
-            let written = recording.finish(driver.out(), driver.frame_time, &driver.recording_formats, &mut files);
+            let written = recording.finish(driver.out(), &driver.recording_formats, &mut files);
             // The formats written before one failed are on disk, so the report lists them.
             driver.note_files(&files);
             written.map(|()| files)
@@ -240,24 +249,28 @@ impl Driver {
     pub(crate) fn finish_recording_on_drop(&mut self) {
         let Some(recording) = self.recording.take() else { return };
         let mut files = Vec::new();
-        let written = recording.finish(self.out(), self.frame_time, &self.recording_formats, &mut files);
+        let written = recording.finish(self.out(), &self.recording_formats, &mut files);
         self.note_files(&files);
         if let Err(e) = written { warn!("cannot write the recording: {e}"); }
     }
 }
 
 impl Recording {
-    /// Starts a recording named `name` in `out`, with its scratch files there. It keeps
-    /// frames only when one of `formats` writes them, and collects sound only when the app
-    /// plays it through birdwatch's `mixer` and one of `formats` writes it. Fails with
-    /// [`DriveError::NoSound`] when it would keep neither.
-    fn start(name: &str, out: &Path, formats: &[RecordingFormat], mixer: bool) -> Result<Self, DriveError> {
+    /// Starts a recording named `name` in `out`, with its scratch files there, playing
+    /// each step for `frame_time`. It keeps frames only when one of `formats` writes them,
+    /// and collects sound only when the app plays it through birdwatch's mixer, which
+    /// `mixer` gives with the real time the run has played, and one of `formats` writes
+    /// it. Fails with [`DriveError::NoSound`] when it would keep neither.
+    fn start(name: &str, out: &Path, formats: &[RecordingFormat], frame_time: Duration, mixer: Option<Duration>) -> Result<Self, DriveError> {
         let keeps_pictures = formats.iter().any(|format| format.writes_picture());
-        let keeps_sound = mixer && formats.iter().any(|format| format.writes_sound());
-        if !keeps_pictures && !keeps_sound { return Err(DriveError::NoSound); }
+        let sound_start = mixer.filter(|_| formats.iter().any(|format| format.writes_sound()));
+        if !keeps_pictures && sound_start.is_none() { return Err(DriveError::NoSound); }
         let pictures = if keeps_pictures { Some(Scratch::create(out.join(format!(".{name}.frames")))?) } else { None };
-        let sound = if keeps_sound { Some(Sound { file: Scratch::create(out.join(format!(".{name}.sound")))?, samples: 0 }) } else { None };
-        Ok(Self { name: name.to_string(), frames: Frames { pictures, size: None, count: 0, sound } })
+        let sound = match sound_start {
+            Some(start) => Some(Sound { file: Scratch::create(out.join(format!(".{name}.sound")))?, samples: 0, start }),
+            None => None,
+        };
+        Ok(Self { name: name.to_string(), frames: Frames { pictures, size: None, count: 0, frame_time, sound } })
     }
 
     /// Keeps a step, with `frame` when the recording keeps frames.
@@ -288,10 +301,10 @@ impl Recording {
 
     /// Writes the recording's files into `out` in `formats`, removes the scratch files, and
     /// adds the paths written to `files`.
-    fn finish(self, out: &Path, frame_time: Duration, formats: &[RecordingFormat], files: &mut Vec<PathBuf>) -> Result<(), DriveError> {
+    fn finish(self, out: &Path, formats: &[RecordingFormat], files: &mut Vec<PathBuf>) -> Result<(), DriveError> {
         let name = self.name.clone();
         let frames = self.into_frames()?;
-        write_formats(&frames, &name, out, frame_time, formats, files)
+        write_formats(&frames, &name, out, formats, files)
     }
 
     /// Ends the recording and returns its frames and sound, still in their scratch files,
@@ -307,9 +320,9 @@ impl Recording {
 /// Writes `frames` into `out` as `name` in each of `formats`, none when there is no frame,
 /// adding each file to `files` once it is written. Stops at the first format that fails,
 /// and `files` then holds the ones written before it.
-fn write_formats(frames: &Frames, name: &str, out: &Path, frame_time: Duration, formats: &[RecordingFormat], files: &mut Vec<PathBuf>) -> Result<(), DriveError> {
+fn write_formats(frames: &Frames, name: &str, out: &Path, formats: &[RecordingFormat], files: &mut Vec<PathBuf>) -> Result<(), DriveError> {
     if frames.count == 0 { return Ok(()); }
-    let rate = FrameRate::of(frame_time);
+    let rate = FrameRate::of(frames.frame_time);
     for &format in formats {
         let file = out.join(format!("{name}.{}", format.extension()));
         let written = match format {
@@ -330,13 +343,13 @@ fn write_formats(frames: &Frames, name: &str, out: &Path, frame_time: Duration, 
 }
 
 /// Writes `parts`, recordings of the same steps, as one video named `name` in `out`, in
-/// `formats`. The views sit in a grid in the order
+/// `formats`, at the first part's frame rate. The views sit in a grid in the order
 /// given, as near square as fits them, row by row, each centred in a cell the size of
 /// the largest view, with a [`DIVIDER`]-pixel line between cells. With `labels`, one per
 /// part, each cell gets a bar above its view with its label. The video ends with the
 /// shortest part. `parts` must not be empty. Adds each written file to `files`, as
 /// [`write_formats`] does.
-pub(crate) fn write_stitched(name: &str, mut parts: Vec<Frames>, labels: Option<&[String]>, out: &Path, frame_time: Duration, formats: &[RecordingFormat], files: &mut Vec<PathBuf>) -> Result<(), DriveError> {
+pub(crate) fn write_stitched(name: &str, mut parts: Vec<Frames>, labels: Option<&[String]>, out: &Path, formats: &[RecordingFormat], files: &mut Vec<PathBuf>) -> Result<(), DriveError> {
     let count = parts.iter().map(|part| part.count).min().unwrap_or(0);
     if count == 0 { return Ok(()); }
     let (pictures, size) = if formats.iter().any(|format| format.writes_picture()) {
@@ -350,8 +363,8 @@ pub(crate) fn write_stitched(name: &str, mut parts: Vec<Frames>, labels: Option<
     };
     // A stitched video carries one sound, its first view's, since mixing several players'
     // would repeat every sound they share. It moves over with its scratch file.
-    let stitched = Frames { pictures, size, count, sound: parts[0].sound.take() };
-    write_formats(&stitched, name, out, frame_time, formats, files)
+    let stitched = Frames { pictures, size, count, frame_time: parts[0].frame_time, sound: parts[0].sound.take() };
+    write_formats(&stitched, name, out, formats, files)
 }
 
 /// Composes the first `count` frames of `parts` into `pictures`, as [`write_stitched`]
@@ -418,16 +431,53 @@ impl Frames {
         }))
     }
 
-    /// Adds a step's sound, interleaved stereo at 48 kHz, when the recording collects
-    /// sound.
+    /// Adds the sound of the step just kept, interleaved stereo at 48 kHz, when the
+    /// recording collects sound.
+    ///
+    /// The recording plays the step for its own frame time, so it keeps that long of
+    /// sound, counted as the mixer counts it from the recording's start. A step at that
+    /// frame time mixed exactly as much, which goes in as it is. A step that advanced
+    /// another frame time, after [`Driver::set_frame_time`], mixed more or less, which is
+    /// stretched or squeezed to fit, as slow or fast motion (#73). Cutting or padding it
+    /// instead would keep the pitch, but play the slowed steps as stutters of sound with
+    /// silence between them.
     #[cfg(feature = "audio")]
     fn keep_sound(&mut self, step: &[f32]) -> Result<(), DriveError> {
+        use crate::sound::frames_due;
         let Some(sound) = &mut self.sound else { return Ok(()) };
+        let due = frames_due(sound.start + self.frame_time * self.count) - frames_due(sound.start);
+        let frames = usize::try_from(due.saturating_sub(sound.samples / 2)).unwrap_or(usize::MAX);
+        let stretched;
+        let step = if step.len() == frames * 2 {
+            step
+        } else {
+            stretched = stretch(step, frames);
+            &stretched
+        };
         let bytes: Vec<u8> = step.iter().flat_map(|sample| sample.to_le_bytes()).collect();
         sound.file.write(&bytes)?;
         sound.samples += step.len() as u64;
         Ok(())
     }
+}
+
+/// `step`, interleaved stereo, stretched or squeezed to `frames` stereo frames, so it plays
+/// slower or faster in that time with its pitch moved to match, as a tape would. Each
+/// output frame interpolates linearly between the input frames either side of where it
+/// falls. A step without sound becomes silence.
+#[cfg(feature = "audio")]
+fn stretch(step: &[f32], frames: usize) -> Vec<f32> {
+    let input = step.as_chunks::<2>().0;
+    let Some(last) = input.len().checked_sub(1) else { return vec![0.0; frames * 2] };
+    let mut out = Vec::with_capacity(frames * 2);
+    for frame in 0..frames {
+        let at = frame as f64 * input.len() as f64 / frames as f64;
+        let before = (at.floor() as usize).min(last);
+        let t = (at - before as f64) as f32;
+        let (a, b) = (input[before], input[(before + 1).min(last)]);
+        out.extend([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+    }
+    out
 }
 
 impl Sound {
@@ -749,9 +799,10 @@ mod tests {
     fn a_long_recording_holds_its_sound_on_disk() {
         let out = crate::out::default_folder();
         std::fs::create_dir_all(&out).unwrap();
-        let mut recording = Recording::start("long", &out, &[RecordingFormat::Wav], true).unwrap();
+        let mut recording = Recording::start("long", &out, &[RecordingFormat::Wav], Duration::from_secs_f64(1.0 / 60.0), Some(Duration::ZERO)).unwrap();
         let step = vec![0.5; STEP];
         for _ in 0..3600 {
+            recording.push(None).unwrap();
             recording.frames.keep_sound(&step).unwrap();
             let sound = recording.frames.sound.as_ref().expect("a WAV recording collects sound");
             let held = sound.file.writer.as_ref().expect("an open scratch file").buffer().len();
@@ -763,6 +814,19 @@ mod tests {
         let path = sound.file.path.clone();
         drop(frames);
         assert!(!path.exists(), "the sound's scratch file outlived its recording");
+    }
+
+    /// Pins #73's stretch: each output frame interpolates between the input frames either
+    /// side of where it falls and holds the last, a squeeze skips frames, and a step
+    /// without sound fills its time with silence.
+    #[cfg(feature = "audio")]
+    #[test]
+    fn a_step_s_sound_stretches_to_its_frames() {
+        let step = [1.0, -1.0, 3.0, -3.0];
+        assert_eq!(stretch(&step, 4), [1.0, -1.0, 2.0, -2.0, 3.0, -3.0, 3.0, -3.0]);
+        assert_eq!(stretch(&[1.0, 1.0, 2.0, 2.0, 3.0, 3.0, 4.0, 4.0], 2), [1.0, 1.0, 3.0, 3.0]);
+        assert_eq!(stretch(&[], 3), [0.0; 6]);
+        assert_eq!(stretch(&step, 0), [0.0; 0]);
     }
 
     /// Pins #61: only a format that writes sound makes a recording collect it.
@@ -777,11 +841,12 @@ mod tests {
             #[cfg(feature = "av1")]
             (vec![RecordingFormat::Mp4], cfg!(feature = "opus")),
         ];
+        let frame_time = Duration::from_secs_f64(1.0 / 60.0);
         for (formats, collects) in cases {
-            let recording = Recording::start("which", &out, &formats, true).unwrap();
+            let recording = Recording::start("which", &out, &formats, frame_time, Some(Duration::ZERO)).unwrap();
             assert_eq!(recording.frames.sound.is_some(), collects, "{formats:?}");
         }
-        let without_mixer = Recording::start("which", &out, &[RecordingFormat::AnimatedPng, RecordingFormat::Wav], false).unwrap();
+        let without_mixer = Recording::start("which", &out, &[RecordingFormat::AnimatedPng, RecordingFormat::Wav], frame_time, None).unwrap();
         assert!(without_mixer.frames.sound.is_none(), "sound collected without a mixer");
     }
 }

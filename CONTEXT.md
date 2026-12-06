@@ -17,7 +17,7 @@ One advance of the game by exactly one frame, with game time moving by the frame
 _Avoid_: tick, update
 
 **Frame time**:
-The game time one step advances, fixed for the whole driven run.
+The game time one step advances, 1/60 s unless the driver is built with or later set to another.
 _Avoid_: delta, timestep
 
 **Shot**:

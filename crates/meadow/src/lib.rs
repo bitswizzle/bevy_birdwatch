@@ -127,7 +127,9 @@ impl Plugin for MeadowPlugin {
             .add_systems(Update, (move_player, collect_seeds, update_hud, back_to_menu).run_if(in_state(Screen::Playing)))
             // For driven runs, so reports show what the game was doing frame by frame.
             .add_probe("screen", |world| world.get_resource::<State<Screen>>().map_or_else(String::new, |s| format!("{:?}", s.get())))
-            .add_probe("score", |world| world.get_resource::<Score>().map_or_else(String::new, |s| format!("{} seeds, {} birds", s.seeds, s.birds)));
+            .add_probe("score", |world| world.get_resource::<Score>().map_or_else(String::new, |s| format!("{} seeds, {} birds", s.seeds, s.birds)))
+            // Whole nanoseconds, so a client checks the frame time it set exactly.
+            .add_probe("elapsed_ns", |world| world.get_resource::<Time<Virtual>>().map_or_else(String::new, |time| time.elapsed().as_nanos().to_string()));
     }
 }
 

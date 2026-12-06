@@ -114,6 +114,10 @@ machines. A frame time longer than `Time<Virtual>`'s `max_delta`, 250 ms unless 
 sets another, still advances game time by the whole frame, since the driver raises
 `max_delta` to the frame time. Pause and relative speed scale game time as they do in
 Bevy. A frame time of zero runs every schedule on each step with game time frozen.
+`set_frame_time` changes the frame time from the next step on, such as to 1 ms to look
+at a quick animation step by step. Steps stay steps, so a slowed game takes more of them
+to get anywhere, and a recording running plays the slowed steps in slow motion, as
+[Record](#record) describes.
 `step_until(max_frames, condition)` steps until a condition over the world holds and
 returns how many steps it took. When it gives up, its `DriveError::NeverHeld` names
 the line it was called on. A helper that waits for its callers marks itself
@@ -327,7 +331,9 @@ let files = bw.stop_recording()?;   // walk.png, and walk.mp4 with the `av1` fea
 
 Between the start and the stop, every step keeps a shot of the frame it rendered. A
 recording therefore has one frame per step and plays at the rate the frame time gives, 60
-frames a second by default. Each frame is kept as it drew, so a recording that starts
+frames a second by default. A recording keeps the frame time it started with, so after
+`set_frame_time` slows the game, the slowed steps play in slow motion, and their sound is
+stretched to match, its pitch lowered as on a slowed tape. Each frame is kept as it drew, so a recording that starts
 with the run shows a first frame without Bevy's shaders. Frames and sound stream to
 scratch files in the driver's folder, so long recordings do not grow memory. A driver
 that drops mid-recording still writes the recording.
@@ -616,7 +622,15 @@ birdwatch mouse left --frames 2
 birdwatch type "Robin"
 birdwatch burst walk 10 6 --crop 640x360     # six shots ten frames apart, tiled
 birdwatch record clip                        # ... steps ... then `birdwatch record stop`
+birdwatch frame-time 0.001                   # each later step advances 1 ms of game time
+birdwatch frame-time                         # 1/60 s again
 ```
+
+`frame-time` slows the game's clock to look at a quick animation step by step, without
+changing the game. Steps stay steps: `step 30` still takes 30 frames, which cover 30 ms
+at 0.001, and `wait --max 600` gives up after 600 frames, so a slowed game needs more
+steps to get anywhere. A recording running keeps its frame rate and plays the slowed
+steps in slow motion.
 
 ### Crop, compare, and measure shots
 

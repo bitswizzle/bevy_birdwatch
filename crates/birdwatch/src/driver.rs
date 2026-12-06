@@ -35,7 +35,7 @@ pub struct Driver {
     /// of `step_until`, is not recorded as a call of its own.
     depth: u32,
     watchdog: Watchdog,
-    /// The game time each step advances.
+    /// The game time each step advances, which [`Driver::set_frame_time`] changes.
     pub(crate) frame_time: Duration,
     /// The recording running, if any.
     pub(crate) recording: Option<crate::record::Recording>,
@@ -95,7 +95,8 @@ pub struct DriverBuilder {
 
 impl DriverBuilder {
     /// Sets the game time each step advances. It is 1/60 s unless set. Zero runs every
-    /// schedule on each step with game time frozen.
+    /// schedule on each step with game time frozen. [`Driver::set_frame_time`] changes it
+    /// later.
     pub fn frame_time(mut self, frame_time: Duration) -> Self {
         self.frame_time = frame_time;
         self
@@ -178,17 +179,7 @@ impl DriverBuilder {
         lock(&report).running = None;
         app.finish();
         app.cleanup();
-        app.insert_resource(TimeUpdateStrategy::ManualDuration(self.frame_time));
-        // Bevy clamps each frame's virtual time to `max_delta`, 250 ms unless the game set
-        // another, to skip time lost to a stall. A driven step loses none, so a longer
-        // frame time would lose game time and `FixedUpdate` runs on every step (#56).
-        // Bevy's `set_max_delta` panics on zero. Raising the limit only when the frame time
-        // exceeds it keeps a zero frame time, which steps with game time frozen, away from it.
-        if let Some(mut virtual_time) = app.world_mut().get_resource_mut::<Time<Virtual>>()
-            && self.frame_time > virtual_time.max_delta()
-        {
-            virtual_time.set_max_delta(self.frame_time);
-        }
+        use_frame_time(&mut app, self.frame_time);
         // Bevy's first update only notes the time it ran and advances nothing, so the
         // first step would add no game time. Noting the clock's start here instead makes
         // every step, the first included, advance one frame time.
@@ -202,6 +193,21 @@ impl DriverBuilder {
     }
 }
 
+/// Makes each update of `app` advance game time by `frame_time`.
+fn use_frame_time(app: &mut App, frame_time: Duration) {
+    app.insert_resource(TimeUpdateStrategy::ManualDuration(frame_time));
+    // Bevy clamps each frame's virtual time to `max_delta`, 250 ms unless the game set
+    // another, to skip time lost to a stall. A driven step loses none, so a longer frame
+    // time would lose game time and `FixedUpdate` runs on every step (#56). Bevy's
+    // `set_max_delta` panics on zero. Raising the limit only when the frame time exceeds
+    // it keeps a zero frame time, which steps with game time frozen, away from it.
+    if let Some(mut virtual_time) = app.world_mut().get_resource_mut::<Time<Virtual>>()
+        && frame_time > virtual_time.max_delta()
+    {
+        virtual_time.set_max_delta(frame_time);
+    }
+}
+
 impl Driver {
     /// Drives `app` with the default options. The app must be built, with its plugins
     /// added, and must not have run.
@@ -212,6 +218,27 @@ impl Driver {
     /// Options for driving `app`. See [`Driver::new`] for what the app must be.
     pub fn builder(app: App) -> DriverBuilder {
         DriverBuilder { app, frame_time: Duration::from_secs_f64(1.0 / 60.0), out: None, watchdog: Duration::from_secs(60), recording_formats: RecordingFormat::defaults(), paced: false, name: None }
+    }
+
+    /// Sets the game time each step advances from the next step on, as
+    /// [`DriverBuilder::frame_time`] sets it at the start, such as 1 ms to look at a
+    /// quick animation step by step. It raises `Time<Virtual>`'s `max_delta` as
+    /// [`DriverBuilder::build`] does, so a frame time above 250 ms still advances whole.
+    ///
+    /// Steps stay steps: [`Driver::step`] and the `max_frames` of [`Driver::step_until`]
+    /// count frames, so a slowed game takes more of them to cover the same game time. A
+    /// running recording keeps the frame rate it started with, one frame per step, so the
+    /// steps after a change play slower or faster than game time. Their sound is
+    /// stretched or squeezed to the recording's frame time, pitch included, so it stays
+    /// in step with the frames.
+    pub fn set_frame_time(&mut self, frame_time: Duration) -> &mut Self {
+        self.call(|| format!("set_frame_time({frame_time:?})"), |driver| {
+            use_frame_time(&mut driver.app, frame_time);
+            driver.frame_time = frame_time;
+            Ok(())
+        })
+        .ok();
+        self
     }
 
     /// Steps taken so far.
