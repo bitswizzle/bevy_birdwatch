@@ -46,6 +46,9 @@ or an exit code raises the minor version.
   from its sound. The MP4 keeps the frame time exactly. The animated PNG takes the
   closest fraction its 16-bit delay holds, 2/15 s for 1/7.5 s, and holds a frame up to
   65,535 s rather than 65.535 s (#63).
+- Two drivers that record under one name into one folder keep their frames and sound in
+  scratch files of their own. They shared one, so the second start emptied the first's
+  sound, and the second stop wrote a WAV of no samples.
 
 ## 0.1.0 - 2026-12-05
 

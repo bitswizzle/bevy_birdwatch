@@ -6,9 +6,10 @@
 //! [`RecordingFormat`]s when the recording stops.
 
 use std::{
-    fs::File,
-    io::{BufReader, BufWriter, Read, Write},
+    fs::{File, OpenOptions},
+    io::{BufReader, BufWriter, ErrorKind, Read, Write},
     path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
     time::Duration,
 };
 
@@ -149,9 +150,25 @@ struct Scratch {
 }
 
 impl Scratch {
-    fn create(path: PathBuf) -> Result<Self, DriveError> {
-        let file = File::create(&path).map_err(|e| DriveError::Io(format!("cannot create {}: {e}", path.display())))?;
-        Ok(Self { path, writer: Some(BufWriter::new(file)) })
+    /// Creates a scratch file of `kind`, such as `frames`, for recording `name` in `out`,
+    /// as `.<name>.<process>-<count>.<kind>`. No other file has that path: the process
+    /// id and a count across the process tell recordings apart, and the file is created
+    /// only where none exists. Two drivers recording under one name into one folder
+    /// shared a path before, so the second start emptied the first's file.
+    fn create(out: &Path, name: &str, kind: &str) -> Result<Self, DriveError> {
+        static CREATED: AtomicU64 = AtomicU64::new(0);
+        // A file can already hold a path when a process with the same id crashed while
+        // recording, so the count moves on past it. The bound only stops a folder that
+        // answers every path as taken.
+        for _ in 0..1000 {
+            let path = out.join(format!(".{name}.{}-{}.{kind}", std::process::id(), CREATED.fetch_add(1, Ordering::Relaxed)));
+            match OpenOptions::new().write(true).create_new(true).open(&path) {
+                Ok(file) => return Ok(Self { path, writer: Some(BufWriter::new(file)) }),
+                Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(DriveError::Io(format!("cannot create {}: {e}", path.display()))),
+            }
+        }
+        Err(DriveError::Io(format!("cannot create a scratch file for recording {name:?} in {}: every path tried was taken", out.display())))
     }
 
     fn write(&mut self, bytes: &[u8]) -> Result<(), DriveError> {
@@ -265,9 +282,9 @@ impl Recording {
         let keeps_pictures = formats.iter().any(|format| format.writes_picture());
         let sound_start = mixer.filter(|_| formats.iter().any(|format| format.writes_sound()));
         if !keeps_pictures && sound_start.is_none() { return Err(DriveError::NoSound); }
-        let pictures = if keeps_pictures { Some(Scratch::create(out.join(format!(".{name}.frames")))?) } else { None };
+        let pictures = if keeps_pictures { Some(Scratch::create(out, name, "frames")?) } else { None };
         let sound = match sound_start {
-            Some(start) => Some(Sound { file: Scratch::create(out.join(format!(".{name}.sound")))?, samples: 0, start }),
+            Some(start) => Some(Sound { file: Scratch::create(out, name, "sound")?, samples: 0, start }),
             None => None,
         };
         Ok(Self { name: name.to_string(), frames: Frames { pictures, size: None, count: 0, frame_time, sound } })
@@ -353,8 +370,7 @@ pub(crate) fn write_stitched(name: &str, mut parts: Vec<Frames>, labels: Option<
     let count = parts.iter().map(|part| part.count).min().unwrap_or(0);
     if count == 0 { return Ok(()); }
     let (pictures, size) = if formats.iter().any(|format| format.writes_picture()) {
-        // The first part's own scratch file can sit in `out` under the recording's name.
-        let mut pictures = Scratch::create(out.join(format!(".{name}.stitched.frames")))?;
+        let mut pictures = Scratch::create(out, name, "stitched-frames")?;
         let size = stitch(&parts, count, labels, &mut pictures)?;
         pictures.close()?;
         (Some(pictures), Some(size))
@@ -829,6 +845,23 @@ mod tests {
         assert_eq!(stretch(&[1.0, 1.0, 2.0, 2.0, 3.0, 3.0, 4.0, 4.0], 2), [1.0, 1.0, 3.0, 3.0]);
         assert_eq!(stretch(&[], 3), [0.0; 6]);
         assert_eq!(stretch(&step, 0), [0.0; 0]);
+    }
+
+    /// Pins a review finding on #61: two recordings of one name in one folder keep their
+    /// frames in files of their own, and the second's start leaves the first's alone.
+    #[test]
+    fn recordings_of_one_name_keep_their_own_frames() {
+        let out = crate::out::default_folder();
+        std::fs::create_dir_all(&out).unwrap();
+        let start = || Recording::start("twin", &out, &[RecordingFormat::AnimatedPng], Duration::from_secs_f64(1.0 / 60.0), None).unwrap();
+        let mut first = start();
+        first.frames.pictures.as_mut().expect("an animated PNG keeps frames").write(&[1, 2, 3, 4]).unwrap();
+        let second = start();
+        let path = |recording: &Recording| recording.frames.pictures.as_ref().unwrap().path.clone();
+        assert_ne!(path(&first), path(&second));
+        drop(second);
+        let first = first.into_frames().unwrap();
+        assert_eq!(std::fs::read(&first.pictures.as_ref().unwrap().path).unwrap(), [1, 2, 3, 4], "the second recording touched the first's frames");
     }
 
     /// Pins #61: only a format that writes sound makes a recording collect it.

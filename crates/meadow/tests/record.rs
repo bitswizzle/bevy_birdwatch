@@ -405,11 +405,19 @@ fn an_mp4_carries_the_sound_as_opus() -> Result<(), DriveError> {
     Ok(())
 }
 
-/// The scratch files in `out`, hidden files a recording keeps there while it runs, sorted.
+/// The scratch files in `out`, hidden files a recording keeps there while it runs, sorted,
+/// each as `.<recording>.<kind>`: the part between, which keeps recordings of one name
+/// apart, is left out.
 fn scratch_files(out: &Path) -> Vec<String> {
-    let mut names: Vec<String> = std::fs::read_dir(out).unwrap().map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned()).filter(|name| name.starts_with('.')).collect();
-    names.sort();
-    names
+    let names = std::fs::read_dir(out).unwrap().map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned()).filter(|name| name.starts_with('.'));
+    let mut kinds: Vec<String> = names
+        .map(|name| {
+            let parts: Vec<&str> = name.split('.').collect();
+            format!(".{}.{}", parts[1], parts[parts.len() - 1])
+        })
+        .collect();
+    kinds.sort();
+    kinds
 }
 
 /// Pins #61: a recording streams its sound to a scratch file only when one of its formats
@@ -560,5 +568,30 @@ fn a_slowed_recording_plays_in_slow_motion() -> Result<(), DriveError> {
     let (normal, slowed) = left.split_at(12 * 800);
     assert!((86..=90).contains(&rising(normal)), "{} crossings at 1/60 s", rising(normal));
     assert!((7..=10).contains(&rising(slowed)), "{} crossings in the slowed half, not about 9 for 44 Hz", rising(slowed));
+    Ok(())
+}
+
+/// The stereo frames of a 16-bit stereo WAV.
+fn wav_frames(path: &Path) -> usize {
+    wav_left(&std::fs::read(path).unwrap()).len()
+}
+
+/// Pins a review finding on #61: two drivers that record under one name into one folder
+/// keep their sound apart. Their scratch files shared a path, so the second start emptied
+/// the first's sound, and the second stop wrote a WAV of no samples.
+#[test]
+fn recordings_of_one_name_in_one_folder_keep_their_own_sound() -> Result<(), DriveError> {
+    let out = std::env::temp_dir().join(format!("birdwatch-one-folder-{}", std::process::id()));
+    let driver = || Driver::builder(server(true)).out(&out).recording_formats([RecordingFormat::Wav]).build();
+    let (mut first, mut second) = (driver()?, driver()?);
+    first.start_recording("clip")?;
+    first.step(3)?;
+    second.start_recording("clip")?;
+    second.step(2)?;
+    first.step(1)?;
+    assert_eq!(wav_frames(&first.stop_recording()?[0]), 4 * 800, "the first driver's sound");
+    assert_eq!(wav_frames(&second.stop_recording()?[0]), 2 * 800, "the second driver's sound");
+    drop((first, second));
+    std::fs::remove_dir_all(&out).ok();
     Ok(())
 }
