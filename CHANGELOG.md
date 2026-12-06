@@ -18,6 +18,11 @@ or an exit code raises the minor version.
 - A recording streams its sound to a scratch file, as it does its frames, so a long
   recording no longer holds about 23 MB of sound per minute in memory. It collects sound
   only when one of its formats writes sound (#61).
+- A recording no longer rounds a frame time that is not one over a whole number of
+  seconds, such as 1/7.5 s, to the millisecond, which let a long MP4's picture drift
+  from its sound. The MP4 keeps the frame time exactly. The animated PNG takes the
+  closest fraction its 16-bit delay holds, 2/15 s for 1/7.5 s, and holds a frame up to
+  65,535 s rather than 65.535 s (#63).
 
 ## 0.1.0 - unreleased
 

@@ -83,11 +83,11 @@ fn recorded_frames_are_as_complete_as_shots() -> Result<(), DriveError> {
     Ok(())
 }
 
-/// Pins the frame rate a frame time gives: one over a whole number of seconds exactly,
-/// anything else to the millisecond, since animated PNG delays are 16-bit fractions.
+/// Pins the frame rate a frame time gives: the closest fraction an animated PNG's two
+/// 16-bit numbers hold, which keeps 1/30 s exact and plays 1/7.5 s at 2/15 s (#63).
 #[test]
 fn a_recording_plays_at_the_frame_rate() -> Result<(), DriveError> {
-    for (frame_time, delay) in [(1.0 / 30.0, (1, 30)), (1.0 / 7.5, (133, 1000))] {
+    for (frame_time, delay) in [(1.0 / 30.0, (1, 30)), (1.0 / 7.5, (2, 15))] {
         let mut bw = Driver::builder(meadow::app(headless(DefaultPlugins.build(), default()))).frame_time(std::time::Duration::from_secs_f64(frame_time)).build()?;
         bw.step(2)?;
         bw.start_recording("rate")?;
@@ -129,6 +129,31 @@ fn a_recording_also_writes_av1_video() -> Result<(), DriveError> {
     let mp4 = files.iter().find(|f| f.extension().is_some_and(|e| e == "mp4")).expect("an MP4");
     let probed = probe(mp4);
     assert!(probed.contains("codec_name=av1") && probed.contains("nb_read_frames=60") && probed.contains("avg_frame_rate=60/1"), "ffprobe: {probed}");
+    Ok(())
+}
+
+/// Pins #63: an MP4 at a frame time that is not one over a whole number of seconds keeps
+/// game time exactly. 75 frames of 1/7.5 s last 10 s, within one 20 ms Opus packet, and
+/// with the `opus` feature its sound ends with it. At the millisecond the video lasted
+/// 9.975 s.
+#[cfg(any(feature = "av1", feature = "opus"))]
+#[test]
+fn an_mp4_keeps_exact_time() -> Result<(), DriveError> {
+    let app = meadow::app(headless(DefaultPlugins.build(), default()));
+    let mut bw = Driver::builder(app).frame_time(std::time::Duration::from_secs_f64(1.0 / 7.5)).recording_formats([RecordingFormat::Mp4]).build()?;
+    bw.step(2)?;
+    bw.start_recording("slow")?;
+    bw.step(75)?;
+    let files = bw.stop_recording()?;
+    let streams = ffprobe(&files[0], &["-show_entries", "stream=codec_name,duration", "-of", "csv=p=0"]);
+    let duration = |codec: &str| -> Option<f64> { streams.lines().find_map(|line| line.strip_prefix(codec)?.strip_prefix(',')?.parse().ok()) };
+    let video = duration("av1").unwrap_or_else(|| panic!("no AV1 track: {streams}"));
+    assert!((video - 10.0).abs() <= 0.02, "the video lasts {video} s: {streams}");
+    #[cfg(feature = "opus")]
+    {
+        let sound = duration("opus").unwrap_or_else(|| panic!("no Opus track: {streams}"));
+        assert!((sound - video).abs() <= 0.02, "the sound lasts {sound} s and the video {video} s");
+    }
     Ok(())
 }
 

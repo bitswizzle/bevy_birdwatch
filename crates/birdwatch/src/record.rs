@@ -448,24 +448,65 @@ impl Sound {
     }
 }
 
-/// How long each frame shows, as a fraction of a second.
-#[derive(Clone, Copy, Debug)]
+/// How long each frame shows, as fractions of a second.
+#[derive(Clone, Copy, Debug, PartialEq)]
 struct FrameRate {
-    num: u16,
-    den: u16,
+    /// The frame time exactly, as a reduced fraction of its nanoseconds over a second, for
+    /// the MP4. The sound counts samples of the same game time, so the two stay in step
+    /// over any length (#63).
+    exact: (u64, u64),
+    /// The fraction closest to the frame time that an animated PNG's delay holds, two
+    /// 16-bit numbers. Frame times over 65,535 s play for that long.
+    apng: (u16, u16),
 }
 
 impl FrameRate {
-    /// `frame_time` as one over a whole number, such as 1/60 s, when it is one, else to
-    /// the millisecond, since animated PNG delays are fractions of two 16-bit numbers. A
-    /// `Duration` holds whole nanoseconds, so 1/60 s is 16,666,666 ns, and the check
-    /// allows that rounding.
     fn of(frame_time: Duration) -> Self {
-        let per_second = (1.0 / frame_time.as_secs_f64()).round();
-        if (per_second * frame_time.as_secs_f64() - 1.0).abs() < 1e-6 && (1.0..=f64::from(u16::MAX)).contains(&per_second) {
-            return Self { num: 1, den: per_second as u16 };
+        // A frame time of zero freezes game time, and no fraction of zero plays: an MP4
+        // needs a positive time base, and viewers play a PNG delay of zero as fast as
+        // they can or as a default. Such a recording plays at 1 ms a frame.
+        let nanos = if frame_time.is_zero() { 1_000_000 } else { frame_time.as_nanos() };
+        let nanos = u64::try_from(nanos).unwrap_or(u64::MAX);
+        let common = gcd(nanos, 1_000_000_000);
+        Self { exact: (nanos / common, 1_000_000_000 / common), apng: closest_u16_fraction(u128::from(nanos), 1_000_000_000) }
+    }
+}
+
+fn gcd(mut a: u64, mut b: u64) -> u64 {
+    while b != 0 { (a, b) = (b, a % b); }
+    a
+}
+
+/// The fraction `n / d` closest to `p / q`, with `n` and `d` from 1 to 65,535 each: the
+/// last continued-fraction convergent of `p / q` within those bounds, or the
+/// semiconvergent after it when that one is closer, as the theory of best rational
+/// approximations gives. A `Duration` holds whole nanoseconds, so 1/60 s arrives as
+/// 16,666,667 ns, and this still finds 1/60.
+fn closest_u16_fraction(p: u128, q: u128) -> (u16, u16) {
+    const MAX: u128 = u16::MAX as u128;
+    if p >= MAX * q { return (u16::MAX, 1); }
+    if p * MAX <= q { return (1, u16::MAX); }
+    // `(h1, k1)` is the latest convergent and `(h0, k0)` the one before.
+    let (mut h0, mut k0, mut h1, mut k1) = (0u128, 1u128, 1u128, 0u128);
+    let (mut num, mut den) = (p, q);
+    loop {
+        let a = num / den;
+        let (h2, k2) = (a * h1 + h0, a * k1 + k0);
+        if h2 > MAX || k2 > MAX {
+            // The first two convergents always fit, so `k1` is at least 1 here, and `h1`
+            // is 0 only for the first, `0 / 1`, which bounds nothing.
+            let t = (MAX - h0).checked_div(h1).unwrap_or(MAX).min((MAX - k0) / k1);
+            let semi = (t * h1 + h0, t * k1 + k0);
+            // `|n / d - p / q|` compared as `|n q - p d| / d` across both candidates.
+            let off = |(n, d): (u128, u128)| (n * q).abs_diff(p * d);
+            let semi_closer = t > 0 && off(semi) * k1 < off((h1, k1)) * semi.1;
+            let (n, d) = if semi_closer { semi } else { (h1, k1) };
+            return (n as u16, d as u16);
         }
-        Self { num: (frame_time.as_secs_f64() * 1000.0).round().clamp(1.0, f64::from(u16::MAX)) as u16, den: 1000 }
+        (h0, k0, h1, k1) = (h1, k1, h2, k2);
+        let rest = num - a * den;
+        if rest == 0 { return (h1 as u16, k1 as u16); }
+        (num, den) = (den, rest);
     }
 }
 
@@ -475,7 +516,7 @@ fn write_apng(frames: &Frames, rate: FrameRate, out: &Path) -> Result<(), Box<dy
     encoder.set_color(png::ColorType::Rgba);
     encoder.set_depth(png::BitDepth::Eight);
     encoder.set_animated(frames.count, 0)?;
-    encoder.set_frame_delay(rate.num, rate.den)?;
+    encoder.set_frame_delay(rate.apng.0, rate.apng.1)?;
     let mut writer = encoder.write_header()?;
     for frame in frames.read()? {
         writer.write_image_data(&frame?)?;
@@ -533,7 +574,7 @@ mod av1 {
         let encoder = EncoderConfig {
             width: w,
             height: h,
-            time_base: Rational::new(u64::from(rate.num), u64::from(rate.den)),
+            time_base: Rational::new(rate.exact.0, rate.exact.1),
             bit_depth: 8,
             chroma_sampling: ChromaSampling::Cs420,
             pixel_range: PixelRange::Limited,
@@ -546,7 +587,7 @@ mod av1 {
             ..Default::default()
         };
         let mut ctx: Context<u8> = Config::new().with_encoder_config(encoder).with_threads(0).new_context()?;
-        let seconds_per_frame = f64::from(rate.num) / f64::from(rate.den);
+        let seconds_per_frame = rate.exact.0 as f64 / rate.exact.1 as f64;
         let builder = MuxerBuilder::new(BufWriter::new(File::create(out)?)).video(VideoCodec::Av1, width, height, 1.0 / seconds_per_frame);
         #[cfg(feature = "opus")]
         let (builder, mut sound) = match &frames.sound {
@@ -652,16 +693,58 @@ mod av1 {
     }
 }
 
-#[cfg(all(test, feature = "audio"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
     /// Mixer samples in one step at 60 a second: 800 stereo frames.
+    #[cfg(feature = "audio")]
     const STEP: usize = 1600;
+
+    /// Pins #63: the MP4 takes the frame time exactly, and the animated PNG the closest
+    /// fraction of two 16-bit numbers, which is exact for the frame times that were exact
+    /// before, 2/15 s for 1/7.5 s, and capped at 65,535 s. A frame time of zero plays at
+    /// 1 ms a frame, as before.
+    #[test]
+    fn a_frame_time_becomes_exact_and_closest_fractions() {
+        let cases = [
+            (Duration::from_secs_f64(1.0 / 60.0), (16_666_667, 1_000_000_000), (1, 60)),
+            (Duration::from_secs_f64(1.0 / 30.0), (33_333_333, 1_000_000_000), (1, 30)),
+            (Duration::from_secs_f64(1.0 / 144.0), (1_736_111, 250_000_000), (1, 144)),
+            (Duration::from_millis(40), (1, 25), (1, 25)),
+            (Duration::from_secs_f64(1.0 / 7.5), (133_333_333, 1_000_000_000), (2, 15)),
+            (Duration::from_millis(1500), (3, 2), (3, 2)),
+            (Duration::from_secs(70), (70, 1), (70, 1)),
+            (Duration::from_secs(100_000), (100_000, 1), (u16::MAX, 1)),
+            (Duration::from_nanos(1), (1, 1_000_000_000), (1, u16::MAX)),
+            (Duration::ZERO, (1, 1000), (1, 1000)),
+        ];
+        for (frame_time, exact, apng) in cases {
+            assert_eq!(FrameRate::of(frame_time), FrameRate { exact, apng }, "{frame_time:?}");
+        }
+    }
+
+    /// The closest 16-bit fraction is the closest of every fraction with a denominator
+    /// up to 65,535, checked by brute force on values whose continued fractions run past
+    /// the bounds.
+    #[test]
+    fn the_closest_fraction_beats_every_other() {
+        for (p, q) in [(133_333_333u128, 1_000_000_000u128), (314_159_265, 100_000_000), (16_666_667, 1_000_000_000), (1_234_567, 1_000_000), (999_999_999, 1_000_000_000)] {
+            let (n, d) = closest_u16_fraction(p, q);
+            let off = |n: u128, d: u128| (n * q).abs_diff(p * d) as f64 / (d * q) as f64;
+            let found = off(u128::from(n), u128::from(d));
+            for d in 1..=u128::from(u16::MAX) {
+                // The closest numerator for this denominator rounds `p d / q`.
+                let n = ((p * d + q / 2) / q).clamp(1, u128::from(u16::MAX));
+                assert!(found <= off(n, d), "{p}/{q}: {n}/{d} beats the found fraction");
+            }
+        }
+    }
 
     /// Pins #61: a recording's sound streams to its scratch file. Over a minute of steps
     /// at 60 a second, the sound waiting in memory stays below two steps' worth, the file
     /// holds every sample, and dropping the recording removes the file.
+    #[cfg(feature = "audio")]
     #[test]
     fn a_long_recording_holds_its_sound_on_disk() {
         let out = crate::out::default_folder();
@@ -683,6 +766,7 @@ mod tests {
     }
 
     /// Pins #61: only a format that writes sound makes a recording collect it.
+    #[cfg(feature = "audio")]
     #[test]
     fn only_a_format_with_sound_collects_it() {
         let out = crate::out::default_folder();
