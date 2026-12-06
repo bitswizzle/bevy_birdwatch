@@ -169,3 +169,21 @@ fn a_game_s_own_shadow_lod_origin_wins() -> Result<(), DriveError> {
     assert_eq!(shadow_lod_origin(&mut bw), Some(cameras.window));
     Ok(())
 }
+
+/// Pins #77 against a game that answers birdwatch's own marker: an observer that marks
+/// the higher camera whenever another entity gets `ShadowLodOrigin` runs inside
+/// birdwatch's insert, and its marker wins once the step is over. Birdwatch's marker on
+/// the lower camera stayed, and Bevy's lowest-entity rule took it.
+#[test]
+fn a_game_s_marker_placed_in_answer_to_birdwatch_s_wins() -> Result<(), DriveError> {
+    let (mut bw, cameras) = with_texture_cameras()?;
+    bw.world_mut().add_observer(move |insert: On<Insert<ShadowLodOrigin>>, mut commands: Commands| {
+        if insert.entity != cameras.higher { commands.entity(cameras.higher).insert(ShadowLodOrigin); }
+    });
+    // Birdwatch moves its marker to the lower camera once it joins the window.
+    bw.world_mut().entity_mut(cameras.lower).insert(RenderTarget::Window(WindowRef::Primary));
+    bw.step(1)?;
+    assert_eq!(shadow_lod_origin(&mut bw), Some(cameras.higher));
+    assert!(!bw.world().entity(cameras.lower).contains::<ShadowLodOrigin>(), "birdwatch's marker stayed on the lower camera");
+    Ok(())
+}

@@ -285,10 +285,15 @@ fn redirect_screenshot(add: On<Add<Screenshot>>, mut screenshots: Query<&mut Scr
 #[derive(Component)]
 struct ChosenShadowLodOrigin;
 
-/// Set while [`mark_shadow_lod_origin`] inserts Bevy's `ShadowLodOrigin`, so
-/// [`yield_shadow_lod_origin`] can tell that insert from the game's.
+/// The camera [`mark_shadow_lod_origin`] is inserting Bevy's `ShadowLodOrigin` on, while
+/// it does, so [`yield_shadow_lod_origin`] can tell that insert from the game's.
+///
+/// It names the camera rather than holding a flag because a game's observer of that
+/// insert runs inside it, and its own insert on another entity lands in the same flush.
+/// A flag hid that insert too, and both markers stayed, so Bevy's lowest-entity rule could
+/// take birdwatch's over the game's.
 #[derive(Resource, Default)]
-struct MarkingShadowLodOrigin(bool);
+struct MarkingShadowLodOrigin(Option<Entity>);
 
 /// Point and spot light shadows take their level-of-detail origin from the lowest entity
 /// marked `ShadowLodOrigin`, else from the lowest camera on any window, else from the
@@ -331,9 +336,9 @@ fn mark_shadow_lod_origin(world: &mut World) {
         }
     }
     if let Some(entity) = chosen && !kept {
-        world.resource_mut::<MarkingShadowLodOrigin>().0 = true;
+        world.resource_mut::<MarkingShadowLodOrigin>().0 = Some(entity);
         world.entity_mut(entity).insert((ShadowLodOrigin, ChosenShadowLodOrigin));
-        world.resource_mut::<MarkingShadowLodOrigin>().0 = false;
+        world.resource_mut::<MarkingShadowLodOrigin>().0 = None;
     }
 }
 
@@ -342,7 +347,7 @@ fn mark_shadow_lod_origin(world: &mut World) {
 /// the game's until the next step. On the camera [`mark_shadow_lod_origin`] chose, the
 /// marker becomes the game's, so a later choice never takes it away.
 fn yield_shadow_lod_origin(insert: On<Insert<bevy::camera::ShadowLodOrigin>>, marking: Res<MarkingShadowLodOrigin>, chosen: Query<Entity, With<ChosenShadowLodOrigin>>, mut commands: Commands) {
-    if marking.0 { return; }
+    if marking.0 == Some(insert.entity) { return; }
     for entity in &chosen {
         if entity == insert.entity {
             commands.entity(entity).try_remove::<ChosenShadowLodOrigin>();

@@ -55,6 +55,9 @@ or an exit code raises the minor version.
   with `DriveError::BadWindow`, and a served game exits with code 2, where making the
   offscreen image panicked for a window such as 65536x65536. `--window` refuses a side past
   16384 physical pixels before starting the game (#97).
+- A `ShadowLodOrigin` a game's observer inserts on another entity in answer to
+  birdwatch's own marker wins, as any marker the game places does. Birdwatch's marker
+  stayed beside it and, on a lower entity, took the origin (#77).
 - A recording streams its sound to a scratch file, as it does its frames, so a long
   recording no longer holds about 23 MB of sound per minute in memory. It collects sound
   only when one of its formats writes sound (#61).
