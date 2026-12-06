@@ -671,7 +671,7 @@ fn write_wav(sound: &Sound, out: &Path) -> Result<(), Box<dyn std::error::Error>
 
 #[cfg(feature = "av1")]
 mod av1 {
-    use std::{fs::File, io::BufWriter, path::Path};
+    use std::{fs::File, io::BufWriter, ops::Range, path::Path};
 
     use muxide::api::MuxerBuilder;
     #[cfg(feature = "opus")]
@@ -745,7 +745,99 @@ mod av1 {
         #[cfg(feature = "opus")]
         for (pts, data) in sound { muxer.write_audio(pts, &data)?; }
         muxer.finish()?;
+        // muxide gives the last video frame the duration of the one before it, and one
+        // tick of its 90 kHz clock when there is none, and neither 0.2 nor 0.5 lets a
+        // caller set it. A recording of one step of 1 s therefore played for 11 µs, so its
+        // file is patched once written. A recording of more steps keeps muxide's duration,
+        // which is within a tick of the frame time.
+        if frames.count == 1 {
+            let mut mp4 = std::fs::read(out)?;
+            lengthen_lone_frame(&mut mp4, rate.exact).ok_or("muxide wrote an MP4 whose lone video frame cannot be given its duration")?;
+            std::fs::write(out, mp4)?;
+        }
         Ok(())
+    }
+
+    /// Gives the lone frame of `mp4`'s video track the duration `seconds`, a fraction, in
+    /// its sample table, and sets the track's and the movie's durations to match. Every
+    /// field keeps its width, so no box changes size. Returns None, leaving `mp4` as it
+    /// was, when `mp4` has no video track of one sample.
+    fn lengthen_lone_frame(mp4: &mut [u8], seconds: (u64, u64)) -> Option<()> {
+        let moov = child(mp4, 0..mp4.len(), b"moov")?;
+        let mvhd = child(mp4, moov.clone(), b"mvhd")?;
+        let video = boxes(mp4, moov).into_iter().filter(|(kind, _)| kind == b"trak").map(|(_, trak)| trak).find(|trak| {
+            let hdlr = child(mp4, trak.clone(), b"mdia").and_then(|mdia| child(mp4, mdia, b"hdlr"));
+            // A handler's type follows its version, flags, and 4 bytes of `pre_defined`.
+            hdlr.is_some_and(|hdlr| mp4.get(hdlr.start + 8..hdlr.start + 12) == Some(b"vide"))
+        })?;
+        let tkhd = child(mp4, video.clone(), b"tkhd")?;
+        let mdia = child(mp4, video, b"mdia")?;
+        let mdhd = child(mp4, mdia.clone(), b"mdhd")?;
+        let stts = child(mp4, mdia, b"minf").and_then(|minf| child(mp4, minf, b"stbl")).and_then(|stbl| child(mp4, stbl, b"stts"))?;
+        // `stts` holds its version and flags, its entry count, then each entry's sample
+        // count and duration.
+        if field(mp4, stts.start + 4, 4)? != 1 || field(mp4, stts.start + 8, 4)? != 1 { return None; }
+        let ((media_scale, media_duration), (movie_scale, movie_duration)) = (header_times(mp4, mdhd.start), header_times(mp4, mvhd.start));
+        // `tkhd` has a track id and 4 reserved bytes between its times and its duration.
+        let track_duration = if mp4.get(tkhd.start) == Some(&1) { (tkhd.start + 28, 8) } else { (tkhd.start + 20, 4) };
+        // Every field is read before any is set, so a missing one leaves `mp4` as it was.
+        let (media_scale, movie_scale) = (field(mp4, media_scale, 4)?.max(1), field(mp4, movie_scale, 4)?);
+        let movie_length = field(mp4, movie_duration.0, movie_duration.1)?;
+        field(mp4, media_duration.0, media_duration.1)?;
+        field(mp4, track_duration.0, track_duration.1)?;
+        let ticks = u32::try_from((u128::from(seconds.0) * u128::from(media_scale) + u128::from(seconds.1) / 2) / u128::from(seconds.1)).ok()?;
+        // Rounded down into the movie's timescale, as muxide converts.
+        let movie_ticks = u64::from(ticks) * movie_scale / media_scale;
+        set(mp4, stts.start + 12, 4, u64::from(ticks));
+        set(mp4, media_duration.0, media_duration.1, u64::from(ticks));
+        set(mp4, track_duration.0, track_duration.1, movie_ticks);
+        set(mp4, movie_duration.0, movie_duration.1, movie_length.max(movie_ticks));
+        Some(())
+    }
+
+    /// Where an `mvhd` or `mdhd` box whose payload starts at `start` holds its 4-byte
+    /// timescale, and its duration with its width in bytes. Version 1 widens the times
+    /// before them and the duration to 8 bytes.
+    fn header_times(mp4: &[u8], start: usize) -> (usize, (usize, usize)) {
+        if mp4.get(start) == Some(&1) { (start + 20, (start + 24, 8)) } else { (start + 12, (start + 16, 4)) }
+    }
+
+    /// The big-endian number of `width` bytes at `at`, None past the end of `mp4`.
+    fn field(mp4: &[u8], at: usize, width: usize) -> Option<u64> {
+        Some(mp4.get(at..at.checked_add(width)?)?.iter().fold(0, |value, byte| value << 8 | u64::from(*byte)))
+    }
+
+    /// Writes `value` as the big-endian number of `width` bytes at `at`, which [`field`]
+    /// has read, so it lies within `mp4`. A value too wide for the field keeps its low
+    /// bytes, which a duration of a single frame never needs.
+    fn set(mp4: &mut [u8], at: usize, width: usize, value: u64) {
+        mp4[at..at + width].copy_from_slice(&value.to_be_bytes()[8 - width..]);
+    }
+
+    /// The first box of `kind` directly inside `within` of `mp4`, as its payload's range.
+    fn child(mp4: &[u8], within: Range<usize>, kind: &[u8; 4]) -> Option<Range<usize>> {
+        boxes(mp4, within).into_iter().find(|(found, _)| found == kind).map(|(_, payload)| payload)
+    }
+
+    /// The boxes directly inside `within` of `mp4`, each as its type and its payload's
+    /// range, as ISO/IEC 14496-12 lays them out: a 32-bit size and a type, where a size of
+    /// 1 puts a 64-bit size after the type and a size of 0 runs to the end. A box that
+    /// runs past `within` ends the list.
+    fn boxes(mp4: &[u8], within: Range<usize>) -> Vec<([u8; 4], Range<usize>)> {
+        let mut found = Vec::new();
+        let mut at = within.start;
+        while let (Some(size), Some(kind)) = (field(mp4, at, 4), mp4.get(at + 4..at + 8)) {
+            let (header, size) = match size {
+                1 => (16, field(mp4, at + 8, 8)),
+                0 => (8, u64::try_from(within.end - at).ok()),
+                size => (8, Some(size)),
+            };
+            let end = size.and_then(|size| usize::try_from(size).ok()).filter(|&size| size >= header).and_then(|size| at.checked_add(size));
+            let Some(end) = end.filter(|&end| end <= within.end) else { break };
+            found.push((kind.try_into().expect("four bytes"), at + header..end));
+            at = end;
+        }
+        found
     }
 
     #[cfg(feature = "opus")]

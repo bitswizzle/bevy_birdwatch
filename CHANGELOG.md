@@ -67,6 +67,8 @@ or an exit code raises the minor version.
 - An MP4 records at any frame time. rav1e refuses a time base with a term past 32 bits,
   so at 5.000000001 s a recording that wrote before #63 failed. rav1e now takes the
   closest fraction it holds, and the MP4's timestamps stay exact.
+- An MP4 of one step plays its frame for the frame time. muxide gave a lone frame one
+  tick of its 90 kHz clock, so a step of 1 s made a video of 11 µs beside 1 s of sound.
 
 ## 0.1.0 - 2026-12-05
 
