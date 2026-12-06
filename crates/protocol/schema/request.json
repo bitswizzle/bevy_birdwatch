@@ -243,6 +243,54 @@
       ]
     },
     {
+      "description": "Tap the target with a finger on the touch screen: put it down and lift it, two\nframes in all.",
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
+          "const": "tap"
+        },
+        "target": {
+          "description": "What to tap.",
+          "$ref": "#/$defs/Target"
+        }
+      },
+      "required": [
+        "command",
+        "target"
+      ]
+    },
+    {
+      "description": "Put a finger down at `from`, move it to `to` in `steps` moves of a frame each, at\nleast one, and lift it there, `steps` frames and two more in all.",
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
+          "const": "swipe"
+        },
+        "from": {
+          "description": "Where the swipe starts.",
+          "$ref": "#/$defs/Target"
+        },
+        "steps": {
+          "description": "How many moves it takes from `from` to `to`.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "to": {
+          "description": "Where it ends.",
+          "$ref": "#/$defs/Target"
+        }
+      },
+      "required": [
+        "command",
+        "from",
+        "to",
+        "steps"
+      ]
+    },
+    {
       "description": "Press a key and keep it down, without stepping.",
       "type": "object",
       "properties": {

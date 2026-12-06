@@ -274,7 +274,7 @@ A scroll reaches picking as `PointerScroll` and Bevy's mouse input as a `MouseWh
 message. Bevy's UI does not scroll on wheel input by itself, so the game's own handling
 decides what moves.
 
-### Keyboard, mouse, and gamepads
+### Keyboard, mouse, touch, and gamepads
 
 Raw device input goes through device handles. Each handle's methods return the driver, so
 steps chain after them.
@@ -284,6 +284,10 @@ bw.keyboard().press(KeyCode::Escape)?.step(1)?.keyboard().release(KeyCode::Escap
 bw.keyboard().hold(KeyCode::KeyD, 30)?;   // down for exactly 30 steps
 bw.keyboard().type_text("Wren")?;         // one step per character, into the focused text field
 bw.mouse().hold(MouseButton::Left, 30)?;  // where the pointer is
+bw.touch(0).down(Vec2::new(200.0, 600.0))?.touch(1).down(Select::id("fire"))?.step(1)?;
+bw.touch(0).move_to(Vec2::new(260.0, 600.0))?.step(1)?.touch(0).up()?;
+bw.tap(Select::id("play"))?;                                    // down and up, two steps
+bw.swipe(Vec2::new(100.0, 100.0), Vec2::new(400.0, 100.0), 4)?; // four moves, six steps
 ```
 
 Keys arrive as Bevy's own `KeyboardInput` messages, so `ButtonInput<KeyCode>`,
@@ -303,6 +307,15 @@ Mouse buttons arrive as Bevy's own `MouseButtonInput` messages, so
 `ButtonInput<MouseButton>` sees them. Clicks and drags press the left button there too, as
 a real mouse does. With the `picking` feature, the mouse handle's buttons also reach
 picking at the pointer once a pointer action has placed it.
+
+Touches arrive as Bevy's own `TouchInput` messages, so `Touches` sees every finger that is
+down, each under its id. `touch(id)` is one finger: `down` and `move_to` take the targets
+pointer actions take, and each finger call takes no step. A finger goes down once before it
+moves or lifts. `tap` and `swipe` use the lowest id no finger holds, so a finger held
+elsewhere stays down. With the `picking` feature, each finger is also picking's touch
+pointer of its id, so a tap presses and clicks what is under it and a swipe drags and
+drops, as a click and a drag do. Touch moves neither the window's cursor nor the mouse
+pointer.
 
 Gamepads are virtual. Games see them as ordinary Bevy gamepads, and `headless` keeps
 gamepads plugged into the machine out:
@@ -608,6 +621,8 @@ birdwatch click text:PLAY                    # or id:play, name:Robin, 640,360
 birdwatch click "text:OK in id:dialog"       # OK inside the dialog; nth:2 takes the third match
 birdwatch click 'text:"Row in nth:2"'        # a value in double quotes is all text
 birdwatch drag id:feather id:basket
+birdwatch tap text:PLAY                      # a finger down and up, two frames
+birdwatch swipe 100,100 400,100              # four moves, or --steps N
 birdwatch scroll id:journal-list -120        # wheel down; positive turns it up, as in Bevy
 birdwatch key D --frames 30                  # KeyCode names, or D, Space, Shift, Esc ...
 birdwatch key W --down                       # held until `key W --up`
@@ -711,7 +726,7 @@ for `stop`.
 |---|---|---|
 | `winit` | yes | `headless` removes the OS window. winit needs a platform backend, such as Bevy's `x11` or `wayland` feature, which a windowed game already enables. |
 | `ui` | yes | Bevy's UI keeps drawing through the camera it would have used, and selectors find UI text and point at UI nodes. |
-| `picking` | yes | Clicks, drags, and scrolls. |
+| `picking` | yes | Clicks, drags, and scrolls, and touches as picking's touch pointers. |
 | `gamepad` | yes | Virtual gamepads. |
 | `gilrs` | yes | Gamepads plugged into the machine do not reach driven runs. Enables `gamepad`. |
 | `audio` | yes | Driven runs open no audio device. Their sound plays through birdwatch's mixer, and recordings keep it as a WAV. See [Sound](#sound). |

@@ -15,13 +15,9 @@ use bevy::{
         FromReflect,
     },
 };
-#[cfg(feature = "picking")]
-use birdwatch_protocol::Target;
-use birdwatch_protocol::{By, ProbeChange, Request, Response, Selector, Session, PROTOCOL, SESSION_DIR_VAR, SESSION_FILE};
+use birdwatch_protocol::{By, ProbeChange, Request, Response, Selector, Session, Target, PROTOCOL, SESSION_DIR_VAR, SESSION_FILE};
 
-#[cfg(feature = "picking")]
-use crate::Point;
-use crate::{Crop, DriveError, Driver, Select, ShotOptions};
+use crate::{Crop, DriveError, Driver, Point, Select, ShotOptions};
 
 /// Whether `birdwatch start` started this process to serve, which a game's `main` asks to
 /// choose between [`serve`] and its usual run. `start` names the session folder in
@@ -211,6 +207,8 @@ fn run(driver: &mut Driver, request: Request) -> Response {
         Request::Point { target } => point(target).and_then(|target| driver.point_at(target).map(|_| ())),
         #[cfg(not(feature = "picking"))]
         Request::Click { .. } | Request::Drag { .. } | Request::Scroll { .. } | Request::Point { .. } => Err(DriveError::FeatureDisabled { feature: "picking", needed_for: "point" }),
+        Request::Tap { target } => point(target).and_then(|target| driver.tap(target).map(|_| ())),
+        Request::Swipe { from, to, steps } => point(from).and_then(|from| point(to).and_then(|to| driver.swipe(from, to, steps).map(|_| ()))),
         Request::KeyPress { key } => key_code(&key).and_then(|key| driver.keyboard().press(key)).map(|_| ()),
         Request::KeyRelease { key } => key_code(&key).and_then(|key| driver.keyboard().release(key)).map(|_| ()),
         Request::KeyHold { key, frames } => key_code(&key).and_then(|key| driver.keyboard().hold(key, frames)).map(|_| ()),
@@ -272,7 +270,6 @@ fn select(selector: Selector) -> Result<Select, DriveError> {
 }
 
 /// `target` as a point to act on.
-#[cfg(feature = "picking")]
 fn point(target: Target) -> Result<Point, DriveError> {
     match target {
         Target::Position { x, y } => Ok(Point::At(Vec2::new(x, y))),

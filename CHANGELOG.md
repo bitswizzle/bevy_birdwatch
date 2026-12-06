@@ -5,6 +5,15 @@ Every release of `bevy_birdwatch`, `birdwatch`, `birdwatch-diff`, and
 release that breaks a public item, the script format, the report's fields, the protocol,
 or an exit code raises the minor version.
 
+## 0.1.x - unreleased
+
+### Added
+
+- Touch input: `Driver::touch` for several fingers at once, `Driver::tap` and
+  `Driver::swipe`, and `birdwatch tap` and `birdwatch swipe` with their protocol requests.
+  Fingers reach Bevy's `Touches` and, with the `picking` feature, picking's touch pointers
+  (#99).
+
 ## 0.1.0 - unreleased
 
 The first release on crates.io. Before it, games depended on the repository through Git,
