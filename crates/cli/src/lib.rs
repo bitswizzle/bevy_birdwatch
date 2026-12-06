@@ -28,7 +28,7 @@ pub const FAILED: u8 = 2;
 pub const GONE: u8 = 3;
 
 #[derive(Parser)]
-#[command(name = "birdwatch", about = "Drive a Bevy game served with bevy_birdwatch, one command per call")]
+#[command(name = "birdwatch", version, about = "Drive a Bevy game served with bevy_birdwatch, one command per call")]
 struct Cli {
     /// The session to act on, so several games can be served at once.
     #[arg(long, global = true, default_value = "default")]
@@ -1001,6 +1001,15 @@ mod tests {
         assert_eq!((tv.by, tv.within.unwrap().by), (By::Text("5\" screen".into()), By::Id("tv".into())));
         assert!(parse_selector("text:\"unclosed").is_err());
         assert!(parse_selector("text:\"closed\" early").is_err());
+    }
+
+    /// Pins `--version`, which a game's docs use to check that the installed command line
+    /// matches its bevy_birdwatch release: it prints the crate's version and exits 0.
+    #[test]
+    fn the_version_flag_prints_the_release() {
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let code = run(["birdwatch".to_string(), "--version".to_string()], &mut out, &mut err);
+        assert_eq!((code, String::from_utf8(out).unwrap().trim()), (OK, format!("birdwatch {}", env!("CARGO_PKG_VERSION")).as_str()));
     }
 
     /// Pins targets: `X,Y` is a position, anything else a selector.

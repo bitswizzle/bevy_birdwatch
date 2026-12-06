@@ -13,8 +13,10 @@ or an exit code raises the minor version.
   `Driver::swipe`, and `birdwatch tap` and `birdwatch swipe` with their protocol requests.
   Fingers reach Bevy's `Touches` and, with the `picking` feature, picking's touch pointers
   (#99).
+- `birdwatch --version`, which prints the command line's release, so a game's docs can
+  check it matches the game's bevy_birdwatch.
 
-## 0.1.0 - unreleased
+## 0.1.0 - 2026-12-05
 
 The first release on crates.io. Before it, games depended on the repository through Git,
 and its history holds breaking changes without releases. This entry describes the crates
