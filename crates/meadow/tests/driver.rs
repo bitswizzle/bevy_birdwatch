@@ -120,11 +120,15 @@ fn a_zero_frame_time_steps_with_game_time_frozen() -> Result<(), DriveError> {
     assert_eq!(game_time(&bw), Duration::ZERO);
     assert_eq!(bw.world().resource::<UpdateRuns>().0, 3, "Update ran once a step");
     // Three frame times of zero would make every step a stall. The threshold takes the
-    // 1 ms a recording plays such a step for, which a bare step stays well under.
+    // 1 ms a recording plays such a step for, so only steps of 3 ms or more count. A
+    // loaded test machine can make a step that long, so the test pins the rule rather
+    // than an empty list.
+    bw.step(27)?;
     let out = bw.out().to_path_buf();
     drop(bw);
     let report: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(out.join("report.json")).unwrap()).unwrap();
-    assert_eq!(report["stalls"], serde_json::json!([]), "steps at a zero frame time all counted as stalls");
+    let short: Vec<&serde_json::Value> = report["stalls"].as_array().unwrap().iter().filter(|stall| stall["ms"].as_f64().unwrap() < 3.0).collect();
+    assert!(short.is_empty(), "steps under 3 ms at a zero frame time counted as stalls: {short:?}");
     Ok(())
 }
 
@@ -962,5 +966,29 @@ fn pixels_and_regions_read_the_pond_s_colour() -> Result<(), DriveError> {
     assert!(across.spread[1] > 10.0, "a region across the pond's edge does not spread: {across:?}");
     assert!(matches!(bw.pixel(1280, 0), Err(DriveError::BadCrop { .. })));
     assert!(matches!(bw.measure(ShotOptions::default().crop(Crop::region(1200, 0, 100, 10))), Err(DriveError::BadCrop { .. })));
+    Ok(())
+}
+
+/// Pins the UI marker against a game that answers birdwatch's own marker, as #77's review
+/// found for the shadow LOD marker: an observer that marks the game's camera whenever
+/// another camera gets `IsDefaultUiCamera` runs inside birdwatch's insert, and its marker
+/// wins. A flag that hid every insert during birdwatch's own left both cameras marked,
+/// which Bevy rejects, so the UI lost its camera.
+#[test]
+fn a_game_ui_marker_placed_in_answer_to_birdwatch_s_wins() -> Result<(), DriveError> {
+    let mut bw = Driver::new(meadow_app())?;
+    bw.step_until_drawn(10)?;
+    let below = bw.world_mut().spawn((Camera2d, Camera { order: -1, ..default() })).id();
+    bw.step(1)?;
+    bw.world_mut().add_observer(move |insert: On<Insert<bevy::ui::IsDefaultUiCamera>>, mut commands: Commands| {
+        if insert.entity != below { commands.entity(below).insert(bevy::ui::IsDefaultUiCamera); }
+    });
+    // Birdwatch moves its marker to the higher camera as it appears. The step it does
+    // so on is the one that counts: a marker left there is gone a frame later.
+    let over = camera_over(bw.world_mut(), 1, 1);
+    bw.step(1)?;
+    let play = bw.find(Select::id("play"))?;
+    assert_eq!(ui_camera(&bw, play), Some(below), "the game's marker did not take the UI");
+    assert!(!bw.world().entity(over).contains::<bevy::ui::IsDefaultUiCamera>(), "birdwatch's marker stayed on the higher camera");
     Ok(())
 }

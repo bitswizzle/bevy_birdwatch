@@ -208,11 +208,14 @@ fn retarget_cameras(target: Res<OffscreenTarget>, primary: Single<Entity, With<P
 #[derive(Component)]
 struct ChosenUiCamera;
 
-/// Set while [`mark_ui_camera`] inserts Bevy's UI marker, so [`yield_ui_camera`] can tell
-/// that insert from the game's.
+/// The camera [`mark_ui_camera`] is inserting Bevy's UI marker on, so [`yield_ui_camera`]
+/// can tell that insert from the game's. It names the camera rather than holding a flag:
+/// a game observer that answers birdwatch's insert by marking another camera inserts
+/// inside it, and a flag hid that insert too, leaving two marked cameras, which Bevy
+/// rejects, so the UI had no camera for that frame.
 #[cfg(feature = "ui")]
 #[derive(Resource, Default)]
-struct MarkingUiCamera(bool);
+struct MarkingUiCamera(Option<Entity>);
 
 /// Bevy's UI draws through the highest-order camera on the primary window unless one is
 /// marked, and after [`retarget_cameras`] none is on it, so the camera the UI would have
@@ -250,9 +253,9 @@ fn mark_ui_camera(world: &mut World) {
         }
     }
     if let Some(entity) = chosen && !kept {
-        world.resource_mut::<MarkingUiCamera>().0 = true;
+        world.resource_mut::<MarkingUiCamera>().0 = Some(entity);
         world.entity_mut(entity).insert((IsDefaultUiCamera, ChosenUiCamera));
-        world.resource_mut::<MarkingUiCamera>().0 = false;
+        world.resource_mut::<MarkingUiCamera>().0 = None;
     }
 }
 
@@ -263,7 +266,7 @@ fn mark_ui_camera(world: &mut World) {
 #[cfg(feature = "ui")]
 fn yield_ui_camera(insert: On<Insert<bevy::ui::IsDefaultUiCamera>>, marking: Res<MarkingUiCamera>, cameras: Query<(), With<Camera>>, chosen: Query<Entity, With<ChosenUiCamera>>, mut commands: Commands) {
     // Bevy reads the marker on cameras alone, so a marker elsewhere does not count.
-    if marking.0 || !cameras.contains(insert.entity) { return; }
+    if marking.0 == Some(insert.entity) || !cameras.contains(insert.entity) { return; }
     for entity in &chosen {
         if entity == insert.entity {
             commands.entity(entity).try_remove::<ChosenUiCamera>();
