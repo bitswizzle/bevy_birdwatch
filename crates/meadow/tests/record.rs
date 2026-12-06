@@ -663,3 +663,26 @@ fn a_recording_holds_48_frames_of_sound_per_millisecond() -> Result<(), DriveErr
     assert_eq!(wav_frames(&bw.stop_recording()?[0]), 9 * 48);
     Ok(())
 }
+
+/// Pins a review finding on #11's error handling: a format that cannot be written does not
+/// stop the others. A folder in the animated PNG's place fails the stop, and the WAV is
+/// still written and listed in the report.
+#[test]
+fn a_format_that_fails_leaves_the_others_written() -> Result<(), DriveError> {
+    let mut bw = Driver::builder(meadow::app(headless(DefaultPlugins.build(), default()))).recording_formats([RecordingFormat::AnimatedPng, RecordingFormat::Wav]).build()?;
+    bw.step(1)?;
+    bw.start_recording("clip")?;
+    bw.step(3)?;
+    std::fs::create_dir_all(bw.out().join("clip.png")).unwrap();
+    let error = bw.stop_recording().unwrap_err();
+    assert!(error.to_string().contains("clip.png"), "{error}");
+    assert_eq!(wav_frames(&bw.out().join("clip.wav")), 3 * 800);
+    assert!(scratch_files(bw.out()).is_empty(), "{:?}", scratch_files(bw.out()));
+    let out = bw.out().to_path_buf();
+    drop(bw);
+    let report = common::report(&out);
+    let files: Vec<&str> = report["summary"]["files"].as_array().unwrap().iter().map(|f| f.as_str().unwrap()).collect();
+    assert!(files.iter().any(|f| f.ends_with("clip.wav")), "{files:?}");
+    assert!(!files.iter().any(|f| f.ends_with("clip.png")), "{files:?}");
+    Ok(())
+}

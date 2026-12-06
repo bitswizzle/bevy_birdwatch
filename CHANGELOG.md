@@ -61,6 +61,9 @@ or an exit code raises the minor version.
 - The report's `stalls` measure each step against three of the frame time that step
   advanced. After `set_frame_time`, the threshold still came from the frame time at
   build, so a game slowed from 1 s to 1 ms a frame reported no stall under 3 s.
+- A recording format that cannot be written no longer stops the others. `stop_recording`
+  writes every format it can, lists them in the report, and returns the first failure.
+  A folder in the MP4's place lost the WAV after it, and its sound with it.
 
 ## 0.1.0 - 2026-12-05
 

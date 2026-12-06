@@ -244,8 +244,10 @@ impl Driver {
     /// shares the PNG's path, and whichever is written last wins. Returns the written
     /// paths, none when no step ran, since there is then no frame to write.
     ///
-    /// Fails when no recording runs, or when a file cannot be written. The recording ends
-    /// either way.
+    /// Fails when no recording runs, or when a file cannot be written. Each format is
+    /// written on its own, so a format that fails leaves the others written and listed in
+    /// the report, and the error is the first failed format's. The recording ends either
+    /// way.
     pub fn stop_recording(&mut self) -> Result<Vec<PathBuf>, DriveError> {
         self.call(|| "stop_recording()".into(), |driver| {
             let recording = driver.recording.take().ok_or(DriveError::NotRecording)?;
@@ -342,11 +344,14 @@ impl Recording {
 }
 
 /// Writes `frames` into `out` as `name` in each of `formats`, none when there is no frame,
-/// adding each file to `files` once it is written. Stops at the first format that fails,
-/// and `files` then holds the ones written before it.
+/// adding each file to `files` once it is written. Every format is tried, also after one
+/// fails, and the first failure is returned once all have been. Stopping at the first
+/// failure lost the formats after it, and the scratch files they would be written from go
+/// when the recording drops.
 fn write_formats(frames: &Frames, name: &str, out: &Path, formats: &[RecordingFormat], files: &mut Vec<PathBuf>) -> Result<(), DriveError> {
     if frames.count == 0 { return Ok(()); }
     let rate = FrameRate::of(frames.frame_time);
+    let mut first_failure = None;
     for &format in formats {
         let file = out.join(format!("{name}.{}", format.extension()));
         let written = match format {
@@ -360,10 +365,12 @@ fn write_formats(frames: &Frames, name: &str, out: &Path, formats: &[RecordingFo
                 None => continue,
             },
         };
-        written.map_err(|e| cannot_write(&file, e))?;
-        files.push(file);
+        match written {
+            Ok(()) => files.push(file),
+            Err(e) => { first_failure.get_or_insert_with(|| cannot_write(&file, e)); }
+        }
     }
-    Ok(())
+    first_failure.map_or(Ok(()), Err)
 }
 
 /// Writes `parts`, recordings of the same steps, as one video named `name` in `out`, in
