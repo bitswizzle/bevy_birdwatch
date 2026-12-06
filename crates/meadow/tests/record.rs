@@ -441,3 +441,70 @@ fn a_lockstep_mp4_carries_the_first_view_s_sound() -> Result<(), DriveError> {
     for view in [1, 2] { assert_eq!(scratch_files(game[view].out()), Vec::<String>::new(), "view {view} kept a scratch file"); }
     Ok(())
 }
+
+/// A dedicated server's app: `MinimalPlugins` with no renderer, and with `sound` Bevy's
+/// assets and `AudioPlugin`, which `headless` swaps for birdwatch's mixer.
+fn server(sound: bool) -> App {
+    let mut app = App::new();
+    if sound {
+        let plugins = MinimalPlugins.build().add(bevy::asset::AssetPlugin::default()).add(bevy::audio::AudioPlugin::default());
+        app.add_plugins(headless(plugins, default()));
+    } else {
+        app.add_plugins(MinimalPlugins);
+    }
+    app
+}
+
+/// Pins #62: a `MinimalPlugins` server without a renderer records its sound as a WAV
+/// alone, one frame time of samples per step, 800 stereo frames at 60 a second, and its
+/// tone sounds in it.
+#[test]
+fn a_server_without_a_renderer_records_its_sound() -> Result<(), DriveError> {
+    use bevy::audio::{AudioPlayer, Pitch, PlaybackSettings};
+    let mut bw = Driver::builder(server(true)).recording_formats([RecordingFormat::Wav]).build()?;
+    bw.step(2)?;
+    let tone = bw.world_mut().resource_mut::<Assets<Pitch>>().add(Pitch::new(440.0, std::time::Duration::from_secs(2)));
+    bw.world_mut().spawn((AudioPlayer(tone), PlaybackSettings::ONCE));
+    bw.start_recording("server")?;
+    bw.step(12)?;
+    let files = bw.stop_recording()?;
+    assert_eq!(files, [bw.out().join("server.wav")]);
+    let left = wav_left(&std::fs::read(&files[0]).unwrap());
+    assert_eq!(left.len(), 12 * 800, "one frame time of samples per step");
+    assert!((86..=90).contains(&rising(&left)), "{} crossings in 0.2 s, not about 88 for 440 Hz", rising(&left));
+    Ok(())
+}
+
+/// Pins #62: a recording that writes only the WAV keeps no frames on a rendered app
+/// either, so its only scratch file holds the sound.
+#[test]
+fn a_wav_only_recording_keeps_no_frames() -> Result<(), DriveError> {
+    let mut bw = Driver::builder(meadow::app(headless(DefaultPlugins.build(), default()))).recording_formats([RecordingFormat::Wav]).build()?;
+    bw.step(1)?;
+    bw.start_recording("sound")?;
+    bw.step(3)?;
+    assert_eq!(scratch_files(bw.out()), [".sound.sound"]);
+    let files = bw.stop_recording()?;
+    assert_eq!(wav_left(&std::fs::read(&files[0]).unwrap()).len(), 3 * 800);
+    Ok(())
+}
+
+/// Pins #62's failures: the WAV alone on an app without birdwatch's mixer has nothing to
+/// keep and fails to start, while a picture format still needs a renderer, and a
+/// recording of no step still writes nothing.
+#[test]
+fn a_recording_needs_something_to_keep() -> Result<(), DriveError> {
+    let mut silent = Driver::builder(server(false)).recording_formats([RecordingFormat::Wav]).build()?;
+    let error = silent.start_recording("nothing").unwrap_err();
+    assert_eq!(error, DriveError::NoSound);
+    assert!(error.to_string().contains("no sound"), "{error}");
+    assert!(scratch_files(silent.out()).is_empty(), "a failed start left {:?}", scratch_files(silent.out()));
+    let mut unrendered = Driver::builder(server(true)).recording_formats([RecordingFormat::AnimatedPng, RecordingFormat::Wav]).build()?;
+    assert_eq!(unrendered.start_recording("picture").unwrap_err(), DriveError::NoRenderer);
+    for formats in [vec![RecordingFormat::AnimatedPng, RecordingFormat::Wav], vec![RecordingFormat::Wav]] {
+        let mut bw = Driver::builder(meadow::app(headless(DefaultPlugins.build(), default()))).recording_formats(formats.iter().copied()).build()?;
+        bw.start_recording("empty")?;
+        assert_eq!(bw.stop_recording()?, Vec::<std::path::PathBuf>::new(), "{formats:?}");
+    }
+    Ok(())
+}

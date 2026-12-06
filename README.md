@@ -334,7 +334,12 @@ that drops mid-recording still writes the recording.
 
 Recordings have these limits:
 
-- A recording needs a renderer and keeps every frame, also when it writes only the WAV.
+- A recording with a picture format needs a renderer. A recording that writes only the
+  WAV keeps no frames and needs no renderer, but its app must play sound through
+  birdwatch: the `audio` feature, and an app built with `headless` from plugins that hold
+  Bevy's `AudioPlugin`. A dedicated server on `MinimalPlugins` adds `AssetPlugin` and
+  `AudioPlugin` for that. Without that sound, `start_recording` fails with
+  `DriveError::NoSound`.
 - A frame time that is not one over a whole number of seconds, such as 1/7.5 s, plays at
   a rate rounded to the millisecond, so a long recording's picture drifts from its sound,
   about 9 s per hour at 1/7.5 s. Frame times of 1/30 s, 1/60 s, or 1/144 s are exact.

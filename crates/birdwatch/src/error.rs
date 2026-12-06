@@ -95,6 +95,9 @@ pub enum DriveError {
     AlreadyRecording,
     /// A recording was stopped while none was running.
     NotRecording,
+    /// A recording would write only sound, such as the WAV alone, and the app plays none
+    /// through birdwatch's mixer.
+    NoSound,
     /// The selected entity has no position on screen to point at.
     OffScreen {
         /// The selector, as text.
@@ -141,6 +144,7 @@ impl std::fmt::Display for DriveError {
             Self::NoRecordingFormat => write!(f, "a driver needs at least one recording format"),
             Self::AlreadyRecording => write!(f, "a recording is already running"),
             Self::NotRecording => write!(f, "no recording is running"),
+            Self::NoSound => write!(f, "the app plays no sound through birdwatch, so a recording that writes only sound has nothing to keep; build the app with headless() from plugins that hold Bevy's AudioPlugin, or record a picture format too"),
             Self::OffScreen { selector } => write!(f, "{selector} does not show on screen"),
             Self::BadCrop { region, shot } => {
                 let what = if region.is_empty() { "holds no pixel of" } else { "reaches past" };

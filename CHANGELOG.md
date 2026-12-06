@@ -7,6 +7,12 @@ or an exit code raises the minor version.
 
 ## 0.1.x - unreleased
 
+### Added
+
+- A recording that writes only the WAV keeps no frames and needs no renderer, so a
+  dedicated server on `MinimalPlugins` can record its sound. Such a recording fails to
+  start with `DriveError::NoSound` on an app that plays no sound through birdwatch (#62).
+
 ### Fixed
 
 - A recording streams its sound to a scratch file, as it does its frames, so a long

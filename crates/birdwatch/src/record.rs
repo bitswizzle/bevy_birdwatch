@@ -49,6 +49,17 @@ impl RecordingFormat {
         }
     }
 
+    /// Whether this format writes the frames, so a recording in it reads each one back.
+    fn writes_picture(self) -> bool {
+        match self {
+            Self::AnimatedPng => true,
+            #[cfg(feature = "av1")]
+            Self::Mp4 => true,
+            #[cfg(feature = "audio")]
+            Self::Wav => false,
+        }
+    }
+
     /// Whether this format writes the run's sound, so a recording in it collects the sound.
     fn writes_sound(self) -> bool {
         match self {
@@ -97,11 +108,14 @@ pub(crate) struct Recording {
 /// What a recording has kept, each in a scratch file: its frames, RGBA pixels of one size
 /// one frame after another, and its sound.
 pub(crate) struct Frames {
-    pictures: Scratch,
+    /// The frames, when a format writes them. A recording without one reads no frame back,
+    /// so it needs no renderer (#62).
+    pictures: Option<Scratch>,
     /// The frame size, set by the first frame. The offscreen image keeps the size the
     /// window had at startup, and a frame of another size, from an output attachment the
     /// game put in place, fails its step.
     size: Option<(u32, u32)>,
+    /// The steps kept, with a frame each when the recording keeps frames.
     count: u32,
     /// The sound the run played meanwhile, when it plays through birdwatch and a format
     /// writes sound. A step adds one frame time of it.
@@ -165,13 +179,21 @@ impl Driver {
     /// shader still loading, in practice the first step's, shows what the game showed
     /// then.
     ///
-    /// Fails while a recording runs, on an app without Bevy's renderer or not built with
-    /// [`crate::headless`], and when the scratch file cannot be created in
+    /// A recording whose [`RecordingFormat`]s write no picture, such as the WAV alone,
+    /// keeps only the sound: it reads no frame back, and works on an app without a
+    /// renderer, such as a dedicated server on `MinimalPlugins`. It needs the `audio`
+    /// feature and an app built with [`crate::headless`] from plugins that hold Bevy's
+    /// `AudioPlugin`, so its sound plays through birdwatch's mixer.
+    ///
+    /// Fails while a recording runs, when a format writes a picture on an app without
+    /// Bevy's renderer or not built with [`crate::headless`], with
+    /// [`DriveError::NoSound`] when the formats write only sound and the app plays none
+    /// through birdwatch's mixer, and when a scratch file cannot be created in
     /// [`Driver::out`].
     pub fn start_recording(&mut self, name: &str) -> Result<&mut Self, DriveError> {
         self.call(|| format!("start_recording({name:?})"), |driver| {
             if driver.recording.is_some() { return Err(DriveError::AlreadyRecording); }
-            shot::check_renderer(&driver.app)?;
+            if driver.recording_formats.iter().any(|format| format.writes_picture()) { shot::check_renderer(&driver.app)?; }
             #[cfg(feature = "audio")]
             let mixer = driver.app.world().contains_resource::<crate::sound::Mixer>();
             #[cfg(not(feature = "audio"))]
@@ -204,9 +226,9 @@ impl Driver {
 
     /// Keeps the frame a recording step rendered, as it drew.
     pub(crate) fn keep_frame(&mut self) -> Result<(), DriveError> {
-        let frame = shot::read_back(&self.app)?;
         let Some(recording) = self.recording.as_mut() else { return Ok(()) };
-        recording.push(&frame)?;
+        let frame = if recording.frames.pictures.is_some() { Some(shot::read_back(&self.app)?) } else { None };
+        recording.push(frame.as_ref())?;
         // The step's sound comes with its frame, so the two stay in step.
         #[cfg(feature = "audio")]
         if let Some(mixer) = self.app.world().get_resource::<crate::sound::Mixer>() { recording.frames.keep_sound(&mixer.step)?; }
@@ -225,16 +247,25 @@ impl Driver {
 }
 
 impl Recording {
-    /// Starts a recording named `name` in `out`, with its scratch files there. It collects
-    /// sound only when the app plays it through birdwatch's `mixer` and one of `formats`
-    /// writes it.
+    /// Starts a recording named `name` in `out`, with its scratch files there. It keeps
+    /// frames only when one of `formats` writes them, and collects sound only when the app
+    /// plays it through birdwatch's `mixer` and one of `formats` writes it. Fails with
+    /// [`DriveError::NoSound`] when it would keep neither.
     fn start(name: &str, out: &Path, formats: &[RecordingFormat], mixer: bool) -> Result<Self, DriveError> {
-        let pictures = Scratch::create(out.join(format!(".{name}.frames")))?;
-        let sound = if mixer && formats.iter().any(|format| format.writes_sound()) { Some(Sound { file: Scratch::create(out.join(format!(".{name}.sound")))?, samples: 0 }) } else { None };
+        let keeps_pictures = formats.iter().any(|format| format.writes_picture());
+        let keeps_sound = mixer && formats.iter().any(|format| format.writes_sound());
+        if !keeps_pictures && !keeps_sound { return Err(DriveError::NoSound); }
+        let pictures = if keeps_pictures { Some(Scratch::create(out.join(format!(".{name}.frames")))?) } else { None };
+        let sound = if keeps_sound { Some(Sound { file: Scratch::create(out.join(format!(".{name}.sound")))?, samples: 0 }) } else { None };
         Ok(Self { name: name.to_string(), frames: Frames { pictures, size: None, count: 0, sound } })
     }
 
-    fn push(&mut self, frame: &Image) -> Result<(), DriveError> {
+    /// Keeps a step, with `frame` when the recording keeps frames.
+    fn push(&mut self, frame: Option<&Image>) -> Result<(), DriveError> {
+        let (Some(frame), Some(pictures)) = (frame, self.frames.pictures.as_mut()) else {
+            self.frames.count += 1;
+            return Ok(());
+        };
         let size = (frame.width(), frame.height());
         let first = *self.frames.size.get_or_insert(size);
         if first != size {
@@ -250,7 +281,7 @@ impl Recording {
                 converted.as_raw()
             }
         };
-        self.frames.pictures.write(rgba)?;
+        pictures.write(rgba)?;
         self.frames.count += 1;
         Ok(())
     }
@@ -267,7 +298,7 @@ impl Recording {
     /// for a lockstep to stitch.
     pub(crate) fn into_frames(self) -> Result<Frames, DriveError> {
         let mut frames = self.frames;
-        frames.pictures.close()?;
+        if let Some(pictures) = &mut frames.pictures { pictures.close()?; }
         if let Some(sound) = &mut frames.sound { sound.file.close()?; }
         Ok(frames)
     }
@@ -308,13 +339,18 @@ fn write_formats(frames: &Frames, name: &str, out: &Path, frame_time: Duration, 
 pub(crate) fn write_stitched(name: &str, mut parts: Vec<Frames>, labels: Option<&[String]>, out: &Path, frame_time: Duration, formats: &[RecordingFormat], files: &mut Vec<PathBuf>) -> Result<(), DriveError> {
     let count = parts.iter().map(|part| part.count).min().unwrap_or(0);
     if count == 0 { return Ok(()); }
-    // The first part's own scratch file can sit in `out` under the recording's name.
-    let mut pictures = Scratch::create(out.join(format!(".{name}.stitched.frames")))?;
-    let size = stitch(&parts, count, labels, &mut pictures)?;
-    pictures.close()?;
+    let (pictures, size) = if formats.iter().any(|format| format.writes_picture()) {
+        // The first part's own scratch file can sit in `out` under the recording's name.
+        let mut pictures = Scratch::create(out.join(format!(".{name}.stitched.frames")))?;
+        let size = stitch(&parts, count, labels, &mut pictures)?;
+        pictures.close()?;
+        (Some(pictures), Some(size))
+    } else {
+        (None, None)
+    };
     // A stitched video carries one sound, its first view's, since mixing several players'
     // would repeat every sound they share. It moves over with its scratch file.
-    let stitched = Frames { pictures, size: Some(size), count, sound: parts[0].sound.take() };
+    let stitched = Frames { pictures, size, count, sound: parts[0].sound.take() };
     write_formats(&stitched, name, out, frame_time, formats, files)
 }
 
@@ -348,7 +384,7 @@ fn stitch(parts: &[Frames], count: u32, labels: Option<&[String]>, pictures: &mu
     let mut canvas = background;
     for _ in 0..count {
         for (index, reader) in readers.iter_mut().enumerate() {
-            let frame = reader.next().expect("every part has at least `count` frames").map_err(|e| DriveError::Io(format!("cannot read {}: {e}", parts[index].pictures.path.display())))?;
+            let frame = reader.next().expect("every part has at least `count` frames").map_err(|e| DriveError::Io(format!("cannot read the frames of view {index}: {e}")))?;
             let (w, h) = sizes[index];
             let left = (index % columns) * (cell_width + DIVIDER) + (cell_width - w) / 2;
             let top = (index / columns) * (cell_height + DIVIDER) + bar + (cell_height - bar - h) / 2;
@@ -370,9 +406,12 @@ impl Frames {
     /// Each frame's RGBA pixels, in order, all `count` of them. A frame that cannot be
     /// read is an error rather than the end, so a damaged scratch file fails the write
     /// instead of writing a shorter video.
+    /// Fails for a recording that kept no frames, such as a lockstep view whose driver's
+    /// formats write none.
     fn read(&self) -> Result<impl Iterator<Item = std::io::Result<Vec<u8>>>, DriveError> {
         let (width, height) = self.size();
-        let mut reader = self.pictures.open().map_err(|e| DriveError::Io(format!("cannot read {}: {e}", self.pictures.path.display())))?;
+        let pictures = self.pictures.as_ref().ok_or_else(|| DriveError::Io("a recording kept no frames, since its driver's recording formats write none".into()))?;
+        let mut reader = pictures.open().map_err(|e| DriveError::Io(format!("cannot read {}: {e}", pictures.path.display())))?;
         Ok((0..self.count).map(move |_| {
             let mut frame = vec![0; (width * height * 4) as usize];
             reader.read_exact(&mut frame).map(|()| frame)
@@ -658,7 +697,7 @@ mod tests {
             let recording = Recording::start("which", &out, &formats, true).unwrap();
             assert_eq!(recording.frames.sound.is_some(), collects, "{formats:?}");
         }
-        let without_mixer = Recording::start("which", &out, &[RecordingFormat::Wav], false).unwrap();
+        let without_mixer = Recording::start("which", &out, &[RecordingFormat::AnimatedPng, RecordingFormat::Wav], false).unwrap();
         assert!(without_mixer.frames.sound.is_none(), "sound collected without a mixer");
     }
 }
