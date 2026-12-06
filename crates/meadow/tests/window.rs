@@ -242,3 +242,112 @@ fn taps_land_at_scale_factors_1_and_2() -> Result<(), DriveError> {
     }
     Ok(())
 }
+
+/// Steps Meadow once, which spawns its camera, and gives the camera a viewport from shot
+/// pixel `origin` of `size` shot pixels.
+fn with_viewport(bw: &mut Driver, origin: UVec2, size: UVec2) -> Result<(), DriveError> {
+    use bevy::camera::Viewport;
+    bw.step(1)?;
+    let world = bw.world_mut();
+    let mut camera = world.query::<&mut Camera>().single_mut(world).unwrap();
+    camera.viewport = Some(Viewport { physical_position: origin, physical_size: size, ..default() });
+    Ok(())
+}
+
+/// Pins positions under a camera viewport at factor 2: Bevy lays UI out from the UI
+/// camera's viewport origin and picks UI there (bevy_ui 0.20, `picking_backend.rs`), so a
+/// tap and a click on PLAY by its test id press it with the viewport at shot pixel
+/// (200, 150).
+#[test]
+fn ui_selectors_land_under_a_viewport() -> Result<(), DriveError> {
+    let menu = || -> Result<Driver, DriveError> {
+        let mut bw = meadow().window(640, 360).scale_factor(2.0).build()?;
+        with_viewport(&mut bw, UVec2::new(200, 150), UVec2::new(1000, 560))?;
+        bw.step(2)?;
+        Ok(bw)
+    };
+    let mut bw = menu()?;
+    bw.tap(Select::id("play"))?.step(1)?;
+    assert_eq!(*bw.world().resource::<State<Screen>>().get(), Screen::Playing, "a tap on id:play under the viewport");
+    let mut bw = menu()?;
+    bw.click(Select::id("play"))?.step(1)?;
+    assert_eq!(*bw.world().resource::<State<Screen>>().get(), Screen::Playing, "a click on id:play under the viewport");
+    Ok(())
+}
+
+/// Pins world positions under a camera viewport at factor 2: a click on Robin by name
+/// spots it with the viewport at shot pixel (200, 150).
+#[test]
+fn world_selectors_land_under_a_viewport() -> Result<(), DriveError> {
+    let mut bw = meadow().window(800, 600).scale_factor(2.0).build()?;
+    with_viewport(&mut bw, UVec2::new(200, 150), UVec2::new(1400, 1050))?;
+    bw.world_mut().resource_mut::<NextState<Screen>>().set(Screen::Playing);
+    bw.step(2)?;
+    bw.click(Select::name("Robin"))?;
+    assert_eq!(bw.world().resource::<Score>().birds, 1);
+    Ok(())
+}
+
+/// Pins input against a scale factor the game changes after the build: the offscreen
+/// image keeps the factor it was made with, 2, which cameras render and picking locates
+/// at, so the cursor and `Touches` take shot pixels at that factor too, though the game's
+/// `scale_factor_override` of 3 in `Startup` changed its `Window`.
+#[test]
+fn input_keeps_the_image_s_scale_factor_after_a_game_override() -> Result<(), DriveError> {
+    use bevy::{input::touch::Touches, window::CursorMoved};
+    #[derive(Resource, Default)]
+    struct Moved(Vec<Vec2>);
+    let mut app = meadow::app(headless(DefaultPlugins.build(), default()));
+    app.init_resource::<Moved>()
+        .add_systems(Startup, |mut window: Single<&mut Window, With<PrimaryWindow>>| window.resolution.set_scale_factor_override(Some(3.0)))
+        .add_systems(PreUpdate, |mut moves: MessageReader<CursorMoved>, mut moved: ResMut<Moved>| moved.0.extend(moves.read().map(|m| m.position)));
+    let mut bw = Driver::builder(app).window(640, 360).scale_factor(2.0).build()?;
+    bw.step(1)?;
+    assert_eq!(window(&mut bw).scale_factor(), 3.0, "the game's override applies to its window");
+    bw.point_at(Vec2::new(200.0, 150.0))?;
+    assert_eq!(bw.world().resource::<Moved>().0, [Vec2::new(100.0, 75.0)], "CursorMoved");
+    assert_eq!(window(&mut bw).cursor_position(), Some(Vec2::new(100.0, 75.0)), "the window's cursor");
+    bw.touch(0).down(Vec2::new(200.0, 150.0))?.step(1)?;
+    assert_eq!(bw.world().resource::<Touches>().get_pressed(0).map(|touch| touch.position()), Some(Vec2::new(100.0, 75.0)), "Touches");
+    Ok(())
+}
+
+/// Pins a window past the GPU's largest texture side, 16384 pixels on lavapipe: the build
+/// fails with `BadWindow`, naming the physical size, where making the offscreen image
+/// overflowed Bevy's pixel count and panicked. The physical size counts, so 10000 logical
+/// pixels at factor 2 fail too.
+#[test]
+fn a_window_past_the_gpu_s_limit_fails_the_build() {
+    let Err(error) = meadow().window(65536, 65536).build() else { panic!("a window of 65536x65536 built") };
+    assert!(matches!(&error, DriveError::BadWindow(why) if why.contains("65536x65536")), "{error}");
+    let Err(error) = meadow().window(10000, 100).scale_factor(2.0).build() else { panic!("a window of 20000x200 physical pixels built") };
+    assert!(matches!(&error, DriveError::BadWindow(why) if why.contains("20000x200")), "{error}");
+}
+
+/// Pins a served game given a window past the GPU's limit in `BIRDWATCH_WINDOW`: it exits
+/// with code 2 and says why, rather than panicking with code 101.
+#[test]
+fn a_served_game_refuses_a_window_past_the_gpu_s_limit() {
+    let sessions = sessions("huge-window");
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_meadow"))
+        .env(birdwatch_protocol::SESSION_DIR_VAR, sessions.join("default"))
+        .env(birdwatch_protocol::WINDOW_VAR, "65536x65536")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "{stderr}");
+    assert!(stderr.contains("65536x65536"), "{stderr}");
+}
+
+/// Pins `start --window` past 16384 pixels on a side: the command line refuses it before
+/// starting a game, counting the physical size.
+#[test]
+fn start_refuses_a_window_past_16384_pixels() {
+    let sessions = sessions("too-big-window");
+    for window in ["16385x600", "10000x600@2"] {
+        let (code, out) = birdwatch(&sessions, &["start", "--window", window, "--", env!("CARGO_BIN_EXE_meadow")]);
+        assert_ne!(code, OK, "{window}: {out}");
+        assert!(out.contains("16384"), "{window}: {out}");
+        assert!(!sessions.join("default").join("app.log").exists(), "a game started for {window}");
+    }
+}

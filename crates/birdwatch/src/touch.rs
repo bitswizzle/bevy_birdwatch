@@ -15,10 +15,11 @@ use crate::{DriveError, Driver, Point};
 /// down at once, each under its own id, and a change reaches the game on the next step.
 ///
 /// Bevy's `Touches` holds each finger at its position in the window's logical pixels,
-/// which are a [`Point`]'s pixels divided by the window's scale factor. With the `picking`
-/// feature, each finger is also picking's touch pointer of the same id, from the step it
-/// goes down until the step it lifts, unless the game turned touch off in picking's
-/// `PointerInputSettings`.
+/// which are a [`Point`]'s pixels divided by the offscreen image's scale factor, the
+/// window's when the driver was built. With the `picking` feature, each finger is also
+/// picking's touch pointer of the same id, from the step it goes down until the step it
+/// lifts, unless the game turned touch off in picking's `PointerInputSettings` before it
+/// went down.
 #[derive(Debug)]
 pub struct Finger<'a> {
     driver: &'a mut Driver,
@@ -32,13 +33,14 @@ const MIN_SWIPE_MOVES: u32 = 1;
 impl Driver {
     /// The finger `id`, to put it down on the touch screen, move it, and lift it. A
     /// finger's id names it for as long as it is down, and a lifted finger's id is free
-    /// to go down again.
+    /// to go down again. With the `picking` feature, a finger that had a touch pointer
+    /// frees its id only after the next step, which retires the pointer.
     pub fn touch(&mut self, id: u64) -> Finger<'_> {
         Finger { driver: self, id }
     }
 
-    /// Taps `point`, a position or the one entity a selector matches, with a finger no
-    /// other holds: puts it down there and lifts it, one step apart, taking two steps.
+    /// Taps `point`, a position or the one entity a selector matches, with a finger whose
+    /// id is free: puts it down there and lifts it, one step apart, taking two steps.
     /// With the `picking` feature, picking presses and clicks what is under the finger, as
     /// a click does. A UI node is tapped at its centre, and a world entity where its camera
     /// shows it.
@@ -55,10 +57,10 @@ impl Driver {
         Ok(self)
     }
 
-    /// Puts a finger no other holds down at `from`, moves it to `to` in `moves` equal
+    /// Puts a finger whose id is free down at `from`, moves it to `to` in `moves` equal
     /// moves of one step each, at least one, and lifts it there, taking `moves` steps and
     /// two more. With the `picking` feature, Bevy's drag and drop events fire as they do
-    /// for [`Driver::drag`](crate::Driver::drag).
+    /// for `Driver::drag`, which exists only with that feature.
     ///
     /// Fails as [`Driver::tap`] does, for either point.
     pub fn swipe(&mut self, from: impl Into<Point>, to: impl Into<Point>, moves: u32) -> Result<&mut Self, DriveError> {
@@ -73,8 +75,9 @@ impl Driver {
     /// Puts a free finger down at `from`, moves it to `to` in `moves` steps, and lifts it,
     /// one step apart.
     fn slide(&mut self, from: Vec2, to: Vec2, moves: u32) -> Result<(), DriveError> {
-        // The lowest id no finger holds, so a tap beside a held finger leaves it down.
-        let id = (0..).find(|id| !self.fingers.contains_key(id)).expect("fewer than u64::MAX fingers are down");
+        // The lowest free id, so a tap beside a held finger leaves it down, and a tap right
+        // after a lift keeps its pointer.
+        let id = (0..).find(|&id| !self.fingers.contains_key(&id) && !self.finger_retiring(id)).expect("fewer than u64::MAX fingers are down");
         self.send_touch(id, TouchPhase::Started, from)?;
         self.step_frames(1)?;
         for n in 1..=moves {
@@ -98,7 +101,7 @@ impl Driver {
         };
         let window = self.input_window();
         // winit reports touches in logical pixels, which `Touches` keeps.
-        let scale = self.app.world().get::<Window>(window).map_or(1.0, Window::scale_factor);
+        let scale = self.input_scale_factor();
         self.app.world_mut().write_message(TouchInput { phase, position: position / scale, window, force: None, id });
         Ok(())
     }
@@ -108,10 +111,10 @@ impl Driver {
     ///
     /// Picking's own touch input reads only window events, which a driven run has none
     /// of, and would locate the pointer on the window, where no camera draws. So the
-    /// driver spawns the touch pointer as that input does, and picking's
-    /// `deactivate_touch_pointers` despawns it once it reads the finger's `TouchInput`
-    /// lift. Without picking's input plugin, or with touch turned off in its settings,
-    /// picking sees no touches, as under a real touch screen.
+    /// driver spawns the touch pointer as that input does, when the finger goes down with
+    /// touch turned on in picking's settings, and retires it after the step that lifts the
+    /// finger. Without picking's input plugin, or with touch turned off, picking sees no
+    /// touches, as under a real touch screen.
     #[cfg(feature = "picking")]
     fn pick_touch(&mut self, id: u64, phase: TouchPhase, position: Vec2) -> Result<(), DriveError> {
         use bevy::picking::{
@@ -119,32 +122,90 @@ impl Driver {
             pointer::{PointerAction, PointerButton, PointerId, PointerLocation},
         };
 
-        if !self.app.world().get_resource::<PointerInputSettings>().is_some_and(|settings| settings.is_touch_enabled) { return Ok(()); }
+        let touch_on = self.app.world().get_resource::<PointerInputSettings>().is_some_and(|settings| settings.is_touch_enabled);
         let pointer = PointerId::Touch(id);
-        let action = match phase {
+        let held = self.touch_pointers.held.get(&id).copied();
+        match phase {
             TouchPhase::Started => {
+                if !touch_on { return Ok(()); }
                 let location = self.offscreen_location(position)?;
-                self.app.world_mut().spawn((pointer, PointerLocation::new(location)));
-                PointerAction::Press(PointerButton::Primary)
+                let entity = self.app.world_mut().spawn((pointer, PointerLocation::new(location))).id();
+                self.touch_pointers.held.insert(id, entity);
+                self.pick(pointer, position, PointerAction::Press(PointerButton::Primary))
             }
-            TouchPhase::Moved => PointerAction::Move { delta: self.fingers.get(&id).map_or(Vec2::ZERO, |from| (position - *from) / self.offscreen_scale_factor()) },
-            TouchPhase::Ended => PointerAction::Release(PointerButton::Primary),
-            TouchPhase::Canceled => PointerAction::Cancel,
-        };
-        self.pick(pointer, position, action)
+            TouchPhase::Moved => {
+                if !touch_on || held.is_none() { return Ok(()); }
+                let scale = self.input_scale_factor();
+                let delta = self.fingers.get(&id).map_or(Vec2::ZERO, |from| (position - *from) / scale);
+                self.pick(pointer, position, PointerAction::Move { delta })
+            }
+            TouchPhase::Ended | TouchPhase::Canceled => {
+                let Some(entity) = held else { return Ok(()) };
+                let action = if phase == TouchPhase::Ended { PointerAction::Release(PointerButton::Primary) } else { PointerAction::Cancel };
+                if touch_on { self.pick(pointer, position, action)?; }
+                self.touch_pointers.held.remove(&id);
+                self.touch_pointers.retiring.push((id, entity));
+                Ok(())
+            }
+        }
     }
+
+    /// Whether finger `id` was lifted since the last step and its touch pointer still
+    /// waits to be retired, which keeps the id from going down again.
+    #[cfg(feature = "picking")]
+    fn finger_retiring(&self, id: u64) -> bool {
+        self.touch_pointers.retiring.iter().any(|(retiring, _)| *retiring == id)
+    }
+
+    /// Without picking no pointer retires, so a lifted id is free at once.
+    #[cfg(not(feature = "picking"))]
+    fn finger_retiring(&self, _id: u64) -> bool {
+        false
+    }
+
+    /// Despawns the touch pointers of fingers the last step lifted, where picking's own
+    /// cleanup left them, and frees their ids. The driver runs it after every step.
+    #[cfg(feature = "picking")]
+    pub(crate) fn retire_touch_pointers(&mut self) {
+        // Picking's `deactivate_touch_pointers` despawns them in `Last` while touch is on.
+        // A game that turned touch off since the finger went down skips that system, and
+        // the pointer would stay pressed at the finger's last place for good.
+        for (_, entity) in std::mem::take(&mut self.touch_pointers.retiring) {
+            if let Ok(pointer) = self.app.world_mut().get_entity_mut(entity) { pointer.despawn(); }
+        }
+    }
+}
+
+/// The picking touch pointers the driver spawned for its fingers.
+///
+/// Picking's `deactivate_touch_pointers` despawns every touch pointer of a lifted id in
+/// the `Last` of the step that reads the lift, matching by id rather than by entity
+/// (bevy_picking 0.20, `input.rs`). A finger put down again on that id before the step
+/// would lose its new pointer with the old one, so a lifted id stays retiring until the
+/// step has run.
+#[cfg(feature = "picking")]
+#[derive(Debug, Default)]
+pub(crate) struct TouchPointers {
+    /// The pointer of each finger down that has one, by finger id.
+    held: std::collections::BTreeMap<u64, Entity>,
+    /// The pointers of fingers lifted since the last step, with their finger ids.
+    retiring: Vec<(u64, Entity)>,
 }
 
 impl<'a> Finger<'a> {
     /// Puts the finger down on `point`, a position or the one entity a selector matches,
     /// where it stays until [`Finger::up`]. It takes no step.
     ///
-    /// Fails when the finger is already down, and as [`Driver::tap`] does. A failed call
-    /// sends nothing.
+    /// Fails when the finger is already down, with [`DriveError::FingerLifting`] when it
+    /// was lifted since the last step and picking has yet to retire its pointer, and as
+    /// [`Driver::tap`] does. A failed call sends nothing.
     pub fn down(self, point: impl Into<Point>) -> Result<&'a mut Driver, DriveError> {
         let (id, point) = (self.id, point.into());
         self.driver.call(|| point.call_text(&format!("touch({id}).down")), |driver| {
             if driver.fingers.contains_key(&id) { return Err(DriveError::FingerAlreadyDown { id }); }
+            // Stepping here instead would break the promise that a finger call takes no
+            // step, which scripts count frames by.
+            if driver.finger_retiring(id) { return Err(DriveError::FingerLifting { id }); }
             let at = driver.resolve(&point)?;
             driver.send_touch(id, TouchPhase::Started, at)
         })?;
@@ -165,7 +226,8 @@ impl<'a> Finger<'a> {
         Ok(self.driver)
     }
 
-    /// Lifts the finger where it is, freeing its id. It takes no step.
+    /// Lifts the finger where it is, freeing its id, with the `picking` feature after the
+    /// next step. It takes no step.
     ///
     /// Fails when the finger is not down. With the `picking` feature, also fails on an app
     /// not built with [`crate::headless`]. A failed call sends nothing.

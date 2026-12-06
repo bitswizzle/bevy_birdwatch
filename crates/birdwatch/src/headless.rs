@@ -35,6 +35,12 @@ static LOGGER_CLAIMED: AtomicBool = AtomicBool::new(false);
 /// screenshots of the primary window read that image. A plugin the game left out is
 /// skipped.
 ///
+/// The image takes the window's physical size and scale factor once, when the driver is
+/// built. A game that resizes its window or changes its scale factor later, even in
+/// `Startup`, keeps the image it had: shots keep their size, cameras and UI keep laying
+/// out at the image's scale factor, and the driver's cursor and fingers keep converting
+/// shot pixels at it.
+///
 /// Only the first driven app in a process keeps its `LogPlugin`, since the global logger
 /// can be set once. Later apps log through it.
 pub fn headless(plugins: PluginGroupBuilder, render: RenderPlugin) -> PluginGroupBuilder {
@@ -73,8 +79,9 @@ fn without<P: Plugin>(plugins: PluginGroupBuilder) -> PluginGroupBuilder {
 #[derive(Resource, Clone, Debug)]
 pub(crate) struct OffscreenTarget {
     pub(crate) image: Handle<Image>,
-    /// The window's scale factor, which cameras and UI drawing into the image lay out at,
-    /// as they would on the window's screen (#98). Bevy's picking takes positions on the
+    /// The window's scale factor when the image was made. Cameras and UI drawing into
+    /// the image lay out at it, as they would on the window's screen (#98), and the
+    /// driver's input converts shot pixels at it. Bevy's picking takes positions on the
     /// image in logical pixels, its physical ones divided by this.
     pub(crate) scale_factor: f32,
 }
@@ -84,6 +91,16 @@ impl OffscreenTarget {
         RenderTarget::Image(ImageRenderTarget { handle: self.image.clone(), scale_factor: self.scale_factor })
     }
 }
+
+/// The largest side an offscreen image takes on an app without Bevy's renderer: wgpu's
+/// `max_texture_dimension_2d` on most desktop GPUs. Bevy's pixel count of a 65536 by 65536
+/// image overflows and panics.
+const MAX_SIDE_WITHOUT_GPU: u32 = 16384;
+
+/// Why the primary window could get no offscreen image, left by [`OffscreenPlugin`] for
+/// [`crate::DriverBuilder::build`] to fail with.
+#[derive(Resource)]
+pub(crate) struct UnfitWindow(pub(crate) String);
 
 /// Renders the primary window's cameras into an [`OffscreenTarget`]; [`headless`] adds it.
 pub(crate) struct OffscreenPlugin;
@@ -103,10 +120,12 @@ impl Plugin for OffscreenPlugin {
         app.init_resource::<MarkingUiCamera>()
             .add_observer(yield_ui_camera)
             .add_systems(PostUpdate, mark_ui_camera.run_if(windowed).after(retarget_cameras).before(bevy::camera::CameraUpdateSystems));
-        // `ShadowLodOrigin` is `bevy_camera`'s, so the marker needs no feature: without
-        // `bevy_light` nothing reads it. bevy_light reads it in `CheckLightVisibility`, which
-        // runs after `CheckVisibility`, so marking before that keeps the order without
-        // naming a set of bevy_light's.
+        // `ShadowLodOrigin` is `bevy_camera`'s, so the marker needs no feature. Without
+        // `bevy_light`, only bevy_camera's `check_visibility_ranges` reads it, as a view to
+        // measure visibility ranges from, and the marked entity is a camera, which that
+        // query takes anyway. bevy_light reads it in `CheckLightVisibility`, which runs
+        // after `CheckVisibility`, so marking before that keeps the order without naming a
+        // set of bevy_light's.
         app.init_resource::<MarkingShadowLodOrigin>()
             .add_observer(yield_shadow_lod_origin)
             .add_systems(PostUpdate, mark_shadow_lod_origin.run_if(windowed).after(retarget_cameras).before(bevy::camera::visibility::VisibilitySystems::CheckVisibility));
@@ -116,11 +135,22 @@ impl Plugin for OffscreenPlugin {
     /// step's cameras draw into it. `WindowPlugin` spawns the primary window while it
     /// builds, and [`crate::DriverBuilder::build`] sets the size and scale factor it was
     /// given before it finishes the app, so the window's size is known here.
+    ///
+    /// A window past the GPU's largest texture side gets no image. It leaves an
+    /// [`UnfitWindow`] instead, which the build turns into [`crate::DriveError::BadWindow`],
+    /// since `finish` cannot fail.
     fn finish(&self, app: &mut App) {
         let world = app.world_mut();
         let Some(window) = world.query_filtered::<&Window, With<PrimaryWindow>>().iter(world).next() else { return };
         let (width, height) = (window.physical_width().max(1), window.physical_height().max(1));
         let scale_factor = window.scale_factor();
+        // `RenderPlugin::finish` puts the device in the main world before this runs, since
+        // `headless` adds this plugin after the game's.
+        let limit = world.get_resource::<bevy::render::renderer::RenderDevice>().map_or(MAX_SIDE_WITHOUT_GPU, |device| device.limits().max_texture_dimension_2d);
+        if width > limit || height > limit {
+            world.insert_resource(UnfitWindow(format!("the window's physical size, {width}x{height}, is past the GPU's largest texture side of {limit} pixels; give a smaller window or scale factor")));
+            return;
+        }
         let mut image = Image::new_target_texture(width, height, TextureFormat::Rgba8UnormSrgb, None);
         // A screenshot copies out of the texture, which Bevy's render-target defaults leave out.
         image.texture_descriptor.usage |= TextureUsages::COPY_SRC;
@@ -257,10 +287,15 @@ fn redirect_screenshot(add: On<Add<Screenshot>>, mut screenshots: Query<&mut Scr
 #[derive(Component)]
 struct ChosenShadowLodOrigin;
 
-/// Set while [`mark_shadow_lod_origin`] inserts Bevy's `ShadowLodOrigin`, so
-/// [`yield_shadow_lod_origin`] can tell that insert from the game's.
+/// The camera [`mark_shadow_lod_origin`] is inserting Bevy's `ShadowLodOrigin` on, while
+/// it does, so [`yield_shadow_lod_origin`] can tell that insert from the game's.
+///
+/// It names the camera rather than holding a flag because a game's observer of that
+/// insert runs inside it, and its own insert on another entity lands in the same flush.
+/// A flag hid that insert too, and both markers stayed, so Bevy's lowest-entity rule could
+/// take birdwatch's over the game's.
 #[derive(Resource, Default)]
-struct MarkingShadowLodOrigin(bool);
+struct MarkingShadowLodOrigin(Option<Entity>);
 
 /// Point and spot light shadows take their level-of-detail origin from the lowest entity
 /// marked `ShadowLodOrigin`, else from the lowest camera on any window, else from the
@@ -303,9 +338,9 @@ fn mark_shadow_lod_origin(world: &mut World) {
         }
     }
     if let Some(entity) = chosen && !kept {
-        world.resource_mut::<MarkingShadowLodOrigin>().0 = true;
+        world.resource_mut::<MarkingShadowLodOrigin>().0 = Some(entity);
         world.entity_mut(entity).insert((ShadowLodOrigin, ChosenShadowLodOrigin));
-        world.resource_mut::<MarkingShadowLodOrigin>().0 = false;
+        world.resource_mut::<MarkingShadowLodOrigin>().0 = None;
     }
 }
 
@@ -314,7 +349,7 @@ fn mark_shadow_lod_origin(world: &mut World) {
 /// the game's until the next step. On the camera [`mark_shadow_lod_origin`] chose, the
 /// marker becomes the game's, so a later choice never takes it away.
 fn yield_shadow_lod_origin(insert: On<Insert<bevy::camera::ShadowLodOrigin>>, marking: Res<MarkingShadowLodOrigin>, chosen: Query<Entity, With<ChosenShadowLodOrigin>>, mut commands: Commands) {
-    if marking.0 { return; }
+    if marking.0 == Some(insert.entity) { return; }
     for entity in &chosen {
         if entity == insert.entity {
             commands.entity(entity).try_remove::<ChosenShadowLodOrigin>();

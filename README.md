@@ -101,7 +101,9 @@ let mut bw = Driver::builder(my_game::app(headless(DefaultPlugins.build(), defau
 
 Shots are the window's physical pixels, its logical size times the scale factor. A
 `scale_factor_override` the game sets on its window wins over the emulated screen's, as it
-does on a real screen.
+does on a real screen. The size and scale factor are fixed when the driver is built: a game
+that resizes its window or changes its scale factor later, even in `Startup`, keeps the
+image it had, and the cursor and fingers keep that image's scale factor.
 
 `meadow` is a small example game that uses every part of the crate, and its tests in
 `crates/meadow/tests` show the API in use. Run it in a window with `cargo run -p meadow --features dev`,
@@ -328,11 +330,12 @@ picking at the pointer once a pointer action has placed it.
 Touches arrive as Bevy's own `TouchInput` messages, so `Touches` sees every finger that is
 down, each under its id. `touch(id)` is one finger: `down` and `move_to` take the targets
 pointer actions take, and each finger call takes no step. A finger goes down once before it
-moves or lifts. `tap` and `swipe` use the lowest id no finger holds, so a finger held
-elsewhere stays down. With the `picking` feature, each finger is also picking's touch
-pointer of its id, so a tap presses and clicks what is under it and a swipe drags and
-drops, as a click and a drag do. Touch moves neither the window's cursor nor the mouse
-pointer.
+moves or lifts. `tap` and `swipe` use the lowest free id, so a finger held elsewhere stays
+down. With the `picking` feature, each finger is also picking's touch pointer of its id, so
+a tap presses and clicks what is under it and a swipe drags and drops, as a click and a
+drag do. Picking retires a lifted finger's pointer at the end of the next step, so its id
+is free again only after that step: `down` on it fails with `DriveError::FingerLifting`
+until then. Touch moves neither the window's cursor nor the mouse pointer.
 
 Gamepads are virtual. Games see them as ordinary Bevy gamepads, and `headless` keeps
 gamepads plugged into the machine out:
@@ -642,7 +645,8 @@ birdwatch stop                            # returns once the game wrote its repo
 `start --window WIDTHxHEIGHT` emulates a window of that size in logical pixels, and
 `@SCALE` after it a screen with that scale factor, as `DriverBuilder::window` and
 `DriverBuilder::scale_factor` do. `start` passes it to the game in `BIRDWATCH_WINDOW`,
-which `serve` reads. Without it, the game's own window holds.
+which `serve` reads. Without it, the game's own window holds. `start` refuses a window past
+16384 physical pixels on a side, and the game refuses one past its GPU's largest texture.
 
 ### Act on the game
 

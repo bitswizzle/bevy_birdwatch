@@ -56,8 +56,9 @@ enum Commands {
         timeout: u64,
         /// The window to emulate, WIDTHxHEIGHT in logical pixels with an optional @SCALE
         /// for the screen's scale factor, such as 1920x1080 or 640x360@2. Shots are the
-        /// size times the scale factor. Without it, the game's own window holds.
-        #[arg(long)]
+        /// size times the scale factor, up to 16384 pixels on a side. Without it, the
+        /// game's own window holds.
+        #[arg(long, value_parser = parse_window)]
         window: Option<WindowSize>,
         /// The command that runs the game, after `--`.
         #[arg(last = true, required = true)]
@@ -257,7 +258,7 @@ enum Commands {
         #[arg(long, default_value_t = 900)]
         timeout: u64,
         /// The window to emulate for a started game, as `start --window` takes it.
-        #[arg(long, requires = "command")]
+        #[arg(long, requires = "command", value_parser = parse_window)]
         window: Option<WindowSize>,
         /// The command that runs the game, after `--`.
         #[arg(last = true)]
@@ -543,11 +544,31 @@ fn words(line: &str) -> Result<Vec<String>, String> {
     Ok(words)
 }
 
-/// The target `text` names: a position `X,Y` in pixels of a shot, or a selector.
+/// The largest physical side `--window` takes. Most desktop GPUs take no larger
+/// texture, and the game checks its own GPU's limit as it starts. Refusing here saves
+/// starting, and compiling, a game that would refuse the window.
+const MAX_WINDOW_SIDE: f32 = 16384.0;
+
+/// The window `text` names, as [`WindowSize`] reads it, with neither physical side, the
+/// logical one times the scale factor, past [`MAX_WINDOW_SIDE`].
+fn parse_window(text: &str) -> Result<WindowSize, String> {
+    let window: WindowSize = text.parse()?;
+    let scale = window.scale_factor.unwrap_or(1.0);
+    let (width, height) = ((window.width as f32 * scale).round(), (window.height as f32 * scale).round());
+    if width > MAX_WINDOW_SIDE || height > MAX_WINDOW_SIDE {
+        return Err(format!("the window {text:?} is {width}x{height} physical pixels, past {MAX_WINDOW_SIDE} on a side; give a smaller size or scale factor"));
+    }
+    Ok(window)
+}
+
+/// The target `text` names: a position `X,Y` in pixels of a shot, or a selector. Fails
+/// on a position with a coordinate that is not a finite number, such as `NaN,100`, which
+/// Rust's float parsing takes and JSON would carry as `null`.
 fn parse_target(text: &str) -> Result<Target, String> {
     if let Some((x, y)) = text.split_once(',')
-        && let (Ok(x), Ok(y)) = (x.trim().parse(), y.trim().parse())
+        && let (Ok(x), Ok(y)) = (x.trim().parse::<f32>(), y.trim().parse::<f32>())
     {
+        if !(x.is_finite() && y.is_finite()) { return Err(format!("the target {text:?} has a coordinate that is not a finite number; give X,Y in pixels of a shot, such as 640,360")); }
         return Ok(Target::Position { x, y });
     }
     parse_selector(text).map(Target::Selector)
@@ -1050,6 +1071,16 @@ mod tests {
     fn targets_are_positions_or_selectors() {
         assert_eq!(parse_target("640, 360").unwrap(), Target::Position { x: 640.0, y: 360.0 });
         assert!(matches!(parse_target("id:play").unwrap(), Target::Selector(_)));
+    }
+
+    /// Pins that a position's coordinates are finite: `NaN`, `inf` and `-inf` parse as
+    /// floats, and a target holding one is refused, naming the target.
+    #[test]
+    fn targets_refuse_coordinates_that_are_not_finite() {
+        for wrong in ["NaN,100", "100,NaN", "inf,1", "1,-inf"] {
+            let error = parse_target(wrong).unwrap_err();
+            assert!(error.contains(&format!("{wrong:?}")) && error.contains("finite"), "{wrong}: {error}");
+        }
     }
 
     /// Pins the crop text forms of #74: `X,Y,WIDTHxHEIGHT` is a region, `WIDTHxHEIGHT`

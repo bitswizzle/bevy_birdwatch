@@ -46,6 +46,9 @@ pub struct Driver {
     pub(crate) pointer_at: Option<Vec2>,
     /// Each finger on the touch screen, by id, at where it is in pixels of a shot.
     pub(crate) fingers: std::collections::BTreeMap<u64, Vec2>,
+    /// The picking touch pointers spawned for the fingers.
+    #[cfg(feature = "picking")]
+    pub(crate) touch_pointers: crate::touch::TouchPointers,
     /// Each probe's value as last read, to record only changes.
     pub(crate) probe_readings: crate::probe::ProbeReadings,
     /// The other drivers of the lockstep that lent this one out, if one did.
@@ -162,8 +165,13 @@ impl DriverBuilder {
     /// holds. A test picks the size a run renders at here, rather than through a setting
     /// of the game's.
     ///
-    /// [`DriverBuilder::build`] fails with [`DriveError::BadWindow`] for a side of 0, and
-    /// with [`DriveError::NoWindow`] on an app without a primary window.
+    /// The size and scale factor are fixed once the driver is built: a game that resizes
+    /// its window or changes its scale factor later, even in `Startup`, keeps the
+    /// offscreen image it had, at its size and scale factor.
+    ///
+    /// [`DriverBuilder::build`] fails with [`DriveError::BadWindow`] for a side of 0 or a
+    /// physical side past the GPU's largest texture, and with [`DriveError::NoWindow`] on
+    /// an app without a primary window.
     pub fn window(mut self, width: u32, height: u32) -> Self {
         self.window = Some(UVec2::new(width, height));
         self
@@ -174,8 +182,9 @@ impl DriverBuilder {
     /// image is made. The window keeps its logical size, from [`DriverBuilder::window`] or
     /// the game, so UI and text lay out as on that screen, and shots show it at its
     /// physical size: a 640 by 360 window at factor 2 gives 1280 by 720 shots. Unless set,
-    /// the factor is 1. A `scale_factor_override` the game sets on its window wins, as it
-    /// does on a real screen.
+    /// the factor is 1. A `scale_factor_override` the game sets on its window before the
+    /// build wins, as it does on a real screen. One the game sets later changes its
+    /// `Window` only, as [`DriverBuilder::window`] says.
     ///
     /// Positions stay in pixels of a shot whatever the factor: a pointer action's, a
     /// [`crate::Candidate`]'s, and a UI node's in `birdwatch ui`. So a position read off a
@@ -190,8 +199,10 @@ impl DriverBuilder {
     }
 
     /// Readies the app to step and returns its driver. Fails when the output folder
-    /// cannot be created, when no recording format was chosen, and when the window size or
-    /// scale factor set cannot apply.
+    /// cannot be created, when no recording format was chosen, when the window size or
+    /// scale factor set cannot apply, and with [`DriveError::BadWindow`] when the primary
+    /// window's physical size, set here or by the game, is past the GPU's largest texture
+    /// side, or past 16384 pixels on an app without Bevy's renderer.
     ///
     /// It raises the game's [`Time<Virtual>`] `max_delta` to the frame time when that is
     /// lower, so a frame time above Bevy's 250 ms default still advances game time by the
@@ -219,6 +230,7 @@ impl DriverBuilder {
         });
         lock(&report).running = None;
         app.finish();
+        if let Some(crate::headless::UnfitWindow(why)) = app.world_mut().remove_resource() { return Err(DriveError::BadWindow(why)); }
         app.cleanup();
         use_frame_time(&mut app, self.frame_time);
         // Bevy's first update only notes the time it ran and advances nothing, so the
@@ -228,7 +240,7 @@ impl DriverBuilder {
             let startup = real.startup();
             real.update_with_instant(startup);
         }
-        let mut driver = Driver { app, frame: 0, out, report, depth: 0, watchdog, frame_time: self.frame_time, recording: None, recording_formats: self.recording_formats, #[cfg(feature = "picking")] pointer_at: None, fingers: default(), probe_readings: default(), peers: None, pace: self.paced.then(Pace::default), name: self.name, #[cfg(feature = "serve")] undrawn_warnings: Vec::new() };
+        let mut driver = Driver { app, frame: 0, out, report, depth: 0, watchdog, frame_time: self.frame_time, recording: None, recording_formats: self.recording_formats, #[cfg(feature = "picking")] pointer_at: None, fingers: default(), #[cfg(feature = "picking")] touch_pointers: default(), probe_readings: default(), peers: None, pace: self.paced.then(Pace::default), name: self.name, #[cfg(feature = "serve")] undrawn_warnings: Vec::new() };
         driver.read_probes();
         Ok(driver)
     }
@@ -589,6 +601,8 @@ impl Driver {
         let app = &mut self.app;
         self.watchdog.watch(|| app.update());
         self.frame += 1;
+        #[cfg(feature = "picking")]
+        self.retire_touch_pointers();
         // Keeping the frame waits on the GPU, which can hang like a step, so the watchdog
         // covers it.
         // A frame that cannot be kept fails the step only after the rest of it, so the

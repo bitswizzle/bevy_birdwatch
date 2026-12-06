@@ -251,11 +251,8 @@ fn outline_from(world: &World, entity: Entity, depth: usize, listed: &mut Vec<Ou
     let name = world.get::<Name>(entity).map(|n| n.as_str().to_string());
     let text = world.get::<Text>(entity).map(|t| t.0.clone());
     // The outline is in the pointer's pixels, a shot's, so a rect's centre is where a
-    // click lands. Bevy lays UI out in those pixels already (see `screen_position`).
-    let rect = match (world.get::<ComputedNode>(entity), world.get::<UiGlobalTransform>(entity)) {
-        (Some(node), Some(transform)) => [transform.translation.x, transform.translation.y, node.size().x, node.size().y],
-        _ => [0.0; 4],
-    };
+    // click lands (see `ui_box`).
+    let rect = ui_box(world, entity).map_or([0.0; 4], |(centre, size)| [centre.x, centre.y, size.x, size.y]);
     // A node laid out to no size, such as one with `Display::None` or a prompt waiting
     // for a target, shows nothing, though its visibility is inherited as visible.
     if rect[2] <= 0.0 || rect[3] <= 0.0 { return; }
@@ -264,6 +261,27 @@ fn outline_from(world: &World, entity: Entity, depth: usize, listed: &mut Vec<Ou
     // `Children` is in layout order, which is the order the screen shows them in.
     let Some(children) = world.get::<Children>(entity) else { return };
     for child in children.iter() { outline_from(world, child, depth + usize::from(shown), listed); }
+}
+
+/// The centre and size of UI node `entity` in pixels of a shot, or `None` for an entity
+/// that is no laid-out UI node.
+///
+/// A shot's pixels are the image's physical ones. Bevy lays UI out in the render
+/// target's physical pixels, at its scale factor times `UiScale`, from the top left of
+/// the UI camera's viewport, and its UI picking takes pointer positions less that
+/// viewport's origin (bevy_ui 0.20, `picking_backend.rs`). So a node's transform plus the
+/// viewport's physical origin is in a shot's pixels. Scaling the transform by
+/// `ComputedNode::inverse_scale_factor` gave logical pixels divided by `UiScale` too, and
+/// a game with a `UiScale` other than 1 had every click land off its node.
+#[cfg(feature = "ui")]
+fn ui_box(world: &World, entity: Entity) -> Option<(Vec2, Vec2)> {
+    let (node, transform) = (world.get::<ComputedNode>(entity)?, world.get::<UiGlobalTransform>(entity)?);
+    let origin = world
+        .get::<bevy::ui::ComputedUiTargetCamera>(entity)
+        .and_then(|target| target.get())
+        .and_then(|camera| world.get::<Camera>(camera)?.physical_viewport_rect())
+        .map_or(Vec2::ZERO, |viewport| viewport.min.as_vec2());
+    Some((transform.translation + origin, node.size()))
 }
 
 /// The UI text `entity` reads: its own, or for a button the first text below it, which
@@ -279,17 +297,13 @@ fn label(world: &World, entity: Entity) -> Option<String> {
 /// that draws to the image, shares a render layer with it, and has it in view. Cameras of
 /// one order go greater `Entity` first, the tie-break Bevy's UI uses to choose its camera.
 ///
-/// A shot's pixels are the image's physical ones. Bevy lays UI out in the render
-/// target's physical pixels, at its scale factor times `UiScale`, so a node's transform
-/// is in a shot's pixels as it stands. Scaling it by `ComputedNode::inverse_scale_factor`
-/// gave logical pixels divided by `UiScale` too, and a game with a `UiScale` other than 1
-/// had every click land off its node. A camera projects world positions to logical
-/// pixels, which its target's scale factor turns into physical ones (#98).
+/// A shot's pixels are the image's physical ones, which `ui_box` places a UI node in. A
+/// camera projects world positions to logical pixels from the target's top left, its
+/// viewport's origin included (bevy_camera 0.20, `Camera::world_to_viewport`), which its
+/// target's scale factor turns into physical ones (#98).
 pub(crate) fn screen_position(world: &mut World, entity: Entity) -> Option<Vec2> {
     #[cfg(feature = "ui")]
-    if let (Some(_), Some(transform)) = (world.get::<ComputedNode>(entity), world.get::<UiGlobalTransform>(entity)) {
-        return Some(transform.translation);
-    }
+    if let Some((centre, _)) = ui_box(world, entity) { return Some(centre); }
     let at = world.get::<GlobalTransform>(entity)?.translation();
     let layers = world.get::<RenderLayers>(entity).cloned().unwrap_or_default();
     let image = world.get_resource::<OffscreenTarget>()?.image.clone();

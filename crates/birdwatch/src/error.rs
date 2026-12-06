@@ -92,9 +92,10 @@ pub enum DriveError {
     /// A driver was built with no recording format to write.
     NoRecordingFormat,
     /// A driver was built with a window of 0 pixels on a side, from
-    /// [`DriverBuilder::window`](crate::DriverBuilder::window), or with a scale factor that
+    /// [`DriverBuilder::window`](crate::DriverBuilder::window), with a scale factor that
     /// is not a finite number above 0, from
-    /// [`DriverBuilder::scale_factor`](crate::DriverBuilder::scale_factor). It says which.
+    /// [`DriverBuilder::scale_factor`](crate::DriverBuilder::scale_factor), or with a
+    /// window whose physical size is past the GPU's largest texture side. It says which.
     BadWindow(String),
     /// A recording was started while another was running.
     AlreadyRecording,
@@ -134,6 +135,13 @@ pub enum DriveError {
     },
     /// A finger was moved or lifted while it was not down.
     FingerNotDown {
+        /// The finger's id.
+        id: u64,
+    },
+    /// A finger was put down again after a lift that no step has run since. Picking
+    /// retires a lifted finger's touch pointer at the end of the next step, so the id is
+    /// free only after it.
+    FingerLifting {
         /// The finger's id.
         id: u64,
     },
@@ -183,6 +191,7 @@ impl std::fmt::Display for DriveError {
             }
             Self::FingerAlreadyDown { id } => write!(f, "finger {id} is already down; lift it with touch({id}).up() first"),
             Self::FingerNotDown { id } => write!(f, "finger {id} is not down; put it down with touch({id}).down(...) first"),
+            Self::FingerLifting { id } => write!(f, "finger {id} was lifted since the last step, which retires its touch pointer; step once before putting it down again, or use another id"),
             Self::ScaleTooLarge { size, scale } => {
                 write!(f, "enlarging the {}x{} shot {scale} times would make it larger than {} pixels on a side", size.x, size.y, crate::crop::MAX_SIDE)
             }

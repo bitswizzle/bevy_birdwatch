@@ -38,6 +38,28 @@ or an exit code raises the minor version.
 - Point and spot light shadows in driven runs take their level-of-detail origin from the
   camera the window would have used, and Bevy no longer warns that no entity has
   `ShadowLodOrigin`. A `ShadowLodOrigin` the game places wins (#77).
+- A finger lifted and put down again under the same id before a step no longer loses its
+  picking pointer: with the `picking` feature, the id stays taken until the next step, and
+  `down` on it fails with the new `DriveError::FingerLifting`. `tap` and `swipe` skip such
+  an id. A finger lifted after the game turned touch off in picking's settings no longer
+  leaves its pointer behind (#99).
+- A UI node's selector position and its `birdwatch ui` rect include the UI camera's
+  viewport origin, so a click or tap on a selector lands on its node under a camera
+  viewport that does not start at the image's top left (#98).
+- `CursorMoved`, the window's cursor, and `TouchInput` convert shot pixels at the
+  offscreen image's scale factor, as cameras and picking do, so a game that sets
+  `scale_factor_override` after the build no longer sees its cursor and fingers off what
+  it draws. The README and docs state that the window's size and scale factor are fixed
+  when the driver is built (#98).
+- A window whose physical size is past the GPU's largest texture side fails the build
+  with `DriveError::BadWindow`, and a served game exits with code 2, where making the
+  offscreen image panicked for a window such as 65536x65536. `--window` refuses a side past
+  16384 physical pixels before starting the game (#97).
+- A `ShadowLodOrigin` a game's observer inserts on another entity in answer to
+  birdwatch's own marker wins, as any marker the game places does. Birdwatch's marker
+  stayed beside it and, on a lower entity, took the origin (#77).
+- A target such as `NaN,100` or `inf,1` on the command line is refused, naming it, where it
+  was sent as a position whose JSON held `null` (#99).
 - A recording streams its sound to a scratch file, as it does its frames, so a long
   recording no longer holds about 23 MB of sound per minute in memory. It collects sound
   only when one of its formats writes sound (#61).

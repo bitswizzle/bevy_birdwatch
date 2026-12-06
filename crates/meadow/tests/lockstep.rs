@@ -55,17 +55,22 @@ fn socket(address: impl std::net::ToSocketAddrs) -> UdpSocket {
     socket
 }
 
-/// A render-less server that answers every datagram with the frame it is on.
-fn server(address: SocketAddr, order: RunOrder) -> Result<Driver, DriveError> {
+/// A render-less server that answers every datagram with the frame it is on, and the
+/// address it serves at. It binds port 0 itself and keeps the socket, so no other test
+/// can take its port between choosing and binding it, as one did when tests bound the
+/// port `free_udp_address` had released.
+fn server(order: RunOrder) -> Result<(Driver, SocketAddr), DriveError> {
+    let socket = socket("127.0.0.1:0");
+    let address = socket.local_addr().unwrap();
     let mut app = render_less("server", order);
-    app.insert_resource(Server(socket(address)))
+    app.insert_resource(Server(socket))
         .add_systems(Update, (note_frame, |server: Res<Server>, me: Res<AppFrames>| {
             let mut buf = [0; 64];
             while let Ok((_, from)) = server.0.recv_from(&mut buf) {
                 server.0.send_to(format!("frame {}", me.frame).as_bytes(), from).unwrap();
             }
         }).chain());
-    Driver::new(app)
+    Ok((Driver::new(app)?, address))
 }
 
 /// A render-less client that greets the server every frame and keeps its answers.
@@ -93,10 +98,10 @@ fn client(name: &str, server: SocketAddr, order: RunOrder) -> Result<Driver, Dri
 /// `send` returns, as Linux does.
 #[test]
 fn a_server_steps_before_its_clients() -> Result<(), DriveError> {
-    let address = free_udp_address()?;
-    assert!(address.ip().is_loopback());
+    assert!(free_udp_address()?.ip().is_loopback());
     let order = RunOrder::default();
-    let mut game = Lockstep::new([server(address, order.clone())?, client("a", address, order.clone())?, client("b", address, order.clone())?]);
+    let (host, address) = server(order.clone())?;
+    let mut game = Lockstep::new([host, client("a", address, order.clone())?, client("b", address, order.clone())?]);
     game.step(5)?;
     let ran = order.0.lock().unwrap().clone();
     let expected: Vec<(String, u32)> = (1..=5).flat_map(|f| ["server", "a", "b"].map(|n| (n.to_string(), f))).collect();
@@ -113,9 +118,9 @@ fn a_server_steps_before_its_clients() -> Result<(), DriveError> {
 /// Pins `step_until` over all drivers: it counts steps until the condition holds.
 #[test]
 fn lockstep_waits_on_all_drivers() -> Result<(), DriveError> {
-    let address = free_udp_address()?;
     let order = RunOrder::default();
-    let mut game = Lockstep::new([server(address, order.clone())?, client("a", address, order)?]);
+    let (host, address) = server(order.clone())?;
+    let mut game = Lockstep::new([host, client("a", address, order)?]);
     let steps = game.step_until(10, |drivers| !drivers[1].world().resource::<Client>().received.is_empty())?;
     assert_eq!(steps, 2);
     let error = game.step_until(3, |_| false).unwrap_err();
@@ -127,10 +132,10 @@ fn lockstep_waits_on_all_drivers() -> Result<(), DriveError> {
 /// says it has no renderer.
 #[test]
 fn a_lockstep_mixes_rendered_and_render_less_drivers() -> Result<(), DriveError> {
-    let address = free_udp_address()?;
     let order = RunOrder::default();
+    let (host, _) = server(order)?;
     let meadow = || Driver::new(meadow::app(headless(DefaultPlugins.build(), default())));
-    let mut game = Lockstep::new([server(address, order)?, meadow()?, meadow()?]);
+    let mut game = Lockstep::new([host, meadow()?, meadow()?]);
     game.driver(2).world_mut().resource_mut::<NextState<meadow::Screen>>().set(meadow::Screen::Playing);
     game.step(3)?;
     assert_eq!(game.driver(0).shot().unwrap_err(), DriveError::NoRenderer);
@@ -146,9 +151,9 @@ fn a_lockstep_mixes_rendered_and_render_less_drivers() -> Result<(), DriveError>
 /// the lockstep's steps as one call.
 #[test]
 fn each_driver_of_a_lockstep_writes_its_own_report() -> Result<(), DriveError> {
-    let address = free_udp_address()?;
     let order = RunOrder::default();
-    let mut game = Lockstep::new([server(address, order.clone())?, client("a", address, order)?]);
+    let (host, address) = server(order.clone())?;
+    let mut game = Lockstep::new([host, client("a", address, order)?]);
     game.step(4)?;
     let folders: Vec<_> = (0..2).map(|i| game[i].out().to_path_buf()).collect();
     assert_ne!(folders[0], folders[1]);
@@ -167,9 +172,9 @@ fn each_driver_of_a_lockstep_writes_its_own_report() -> Result<(), DriveError> {
 /// server's frame and before the next client's.
 #[test]
 fn a_lent_driver_steps_every_driver_in_order() -> Result<(), DriveError> {
-    let address = free_udp_address()?;
     let order = RunOrder::default();
-    let mut game = Lockstep::new([server(address, order.clone())?, client("a", address, order.clone())?, client("b", address, order.clone())?]);
+    let (host, address) = server(order.clone())?;
+    let mut game = Lockstep::new([host, client("a", address, order.clone())?, client("b", address, order.clone())?]);
     game.driver(1).step(2)?;
     let ran = order.0.lock().unwrap().clone();
     let expected: Vec<(String, u32)> = (1..=2).flat_map(|f| ["server", "a", "b"].map(|n| (n.to_string(), f))).collect();
@@ -181,10 +186,10 @@ fn a_lent_driver_steps_every_driver_in_order() -> Result<(), DriveError> {
 /// frames too, so the lockstep stays in step.
 #[test]
 fn a_click_on_one_driver_steps_the_lockstep() -> Result<(), DriveError> {
-    let address = free_udp_address()?;
     let order = RunOrder::default();
+    let (host, _) = server(order)?;
     let meadow = || Driver::new(meadow::app(headless(DefaultPlugins.build(), default())));
-    let mut game = Lockstep::new([server(address, order)?, meadow()?, meadow()?]);
+    let mut game = Lockstep::new([host, meadow()?, meadow()?]);
     game.step(2)?;
     game.driver(1).click(Select::id("play"))?;
     assert_eq!([0, 1, 2].map(|i| game[i].frame()), [5, 5, 5]);
@@ -195,9 +200,9 @@ fn a_click_on_one_driver_steps_the_lockstep() -> Result<(), DriveError> {
 /// named after the lent driver, and the lent driver records its own calls.
 #[test]
 fn a_lent_drivers_peers_record_one_call() -> Result<(), DriveError> {
-    let address = free_udp_address()?;
     let order = RunOrder::default();
-    let mut game = Lockstep::new([server(address, order.clone())?, client("a", address, order)?]);
+    let (host, address) = server(order.clone())?;
+    let mut game = Lockstep::new([host, client("a", address, order)?]);
     {
         let mut client = game.driver(1);
         client.step(1)?;
@@ -239,7 +244,9 @@ fn a_failed_step_fails_the_loan_in_every_report() -> Result<(), DriveError> {
 /// steps them all.
 #[test]
 fn one_paced_driver_paces_the_lockstep() -> Result<(), DriveError> {
-    let address = free_udp_address()?;
+    // A bound socket nobody reads, which the client greets, held for the whole test.
+    let silent = socket("127.0.0.1:0");
+    let address = silent.local_addr().unwrap();
     let order = RunOrder::default();
     let paced = Driver::builder(render_less("server", order.clone())).paced().build()?;
     let mut game = Lockstep::new([paced, client("a", address, order)?]);
@@ -264,11 +271,11 @@ fn arrivals(game: &Lockstep, client: usize) -> Vec<(u32, String)> {
 /// it, so a client hears the server on the same frames as without it.
 #[test]
 fn an_unconditioned_link_adds_no_frames() -> Result<(), DriveError> {
-    let address = free_udp_address()?;
     let order = RunOrder::default();
+    let (host, address) = server(order.clone())?;
     let link = Link::to(address).bind()?;
     let joining = link.address();
-    let mut game = Lockstep::new([server(address, order.clone())?, client("a", joining, order)?]).with_link(link);
+    let mut game = Lockstep::new([host, client("a", joining, order)?]).with_link(link);
     game.step(5)?;
     assert_eq!(received(&game, 1), ["frame 2", "frame 3", "frame 4", "frame 5"]);
     Ok(())
@@ -279,11 +286,11 @@ fn an_unconditioned_link_adds_no_frames() -> Result<(), DriveError> {
 /// frame 7, three frames each way.
 #[test]
 fn a_link_delays_datagrams_by_frames() -> Result<(), DriveError> {
-    let address = free_udp_address()?;
     let order = RunOrder::default();
+    let (host, address) = server(order.clone())?;
     let link = Link::to(address).delay(3).bind()?;
     let joining = link.address();
-    let mut game = Lockstep::new([server(address, order.clone())?, client("a", joining, order)?]).with_link(link);
+    let mut game = Lockstep::new([host, client("a", joining, order)?]).with_link(link);
     game.step(6)?;
     assert!(received(&game, 1).is_empty());
     game.step(1)?;
@@ -296,11 +303,11 @@ fn a_link_delays_datagrams_by_frames() -> Result<(), DriveError> {
 #[test]
 fn a_seeded_link_drops_the_same_datagrams() -> Result<(), DriveError> {
     let run = || -> Result<Vec<String>, DriveError> {
-        let address = free_udp_address()?;
         let order = RunOrder::default();
+        let (host, address) = server(order.clone())?;
         let link = Link::to(address).loss(0.3).seed(7).bind()?;
         let joining = link.address();
-        let mut game = Lockstep::new([server(address, order.clone())?, client("a", joining, order)?]).with_link(link);
+        let mut game = Lockstep::new([host, client("a", joining, order)?]).with_link(link);
         game.step(40)?;
         Ok(received(&game, 1))
     };
@@ -319,11 +326,11 @@ fn a_seeded_link_drops_the_same_datagrams() -> Result<(), DriveError> {
 #[test]
 fn a_seeded_link_drops_and_delays_the_same_datagrams_for_each_client() -> Result<(), DriveError> {
     let run = || -> Result<[Vec<(u32, String)>; 2], DriveError> {
-        let address = free_udp_address()?;
         let order = RunOrder::default();
+        let (host, address) = server(order.clone())?;
         let link = Link::to(address).delay(2).jitter(2).loss(0.3).seed(7).bind()?;
         let joining = link.address();
-        let mut game = Lockstep::new([server(address, order.clone())?, client("a", joining, order.clone())?, client("b", joining, order)?]).with_link(link);
+        let mut game = Lockstep::new([host, client("a", joining, order.clone())?, client("b", joining, order)?]).with_link(link);
         game.step(40)?;
         Ok([arrivals(&game, 1), arrivals(&game, 2)])
     };
