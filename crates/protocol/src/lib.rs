@@ -345,6 +345,57 @@ pub const PROTOCOL: u32 = 4;
 /// is its session's. Without it, a game serves the `default` session.
 pub const SESSION_DIR_VAR: &str = "BIRDWATCH_SESSION_DIR";
 
+/// The environment variable through which a client tells the game it starts which window
+/// to emulate, as a [`WindowSize`] in its text form, such as `1920x1080@2`. Without it,
+/// the game's own window holds.
+pub const WINDOW_VAR: &str = "BIRDWATCH_WINDOW";
+
+/// The window a driven run emulates: its size in logical pixels, and the scale factor of
+/// the screen it shows on, if one is given. Its text form is `WIDTHxHEIGHT` or
+/// `WIDTHxHEIGHT@SCALE`, such as `800x600` or `640x360@2`, which parsing and display
+/// both keep to. Shots are the size times the scale factor in pixels.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WindowSize {
+    /// The width in logical pixels, at least 1.
+    pub width: u32,
+    /// The height in logical pixels, at least 1.
+    pub height: u32,
+    /// The screen's scale factor, finite and above 0, or `None` for the screen the game
+    /// would get without the option.
+    pub scale_factor: Option<f32>,
+}
+
+impl std::str::FromStr for WindowSize {
+    type Err = String;
+
+    /// Reads `WIDTHxHEIGHT` or `WIDTHxHEIGHT@SCALE`. Fails, naming the text and the form
+    /// it should have, on anything else, on a zero width or height, and on a scale factor
+    /// that is not a finite number above 0.
+    fn from_str(text: &str) -> Result<Self, String> {
+        let wrong = |why: &str| format!("the window {text:?} {why}; give it as WIDTHxHEIGHT or WIDTHxHEIGHT@SCALE, such as 1920x1080@2");
+        let (size, scale) = match text.split_once('@') {
+            Some((size, scale)) => (size, Some(scale)),
+            None => (text, None),
+        };
+        let (width, height) = size.split_once('x').ok_or_else(|| wrong("has no WIDTHxHEIGHT"))?;
+        let side = |side: &str| side.parse::<u32>().ok().filter(|&pixels| pixels > 0);
+        let (Some(width), Some(height)) = (side(width), side(height)) else { return Err(wrong("needs a width and a height of at least 1 pixel")) };
+        let scale_factor = match scale {
+            Some(scale) => Some(scale.parse::<f32>().ok().filter(|factor| factor.is_finite() && *factor > 0.0).ok_or_else(|| wrong("needs a scale factor above 0"))?),
+            None => None,
+        };
+        Ok(Self { width, height, scale_factor })
+    }
+}
+
+impl std::fmt::Display for WindowSize {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}x{}", self.width, self.height)?;
+        if let Some(scale) = self.scale_factor { write!(f, "@{scale}")?; }
+        Ok(())
+    }
+}
+
 /// The name of the file a served game announces itself in, inside its session folder.
 pub const SESSION_FILE: &str = "session.json";
 
@@ -365,5 +416,20 @@ mod tests {
         assert!(serde_json::from_str::<Request>(r#"{"command":"shot","name":"door","scale":0}"#).is_err());
         let plain = Request::Shot { name: "menu".into(), crop: None, scale: None, undrawn: false };
         assert_eq!(serde_json::to_string(&plain).unwrap(), r#"{"command":"shot","name":"menu"}"#);
+    }
+
+    /// Pins the window's text form from #97 and #98, `WIDTHxHEIGHT` with an optional
+    /// `@SCALE`, which `birdwatch start --window` takes and the game reads back from
+    /// [`WINDOW_VAR`].
+    #[test]
+    fn windows_read_as_a_size_and_a_scale_factor() {
+        assert_eq!("800x600".parse(), Ok(WindowSize { width: 800, height: 600, scale_factor: None }));
+        assert_eq!("640x360@2".parse(), Ok(WindowSize { width: 640, height: 360, scale_factor: Some(2.0) }));
+        assert_eq!("1920x1080@1.5".parse::<WindowSize>().unwrap().to_string(), "1920x1080@1.5");
+        assert_eq!("800x600".parse::<WindowSize>().unwrap().to_string(), "800x600");
+        for wrong in ["800", "0x600", "800x0", "-1x600", "800x600@0", "800x600@-2", "800x600@inf", "800x600@", "800 x 600"] {
+            let error = wrong.parse::<WindowSize>().unwrap_err();
+            assert!(error.contains(&format!("{wrong:?}")) && error.contains("WIDTHxHEIGHT@SCALE"), "{wrong}: {error}");
+        }
     }
 }

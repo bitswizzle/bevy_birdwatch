@@ -5,6 +5,21 @@ Every release of `bevy_birdwatch`, `birdwatch`, `birdwatch-diff`, and
 release that breaks a public item, the script format, the report's fields, the protocol,
 or an exit code raises the minor version.
 
+## 0.1.x - unreleased
+
+### Added
+
+- `DriverBuilder::window` and `birdwatch start --window WIDTHxHEIGHT`, which set the size
+  a driven run renders at without a setting of the game's (#97).
+- `DriverBuilder::scale_factor` and `--window WIDTHxHEIGHT@SCALE`, which emulate a screen
+  with another scale factor. Pointer positions and `birdwatch ui` rects stay in pixels of
+  a shot (#98).
+
+### Changed
+
+- The offscreen image takes the window's scale factor instead of 1, so a game that sets
+  `scale_factor_override` now draws its UI and text at that factor, as in its window (#98).
+
 ## 0.1.0 - unreleased
 
 The first release on crates.io. Before it, games depended on the repository through Git,

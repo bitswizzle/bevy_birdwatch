@@ -4,7 +4,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use bevy::{app::PluginsState, prelude::*, time::TimeUpdateStrategy};
+use bevy::{app::PluginsState, prelude::*, time::TimeUpdateStrategy, window::PrimaryWindow};
 
 use crate::{
     lock,
@@ -91,6 +91,8 @@ pub struct DriverBuilder {
     recording_formats: Vec<RecordingFormat>,
     paced: bool,
     name: Option<String>,
+    window: Option<UVec2>,
+    scale_factor: Option<f32>,
 }
 
 impl DriverBuilder {
@@ -151,8 +153,42 @@ impl DriverBuilder {
         self
     }
 
+    /// Sets the primary window's size to `width` by `height` logical pixels before the
+    /// offscreen image is made, so the game's `Window` reads that size and shots are it
+    /// times the window's scale factor in pixels. Unless set, the game's own window size
+    /// holds. A test picks the size a run renders at here, rather than through a setting
+    /// of the game's.
+    ///
+    /// [`DriverBuilder::build`] fails with [`DriveError::BadWindow`] for a side of 0, and
+    /// with [`DriveError::NoWindow`] on an app without a primary window.
+    pub fn window(mut self, width: u32, height: u32) -> Self {
+        self.window = Some(UVec2::new(width, height));
+        self
+    }
+
+    /// Emulates a screen with the scale factor `factor`, such as 2 for a HiDPI laptop or 3
+    /// for a phone, by giving the primary window that scale factor before the offscreen
+    /// image is made. The window keeps its logical size, from [`DriverBuilder::window`] or
+    /// the game, so UI and text lay out as on that screen, and shots show it at its
+    /// physical size: a 640 by 360 window at factor 2 gives 1280 by 720 shots. Unless set,
+    /// the factor is 1. A `scale_factor_override` the game sets on its window wins, as it
+    /// does on a real screen.
+    ///
+    /// Positions stay in pixels of a shot whatever the factor: a pointer action's, a
+    /// [`crate::Candidate`]'s, and a UI node's in `birdwatch ui`. So a position read off a
+    /// shot is the one to click.
+    ///
+    /// [`DriverBuilder::build`] fails with [`DriveError::BadWindow`] for a factor that is
+    /// not a finite number above 0, and with [`DriveError::NoWindow`] on an app without a
+    /// primary window.
+    pub fn scale_factor(mut self, factor: f32) -> Self {
+        self.scale_factor = Some(factor);
+        self
+    }
+
     /// Readies the app to step and returns its driver. Fails when the output folder
-    /// cannot be created, or when no recording format was chosen.
+    /// cannot be created, when no recording format was chosen, and when the window size or
+    /// scale factor set cannot apply.
     ///
     /// It raises the game's [`Time<Virtual>`] `max_delta` to the frame time when that is
     /// lower, so a frame time above Bevy's 250 ms default still advances game time by the
@@ -163,6 +199,9 @@ impl DriverBuilder {
         // so the mistake surfaces here instead.
         if self.recording_formats.is_empty() { return Err(DriveError::NoRecordingFormat); }
         let mut app = self.app;
+        // `WindowPlugin` spawns the primary window as it builds, and `OffscreenPlugin`
+        // sizes the image from it in `app.finish()` below, so the window changes here.
+        if self.window.is_some() || self.scale_factor.is_some() { emulate_window(app.world_mut(), self.window, self.scale_factor)?; }
         let out = self.out.unwrap_or_else(crate::out::default_folder);
         std::fs::create_dir_all(&out).map_err(|e| DriveError::Io(format!("cannot create {}: {e}", out.display())))?;
         let report = Arc::new(Mutex::new(Report::new(self.frame_time)));
@@ -202,6 +241,25 @@ impl DriverBuilder {
     }
 }
 
+/// Gives the primary window `size` in logical pixels, or keeps its own, at the screen
+/// scale factor `scale_factor`, or its own. Fails with [`DriveError::BadWindow`] for a
+/// side of 0 or a factor that is not a finite number above 0, and with
+/// [`DriveError::NoWindow`] when the app has no primary window.
+fn emulate_window(world: &mut World, size: Option<UVec2>, scale_factor: Option<f32>) -> Result<(), DriveError> {
+    if let Some(size) = size && size.min_element() == 0 { return Err(DriveError::BadWindow(format!("a window of {}x{} has no pixels; give each side at least 1", size.x, size.y))); }
+    if let Some(factor) = scale_factor && !(factor.is_finite() && factor > 0.0) { return Err(DriveError::BadWindow(format!("the scale factor {factor} is not a finite number above 0"))); }
+    let mut window = world.query_filtered::<&mut Window, With<PrimaryWindow>>().single_mut(world).map_err(|_| DriveError::NoWindow)?;
+    let logical = size.map_or_else(|| window.resolution.size(), |size| size.as_vec2());
+    // The base factor is the one a screen reports through winit, which a game's
+    // `scale_factor_override` takes precedence over, as it would on that screen.
+    if let Some(factor) = scale_factor { window.resolution.set_scale_factor(factor); }
+    // Rounded as winit rounds a logical size to physical pixels. `WindowResolution::set`
+    // truncates instead, so 333 logical pixels at 1.5 would lose the half pixel's column.
+    let physical = (logical * window.resolution.scale_factor()).round().as_uvec2().max(UVec2::ONE);
+    window.resolution.set_physical_resolution(physical.x, physical.y);
+    Ok(())
+}
+
 impl Driver {
     /// Drives `app` with the default options. The app must be built, with its plugins
     /// added, and must not have run.
@@ -211,7 +269,7 @@ impl Driver {
 
     /// Options for driving `app`. See [`Driver::new`] for what the app must be.
     pub fn builder(app: App) -> DriverBuilder {
-        DriverBuilder { app, frame_time: Duration::from_secs_f64(1.0 / 60.0), out: None, watchdog: Duration::from_secs(60), recording_formats: RecordingFormat::defaults(), paced: false, name: None }
+        DriverBuilder { app, frame_time: Duration::from_secs_f64(1.0 / 60.0), out: None, watchdog: Duration::from_secs(60), recording_formats: RecordingFormat::defaults(), paced: false, name: None, window: None, scale_factor: None }
     }
 
     /// Steps taken so far.

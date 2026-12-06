@@ -91,6 +91,11 @@ pub enum DriveError {
     },
     /// A driver was built with no recording format to write.
     NoRecordingFormat,
+    /// A driver was built with a window of 0 pixels on a side, from
+    /// [`DriverBuilder::window`](crate::DriverBuilder::window), or with a scale factor that
+    /// is not a finite number above 0, from
+    /// [`DriverBuilder::scale_factor`](crate::DriverBuilder::scale_factor). It says which.
+    BadWindow(String),
     /// A recording was started while another was running.
     AlreadyRecording,
     /// A recording was stopped while none was running.
@@ -139,6 +144,7 @@ impl std::fmt::Display for DriveError {
             Self::Ambiguous { selector, count, matches } => write!(f, "{count} entities match {selector}: {}", list(matches)),
             Self::UnknownProbe { name, known } => write!(f, "no probe named {name:?}. The app has {known:?}"),
             Self::NoRecordingFormat => write!(f, "a driver needs at least one recording format"),
+            Self::BadWindow(why) => write!(f, "{why}"),
             Self::AlreadyRecording => write!(f, "a recording is already running"),
             Self::NotRecording => write!(f, "no recording is running"),
             Self::OffScreen { selector } => write!(f, "{selector} does not show on screen"),

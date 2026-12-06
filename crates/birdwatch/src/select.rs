@@ -250,13 +250,10 @@ fn outline_from(world: &World, entity: Entity, depth: usize, listed: &mut Vec<Ou
     let id = world.get::<TestId>(entity).map(|t| t.as_str().to_string());
     let name = world.get::<Name>(entity).map(|n| n.as_str().to_string());
     let text = world.get::<Text>(entity).map(|t| t.0.clone());
-    // The outline is in the pointer's pixels, so a rect's centre is where a click lands.
+    // The outline is in the pointer's pixels, a shot's, so a rect's centre is where a
+    // click lands. Bevy lays UI out in those pixels already (see `screen_position`).
     let rect = match (world.get::<ComputedNode>(entity), world.get::<UiGlobalTransform>(entity)) {
-        (Some(node), Some(transform)) => {
-            let scale = to_pointer_pixels(world, node);
-            let (centre, size) = (transform.translation * scale, node.size() * scale);
-            [centre.x, centre.y, size.x, size.y]
-        }
+        (Some(node), Some(transform)) => [transform.translation.x, transform.translation.y, node.size().x, node.size().y],
         _ => [0.0; 4],
     };
     // A node laid out to no size, such as one with `Display::None` or a prompt waiting
@@ -267,16 +264,6 @@ fn outline_from(world: &World, entity: Entity, depth: usize, listed: &mut Vec<Ou
     // `Children` is in layout order, which is the order the screen shows them in.
     let Some(children) = world.get::<Children>(entity) else { return };
     for child in children.iter() { outline_from(world, child, depth + usize::from(shown), listed); }
-}
-
-/// What turns a UI node's physical pixels into the pointer's. Bevy's UI picking scales a
-/// pointer's position by the render target's scale factor alone, while
-/// `ComputedNode::inverse_scale_factor` also divides by `UiScale`, so a game with a
-/// `UiScale` other than 1 had every click land off its node. The offscreen image's scale
-/// factor is 1, so this is 1 there, but it stays right for any target.
-#[cfg(feature = "ui")]
-fn to_pointer_pixels(world: &World, node: &ComputedNode) -> f32 {
-    node.inverse_scale_factor() * world.get_resource::<UiScale>().map_or(1.0, |scale| scale.0)
 }
 
 /// The UI text `entity` reads: its own, or for a button the first text below it, which
@@ -291,10 +278,17 @@ fn label(world: &World, entity: Entity) -> Option<String> {
 /// UI node's centre, or a world entity's position through the highest-order active camera
 /// that draws to the image, shares a render layer with it, and has it in view. Cameras of
 /// one order go greater `Entity` first, the tie-break Bevy's UI uses to choose its camera.
+///
+/// A shot's pixels are the image's physical ones. Bevy lays UI out in the render
+/// target's physical pixels, at its scale factor times `UiScale`, so a node's transform
+/// is in a shot's pixels as it stands. Scaling it by `ComputedNode::inverse_scale_factor`
+/// gave logical pixels divided by `UiScale` too, and a game with a `UiScale` other than 1
+/// had every click land off its node. A camera projects world positions to logical
+/// pixels, which its target's scale factor turns into physical ones (#98).
 pub(crate) fn screen_position(world: &mut World, entity: Entity) -> Option<Vec2> {
     #[cfg(feature = "ui")]
-    if let (Some(node), Some(transform)) = (world.get::<ComputedNode>(entity), world.get::<UiGlobalTransform>(entity)) {
-        return Some(transform.translation * to_pointer_pixels(world, node));
+    if let (Some(_), Some(transform)) = (world.get::<ComputedNode>(entity), world.get::<UiGlobalTransform>(entity)) {
+        return Some(transform.translation);
     }
     let at = world.get::<GlobalTransform>(entity)?.translation();
     let layers = world.get::<RenderLayers>(entity).cloned().unwrap_or_default();
@@ -312,6 +306,7 @@ pub(crate) fn screen_position(world: &mut World, entity: Entity) -> Option<Vec2>
     cameras.sort_by_key(|(order, _, _)| std::cmp::Reverse(*order));
     cameras.iter().find_map(|(_, camera, view)| {
         let position = camera.world_to_viewport(view, at).ok()?;
-        camera.logical_viewport_rect().is_none_or(|rect| rect.contains(position)).then_some(position)
+        let shown = camera.logical_viewport_rect().is_none_or(|rect| rect.contains(position));
+        shown.then(|| position * camera.target_scaling_factor().unwrap_or(1.0))
     })
 }

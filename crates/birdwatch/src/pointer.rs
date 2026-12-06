@@ -23,8 +23,8 @@ use crate::{headless::OffscreenTarget, select, DriveError, Driver, Select};
 
 /// Where a pointer action points: at an entity a selector finds, or at a position in
 /// pixels of a shot from its top left. A shot has the window's physical size, so these are
-/// the window's physical pixels, which match its logical ones unless the game sets a
-/// scale factor.
+/// the window's physical pixels, which are its logical ones times its scale factor. A
+/// position read off a shot is the one to point at, whatever the scale factor.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub enum Point {
@@ -214,9 +214,8 @@ impl Driver {
     /// input, so this message does not move picking's pointer a second time.
     ///
     /// Pointer positions are pixels of the offscreen image, which has the window's
-    /// physical size at a scale factor of 1, so they are the window's physical pixels. The
-    /// window and `CursorMoved` take the cursor in logical pixels, scaled by the window's
-    /// scale factor, which is 1 unless the game overrides it.
+    /// physical size, so they are the window's physical pixels. `CursorMoved` takes the
+    /// cursor in logical pixels, the physical ones divided by the window's scale factor.
     fn move_cursor(&mut self, position: Vec2, previous: Option<Vec2>) {
         let window = self.input_window();
         let world = self.app.world_mut();
@@ -241,12 +240,17 @@ impl Driver {
     }
 
     /// Sends one message to picking for the mouse pointer, at `position` on the offscreen
-    /// image.
+    /// image in its physical pixels.
     fn pick(&mut self, position: Vec2, action: PointerAction) -> Result<(), DriveError> {
         let window = self.input_window();
         let world = self.app.world_mut();
-        let target = world.get_resource::<OffscreenTarget>().ok_or(DriveError::NotHeadless)?.render_target();
-        let target = target.normalize(Some(window)).ok_or(DriveError::NotHeadless)?;
+        let offscreen = world.get_resource::<OffscreenTarget>().ok_or(DriveError::NotHeadless)?;
+        // Picking takes a location in the target's logical pixels: Bevy's UI and sprite
+        // backends multiply it by the target's scale factor or cast rays from it through
+        // the logical viewport (bevy_ui 0.20, `ui_picking`; bevy_camera 0.20,
+        // `Camera::viewport_to_world`).
+        let position = position / offscreen.scale_factor;
+        let target = offscreen.render_target().normalize(Some(window)).ok_or(DriveError::NotHeadless)?;
         world.write_message(PointerInput { pointer_id: PointerId::Mouse, location: Location { target, position }, action });
         Ok(())
     }

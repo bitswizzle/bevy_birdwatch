@@ -68,15 +68,20 @@ fn without<P: Plugin>(plugins: PluginGroupBuilder) -> PluginGroupBuilder {
     if plugins.contains::<P>() { plugins.disable::<P>() } else { plugins }
 }
 
-/// The image every primary-window camera draws into during a driven run.
+/// The image every primary-window camera draws into during a driven run, with the
+/// primary window's physical size and scale factor as they were when it was made.
 #[derive(Resource, Clone, Debug)]
 pub(crate) struct OffscreenTarget {
     pub(crate) image: Handle<Image>,
+    /// The window's scale factor, which cameras and UI drawing into the image lay out at,
+    /// as they would on the window's screen (#98). Bevy's picking takes positions on the
+    /// image in logical pixels, its physical ones divided by this.
+    pub(crate) scale_factor: f32,
 }
 
 impl OffscreenTarget {
     pub(crate) fn render_target(&self) -> RenderTarget {
-        RenderTarget::Image(ImageRenderTarget { handle: self.image.clone(), scale_factor: 1.0 })
+        RenderTarget::Image(ImageRenderTarget { handle: self.image.clone(), scale_factor: self.scale_factor })
     }
 }
 
@@ -102,17 +107,19 @@ impl Plugin for OffscreenPlugin {
 
     /// Creates the image once every plugin is built, before the first step, so the first
     /// step's cameras draw into it. `WindowPlugin` spawns the primary window while it
-    /// builds, so the window's size is known here.
+    /// builds, and [`crate::DriverBuilder::build`] sets the size and scale factor it was
+    /// given before it finishes the app, so the window's size is known here.
     fn finish(&self, app: &mut App) {
         let world = app.world_mut();
         let Some(window) = world.query_filtered::<&Window, With<PrimaryWindow>>().iter(world).next() else { return };
         let (width, height) = (window.physical_width().max(1), window.physical_height().max(1));
+        let scale_factor = window.scale_factor();
         let mut image = Image::new_target_texture(width, height, TextureFormat::Rgba8UnormSrgb, None);
         // A screenshot copies out of the texture, which Bevy's render-target defaults leave out.
         image.texture_descriptor.usage |= TextureUsages::COPY_SRC;
         let Some(mut images) = world.get_resource_mut::<Assets<Image>>() else { return };
         let image = images.add(image);
-        world.insert_resource(OffscreenTarget { image });
+        world.insert_resource(OffscreenTarget { image, scale_factor });
     }
 }
 
