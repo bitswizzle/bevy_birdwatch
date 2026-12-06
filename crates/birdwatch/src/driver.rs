@@ -165,6 +165,10 @@ impl DriverBuilder {
     /// holds. A test picks the size a run renders at here, rather than through a setting
     /// of the game's.
     ///
+    /// The size and scale factor are fixed once the driver is built: a game that resizes
+    /// its window or changes its scale factor later, even in `Startup`, keeps the
+    /// offscreen image it had, at its size and scale factor.
+    ///
     /// [`DriverBuilder::build`] fails with [`DriveError::BadWindow`] for a side of 0, and
     /// with [`DriveError::NoWindow`] on an app without a primary window.
     pub fn window(mut self, width: u32, height: u32) -> Self {
@@ -177,8 +181,9 @@ impl DriverBuilder {
     /// image is made. The window keeps its logical size, from [`DriverBuilder::window`] or
     /// the game, so UI and text lay out as on that screen, and shots show it at its
     /// physical size: a 640 by 360 window at factor 2 gives 1280 by 720 shots. Unless set,
-    /// the factor is 1. A `scale_factor_override` the game sets on its window wins, as it
-    /// does on a real screen.
+    /// the factor is 1. A `scale_factor_override` the game sets on its window before the
+    /// build wins, as it does on a real screen. One the game sets later changes its
+    /// `Window` only, as [`DriverBuilder::window`] says.
     ///
     /// Positions stay in pixels of a shot whatever the factor: a pointer action's, a
     /// [`crate::Candidate`]'s, and a UI node's in `birdwatch ui`. So a position read off a

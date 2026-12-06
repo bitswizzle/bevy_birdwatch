@@ -35,6 +35,12 @@ static LOGGER_CLAIMED: AtomicBool = AtomicBool::new(false);
 /// screenshots of the primary window read that image. A plugin the game left out is
 /// skipped.
 ///
+/// The image takes the window's physical size and scale factor once, when the driver is
+/// built. A game that resizes its window or changes its scale factor later, even in
+/// `Startup`, keeps the image it had: shots keep their size, cameras and UI keep laying
+/// out at the image's scale factor, and the driver's cursor and fingers keep converting
+/// shot pixels at it.
+///
 /// Only the first driven app in a process keeps its `LogPlugin`, since the global logger
 /// can be set once. Later apps log through it.
 pub fn headless(plugins: PluginGroupBuilder, render: RenderPlugin) -> PluginGroupBuilder {
@@ -73,8 +79,9 @@ fn without<P: Plugin>(plugins: PluginGroupBuilder) -> PluginGroupBuilder {
 #[derive(Resource, Clone, Debug)]
 pub(crate) struct OffscreenTarget {
     pub(crate) image: Handle<Image>,
-    /// The window's scale factor, which cameras and UI drawing into the image lay out at,
-    /// as they would on the window's screen (#98). Bevy's picking takes positions on the
+    /// The window's scale factor when the image was made. Cameras and UI drawing into
+    /// the image lay out at it, as they would on the window's screen (#98), and the
+    /// driver's input converts shot pixels at it. Bevy's picking takes positions on the
     /// image in logical pixels, its physical ones divided by this.
     pub(crate) scale_factor: f32,
 }

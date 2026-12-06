@@ -44,6 +44,20 @@ impl Driver {
         world.query_filtered::<Entity, With<PrimaryWindow>>().iter(world).next().unwrap_or(Entity::PLACEHOLDER)
     }
 
+    /// The factor that turns a position in a shot's pixels into the logical pixels Bevy's
+    /// window input carries, such as `CursorMoved` and `TouchInput`: the offscreen image's
+    /// scale factor, else the window's, else 1.
+    ///
+    /// The image keeps the window's factor from when the driver was built, and cameras,
+    /// UI layout, and picking all work at it. A game that sets `scale_factor_override`
+    /// later changes its `Window` only, and taking the window's factor here then put the
+    /// cursor and fingers off what the camera shows by the two factors' ratio.
+    pub(crate) fn input_scale_factor(&mut self) -> f32 {
+        if let Some(offscreen) = self.app.world().get_resource::<crate::headless::OffscreenTarget>() { return offscreen.scale_factor; }
+        let window = self.input_window();
+        self.app.world().get::<Window>(window).map_or(1.0, Window::scale_factor)
+    }
+
     /// Sends one key change. A press carries the key's text, and a release none.
     fn send_key(&mut self, stroke: &KeyStroke, state: ButtonState) {
         let window = self.input_window();

@@ -15,7 +15,8 @@ use crate::{DriveError, Driver, Point};
 /// down at once, each under its own id, and a change reaches the game on the next step.
 ///
 /// Bevy's `Touches` holds each finger at its position in the window's logical pixels,
-/// which are a [`Point`]'s pixels divided by the window's scale factor. With the `picking`
+/// which are a [`Point`]'s pixels divided by the offscreen image's scale factor, the
+/// window's when the driver was built. With the `picking`
 /// feature, each finger is also picking's touch pointer of the same id, from the step it
 /// goes down until the step it lifts, unless the game turned touch off in picking's
 /// `PointerInputSettings` before it went down.
@@ -100,7 +101,7 @@ impl Driver {
         };
         let window = self.input_window();
         // winit reports touches in logical pixels, which `Touches` keeps.
-        let scale = self.app.world().get::<Window>(window).map_or(1.0, Window::scale_factor);
+        let scale = self.input_scale_factor();
         self.app.world_mut().write_message(TouchInput { phase, position: position / scale, window, force: None, id });
         Ok(())
     }
@@ -134,7 +135,8 @@ impl Driver {
             }
             TouchPhase::Moved => {
                 if !touch_on || held.is_none() { return Ok(()); }
-                let delta = self.fingers.get(&id).map_or(Vec2::ZERO, |from| (position - *from) / self.offscreen_scale_factor());
+                let scale = self.input_scale_factor();
+                let delta = self.fingers.get(&id).map_or(Vec2::ZERO, |from| (position - *from) / scale);
                 self.pick(pointer, position, PointerAction::Move { delta })
             }
             TouchPhase::Ended | TouchPhase::Canceled => {

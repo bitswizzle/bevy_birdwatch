@@ -287,3 +287,27 @@ fn world_selectors_land_under_a_viewport() -> Result<(), DriveError> {
     assert_eq!(bw.world().resource::<Score>().birds, 1);
     Ok(())
 }
+
+/// Pins input against a scale factor the game changes after the build: the offscreen
+/// image keeps the factor it was made with, 2, which cameras render and picking locates
+/// at, so the cursor and `Touches` take shot pixels at that factor too, though the game's
+/// `scale_factor_override` of 3 in `Startup` changed its `Window`.
+#[test]
+fn input_keeps_the_image_s_scale_factor_after_a_game_override() -> Result<(), DriveError> {
+    use bevy::{input::touch::Touches, window::CursorMoved};
+    #[derive(Resource, Default)]
+    struct Moved(Vec<Vec2>);
+    let mut app = meadow::app(headless(DefaultPlugins.build(), default()));
+    app.init_resource::<Moved>()
+        .add_systems(Startup, |mut window: Single<&mut Window, With<PrimaryWindow>>| window.resolution.set_scale_factor_override(Some(3.0)))
+        .add_systems(PreUpdate, |mut moves: MessageReader<CursorMoved>, mut moved: ResMut<Moved>| moved.0.extend(moves.read().map(|m| m.position)));
+    let mut bw = Driver::builder(app).window(640, 360).scale_factor(2.0).build()?;
+    bw.step(1)?;
+    assert_eq!(window(&mut bw).scale_factor(), 3.0, "the game's override applies to its window");
+    bw.point_at(Vec2::new(200.0, 150.0))?;
+    assert_eq!(bw.world().resource::<Moved>().0, [Vec2::new(100.0, 75.0)], "CursorMoved");
+    assert_eq!(window(&mut bw).cursor_position(), Some(Vec2::new(100.0, 75.0)), "the window's cursor");
+    bw.touch(0).down(Vec2::new(200.0, 150.0))?.step(1)?;
+    assert_eq!(bw.world().resource::<Touches>().get_pressed(0).map(|touch| touch.position()), Some(Vec2::new(100.0, 75.0)), "Touches");
+    Ok(())
+}

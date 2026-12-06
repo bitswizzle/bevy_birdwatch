@@ -46,6 +46,11 @@ or an exit code raises the minor version.
 - A UI node's selector position and its `birdwatch ui` rect include the UI camera's
   viewport origin, so a click or tap on a selector lands on its node under a camera
   viewport that does not start at the image's top left (#98).
+- `CursorMoved`, the window's cursor, and `TouchInput` convert shot pixels at the
+  offscreen image's scale factor, as cameras and picking do, so a game that sets
+  `scale_factor_override` after the build no longer sees its cursor and fingers off what
+  it draws. The README and docs state that the window's size and scale factor are fixed
+  when the driver is built (#98).
 - A recording streams its sound to a scratch file, as it does its frames, so a long
   recording no longer holds about 23 MB of sound per minute in memory. It collects sound
   only when one of its formats writes sound (#61).

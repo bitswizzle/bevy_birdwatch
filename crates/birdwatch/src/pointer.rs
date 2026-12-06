@@ -118,7 +118,8 @@ impl Driver {
     fn move_pointer(&mut self, position: Vec2) -> Result<(), DriveError> {
         // Picking counts a move's delta in the target's logical pixels, as its own input
         // does from window positions (bevy_picking 0.20, `input.rs`).
-        let delta = self.pointer_at.map_or(Vec2::ZERO, |from| (position - from) / self.offscreen_scale_factor());
+        let scale = self.input_scale_factor();
+        let delta = self.pointer_at.map_or(Vec2::ZERO, |from| (position - from) / scale);
         self.pointer(position, PointerAction::Move { delta })
     }
 
@@ -148,15 +149,14 @@ impl Driver {
     /// real mouse's does. Bevy's pointer input turns only window events into picking
     /// input, so this message does not move picking's pointer a second time.
     ///
-    /// Pointer positions are pixels of the offscreen image, which has the window's
-    /// physical size, so they are the window's physical pixels. `CursorMoved` takes the
-    /// cursor in logical pixels, the physical ones divided by the window's scale factor.
+    /// Pointer positions are pixels of the offscreen image. `CursorMoved` and the window's
+    /// cursor take logical pixels, which [`Driver::input_scale_factor`] turns them into.
     fn move_cursor(&mut self, position: Vec2, previous: Option<Vec2>) {
         let window = self.input_window();
+        let scale = self.input_scale_factor();
         let world = self.app.world_mut();
         let Some(mut cursor) = world.get_mut::<Window>(window) else { return };
-        cursor.set_physical_cursor_position(Some(position.as_dvec2()));
-        let scale = cursor.scale_factor();
+        cursor.set_cursor_position(Some(position / scale));
         world.write_message(CursorMoved { window, position: position / scale, delta: previous.map(|from| (position - from) / scale) });
     }
 
@@ -179,11 +179,6 @@ impl Driver {
         let location = self.offscreen_location(position)?;
         self.app.world_mut().write_message(PointerInput { pointer_id: pointer, location, action });
         Ok(())
-    }
-
-    /// The offscreen image's scale factor, 1 on an app not built with [`crate::headless`].
-    pub(crate) fn offscreen_scale_factor(&self) -> f32 {
-        self.app.world().get_resource::<OffscreenTarget>().map_or(1.0, |offscreen| offscreen.scale_factor)
     }
 
     /// `position` on the offscreen image, as picking locates a pointer. Cameras draw into
