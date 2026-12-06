@@ -232,8 +232,6 @@ impl DriverBuilder {
         app.finish();
         if let Some(crate::headless::UnfitWindow(why)) = app.world_mut().remove_resource() { return Err(DriveError::BadWindow(why)); }
         app.cleanup();
-        #[cfg(feature = "picking")]
-        crate::touch::retire_touch_pointers_by_entity(&mut app);
         use_frame_time(&mut app, self.frame_time);
         // Bevy's first update only notes the time it ran and advances nothing, so the
         // first step would add no game time. Noting the clock's start here instead makes

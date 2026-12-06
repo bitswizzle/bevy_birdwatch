@@ -138,9 +138,10 @@ pub enum DriveError {
         /// The finger's id.
         id: u64,
     },
-    /// A finger was put down again after a lift that no step has run since. Picking
-    /// retires a lifted finger's touch pointer at the end of the next step, so the id is
-    /// free only after it.
+    /// A finger that had a picking touch pointer was put down again after a lift that no
+    /// step has run since. Picking, or the driver when the game has turned touch off,
+    /// retires the lifted finger's pointer at the end of the next step, so the id is free
+    /// only after it.
     FingerLifting {
         /// The finger's id.
         id: u64,

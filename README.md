@@ -335,9 +335,9 @@ pointer actions take, and each finger call takes no step. A finger goes down onc
 moves or lifts. `tap` and `swipe` use the lowest free id, so a finger held elsewhere stays
 down. With the `picking` feature, each finger is also picking's touch pointer of its id, so
 a tap presses and clicks what is under it and a swipe drags and drops, as a click and a
-drag do. The driver retires a lifted finger's pointer after the next step, so its id is
-free again only after that step: `down` on it fails with `DriveError::FingerLifting` until
-then. A finger lifted after the game turned touch off in picking's `PointerInputSettings`
+drag do. Picking retires a lifted finger's pointer at the end of the next step, and the
+driver does when the game has turned touch off, so its id is free again only after that
+step: `down` on it fails with `DriveError::FingerLifting` until then. A finger lifted after the game turned touch off in picking's `PointerInputSettings`
 cancels its pointer's press, so it clicks nothing. Touch moves neither the window's cursor
 nor the mouse pointer.
 
@@ -384,9 +384,10 @@ Recordings have these limits:
   plays faster there. The MP4 keeps game time exactly over the recording, but `muxide`
   counts time in ticks of a 90 kHz clock, so its frame durations can alternate by one
   tick, 11 µs: steps of 11.114 ms play as 11.111 and 11.122 ms.
-- An MP4 of a single frame lasts one tick of its 90 kHz clock in players, because
-  `muxide` gives the last frame the duration of the frame before it. The animated PNG
-  holds that frame for its frame time.
+- The video track of an MP4 of a single frame lasts one tick of its 90 kHz clock, 11 µs,
+  because `muxide` gives the last frame the duration of the frame before it (#110). Its
+  sound track and the file keep the frame time, and the animated PNG holds the frame for
+  its frame time.
 - A recording started at a frame time of zero plays each step for 1 ms, its sound too.
 - Writing an MP4 holds it in memory compressed: `muxide` keeps every frame and sound
   packet until it finishes the file, and the `opus` feature encodes the whole Opus track

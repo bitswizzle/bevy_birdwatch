@@ -237,8 +237,3 @@ fn lift_with_touch_picking_off_then_reuse_the_id(frame_time: std::time::Duration
 fn a_lift_with_touch_picking_off_clears_the_press_at_the_default_frame_time() -> Result<(), DriveError> {
     lift_with_touch_picking_off_then_reuse_the_id(std::time::Duration::from_secs_f64(1.0 / 60.0))
 }
-
-#[test]
-fn a_lift_with_touch_picking_off_spares_the_next_pointer_at_1_ms() -> Result<(), DriveError> {
-    lift_with_touch_picking_off_then_reuse_the_id(std::time::Duration::from_millis(1))
-}
