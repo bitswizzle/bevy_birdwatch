@@ -338,8 +338,12 @@ fn remove_sound<T: Decodable + Asset>(commands: &mut Commands, entity: Entity) {
 /// The stereo frames at [`RATE`] that `elapsed` real time holds, rounded down. The mixer
 /// mixes up to it each step, and a recording that counts its own time with it lines up
 /// with the mixer whenever the two agree on the time.
+///
+/// It counts in whole nanoseconds, so a step's share carries its remainder into the
+/// next, and N ms hold exactly 48·N frames. Seconds as an `f64` fell short: 9 ms read
+/// as 0.009 s gave 431.99… frames, floored to 431.
 pub(crate) fn frames_due(elapsed: Duration) -> u64 {
-    (elapsed.as_secs_f64() * f64::from(RATE)).floor() as u64
+    u64::try_from(elapsed.as_nanos() * u128::from(RATE) / 1_000_000_000).unwrap_or(u64::MAX)
 }
 
 /// Mixes the sounds playing into the step's share of samples: the real time a driven run
@@ -667,6 +671,19 @@ mod tests {
             for _ in 0..2 { assert_mixed(&step(&mut app), &[], &format!("a stopped sound in {:?} mode", settings.mode)); }
             assert_eq!(left(&app, entity), expected, "a stopped sound in {:?} mode", settings.mode);
         }
+    }
+
+    /// Pins a review finding on #62: whole milliseconds hold 48 frames each, counted from
+    /// any start, and other times carry what they leave over.
+    #[test]
+    fn frames_due_counts_whole_nanoseconds() {
+        for ms in 0..100 {
+            assert_eq!(frames_due(Duration::from_millis(ms)), 48 * ms, "{ms} ms");
+        }
+        assert_eq!(frames_due(Duration::from_nanos(20_833)), 0, "under a frame");
+        assert_eq!(frames_due(Duration::from_nanos(20_834)), 1, "one frame");
+        let sixtieth = Duration::from_secs_f64(1.0 / 60.0);
+        assert_eq!(frames_due(sixtieth * 3) - frames_due(sixtieth * 2), 800, "a 1/60 s step");
     }
 
     /// The sink's position is how far the mixer has read into the sound, which pausing

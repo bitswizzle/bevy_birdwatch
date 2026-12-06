@@ -52,6 +52,8 @@ or an exit code raises the minor version.
 - `Lockstep::start_recording` fails with the new `DriveError::ViewKeepsNoFrames` when the
   first view's formats write a picture and another view's write none. The stop used to
   fail after the run, since that view kept no frames to stitch.
+- Recorded sound holds exactly 48 stereo frames per millisecond. A 9 ms recording held 431
+  instead of 432, since the mixer counted time in floating-point seconds.
 
 ## 0.1.0 - 2026-12-05
 

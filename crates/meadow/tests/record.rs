@@ -619,3 +619,15 @@ fn a_lockstep_recording_needs_frames_from_every_view() -> Result<(), DriveError>
     assert_eq!(wav_frames(&sound_first.stop_recording()?[0]), 2 * 800);
     Ok(())
 }
+
+/// Pins a review finding on #62: a recording holds 48 stereo frames of sound per
+/// millisecond exactly. Nine steps of 1 ms held 431, since the time counted in floating
+/// point fell short of 9 ms.
+#[test]
+fn a_recording_holds_48_frames_of_sound_per_millisecond() -> Result<(), DriveError> {
+    let mut bw = Driver::builder(server(true)).frame_time(std::time::Duration::from_millis(1)).recording_formats([RecordingFormat::Wav]).build()?;
+    bw.start_recording("short")?;
+    bw.step(9)?;
+    assert_eq!(wav_frames(&bw.stop_recording()?[0]), 9 * 48);
+    Ok(())
+}
