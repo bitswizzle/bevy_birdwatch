@@ -16,10 +16,10 @@ use crate::{DriveError, Driver, Point};
 ///
 /// Bevy's `Touches` holds each finger at its position in the window's logical pixels,
 /// which are a [`Point`]'s pixels divided by the offscreen image's scale factor, the
-/// window's when the driver was built. With the `picking`
-/// feature, each finger is also picking's touch pointer of the same id, from the step it
-/// goes down until the step it lifts, unless the game turned touch off in picking's
-/// `PointerInputSettings` before it went down.
+/// window's when the driver was built. With the `picking` feature, each finger is also
+/// picking's touch pointer of the same id, from the step it goes down until the step it
+/// lifts, unless the game turned touch off in picking's `PointerInputSettings` before it
+/// went down.
 #[derive(Debug)]
 pub struct Finger<'a> {
     driver: &'a mut Driver,
@@ -60,7 +60,7 @@ impl Driver {
     /// Puts a finger whose id is free down at `from`, moves it to `to` in `moves` equal
     /// moves of one step each, at least one, and lifts it there, taking `moves` steps and
     /// two more. With the `picking` feature, Bevy's drag and drop events fire as they do
-    /// for [`Driver::drag`](crate::Driver::drag).
+    /// for `Driver::drag`, which exists only with that feature.
     ///
     /// Fails as [`Driver::tap`] does, for either point.
     pub fn swipe(&mut self, from: impl Into<Point>, to: impl Into<Point>, moves: u32) -> Result<&mut Self, DriveError> {

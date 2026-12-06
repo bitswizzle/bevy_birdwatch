@@ -120,10 +120,12 @@ impl Plugin for OffscreenPlugin {
         app.init_resource::<MarkingUiCamera>()
             .add_observer(yield_ui_camera)
             .add_systems(PostUpdate, mark_ui_camera.run_if(windowed).after(retarget_cameras).before(bevy::camera::CameraUpdateSystems));
-        // `ShadowLodOrigin` is `bevy_camera`'s, so the marker needs no feature: without
-        // `bevy_light` nothing reads it. bevy_light reads it in `CheckLightVisibility`, which
-        // runs after `CheckVisibility`, so marking before that keeps the order without
-        // naming a set of bevy_light's.
+        // `ShadowLodOrigin` is `bevy_camera`'s, so the marker needs no feature. Without
+        // `bevy_light`, only bevy_camera's `check_visibility_ranges` reads it, as a view to
+        // measure visibility ranges from, and the marked entity is a camera, which that
+        // query takes anyway. bevy_light reads it in `CheckLightVisibility`, which runs
+        // after `CheckVisibility`, so marking before that keeps the order without naming a
+        // set of bevy_light's.
         app.init_resource::<MarkingShadowLodOrigin>()
             .add_observer(yield_shadow_lod_origin)
             .add_systems(PostUpdate, mark_shadow_lod_origin.run_if(windowed).after(retarget_cameras).before(bevy::camera::visibility::VisibilitySystems::CheckVisibility));
