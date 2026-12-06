@@ -573,7 +573,7 @@ struct FrameRate {
 /// positive time base, and viewers play a PNG delay of zero as fast as they can or as a
 /// default. The sound follows the picture, so a step mixed at another frame time is
 /// squeezed into the 1 ms. Counted from the frame time instead, the sound held nothing.
-fn step_playback(frame_time: Duration) -> Duration {
+pub(crate) fn step_playback(frame_time: Duration) -> Duration {
     if frame_time.is_zero() { Duration::from_millis(1) } else { frame_time }
 }
 

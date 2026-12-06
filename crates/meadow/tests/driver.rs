@@ -119,6 +119,12 @@ fn a_zero_frame_time_steps_with_game_time_frozen() -> Result<(), DriveError> {
     bw.step(3)?;
     assert_eq!(game_time(&bw), Duration::ZERO);
     assert_eq!(bw.world().resource::<UpdateRuns>().0, 3, "Update ran once a step");
+    // Three frame times of zero would make every step a stall. The threshold takes the
+    // 1 ms a recording plays such a step for, which a bare step stays well under.
+    let out = bw.out().to_path_buf();
+    drop(bw);
+    let report: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(out.join("report.json")).unwrap()).unwrap();
+    assert_eq!(report["stalls"], serde_json::json!([]), "steps at a zero frame time all counted as stalls");
     Ok(())
 }
 

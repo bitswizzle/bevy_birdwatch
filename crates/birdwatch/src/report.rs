@@ -124,7 +124,10 @@ impl Report {
     pub(crate) fn record_step(&mut self, frame: u64, ms: f32, frame_time: Duration) {
         self.step_ms.push(ms);
         self.summary.frames = frame;
-        if ms >= 3.0 * frame_time.as_secs_f32() * 1000.0 { self.stalls.push(Stall { frame, ms }); }
+        // A zero frame time would make every step a stall. A recording plays such a step
+        // for 1 ms, so the threshold uses the same floor.
+        let frame_ms = crate::record::step_playback(frame_time).as_secs_f32() * 1000.0;
+        if ms >= 3.0 * frame_ms { self.stalls.push(Stall { frame, ms }); }
     }
 
     /// Records the running call as finished, failed with `error` when it has one.
