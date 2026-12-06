@@ -7,8 +7,8 @@ use crate::{select, DriveError, Driver, Select};
 
 /// Where a pointer or touch action points: at an entity a selector finds, or at a position
 /// in pixels of a shot from its top left. A shot has the window's physical size, so these
-/// are the window's physical pixels, which match its logical ones unless the game sets a
-/// scale factor.
+/// are the window's physical pixels, which are its logical ones times its scale factor. A
+/// position read off a shot is the one to point at, whatever the scale factor.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub enum Point {

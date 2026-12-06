@@ -15,7 +15,7 @@ use bevy::{
         FromReflect,
     },
 };
-use birdwatch_protocol::{By, ProbeChange, Request, Response, Selector, Session, Target, PROTOCOL, SESSION_DIR_VAR, SESSION_FILE};
+use birdwatch_protocol::{By, ProbeChange, Request, Response, Selector, Session, Target, WindowSize, PROTOCOL, SESSION_DIR_VAR, SESSION_FILE, WINDOW_VAR};
 
 use crate::{Crop, DriveError, Driver, Point, Select, ShotOptions};
 
@@ -42,10 +42,14 @@ pub fn serving() -> bool {
 /// `BIRDWATCH_SESSION_DIR`, which `birdwatch start` sets, and is
 /// `target/birdwatch/sessions/default` under the working directory without it. Shots and
 /// the report go there, and once the game accepts requests it announces its address
-/// there in `session.json`, which it removes as it stops. A step that hangs aborts the
-/// process through the driver's watchdog, which a client sees as the game gone.
+/// there in `session.json`, which it removes as it stops. `BIRDWATCH_WINDOW`, which
+/// `birdwatch start --window` sets, gives the window size and scale factor to emulate, as
+/// [`crate::DriverBuilder::window`] and [`crate::DriverBuilder::scale_factor`] do. A step
+/// that hangs aborts the process through the driver's watchdog, which a client sees as
+/// the game gone.
 ///
-/// Exits with code 2 when the driver or the listener cannot start.
+/// Exits with code 2 when the driver or the listener cannot start, and when
+/// `BIRDWATCH_WINDOW` holds no window.
 pub fn serve(app: App) -> ! {
     match serve_until_stopped(app) {
         Ok(()) => std::process::exit(0),
@@ -66,7 +70,13 @@ fn session_dir() -> std::io::Result<PathBuf> {
 fn serve_until_stopped(app: App) -> Result<(), String> {
     let dir = session_dir().map_err(|e| format!("cannot find the session folder: {e}"))?;
     std::fs::create_dir_all(&dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
-    let mut driver = Driver::builder(app).out(&dir).build().map_err(|e| e.to_string())?;
+    let mut builder = Driver::builder(app).out(&dir);
+    if let Some(window) = std::env::var_os(WINDOW_VAR) {
+        let window: WindowSize = window.to_str().ok_or_else(|| format!("{WINDOW_VAR} is not text"))?.parse().map_err(|e| format!("{WINDOW_VAR}: {e}"))?;
+        builder = builder.window(window.width, window.height);
+        if let Some(factor) = window.scale_factor { builder = builder.scale_factor(factor); }
+    }
+    let mut driver = builder.build().map_err(|e| e.to_string())?;
     let listener = TcpListener::bind(("127.0.0.1", 0)).map_err(|e| format!("cannot listen: {e}"))?;
     let address = listener.local_addr().map_err(|e| e.to_string())?.to_string();
     announce(&dir, &Session { address, pid: std::process::id(), protocol: PROTOCOL })?;

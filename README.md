@@ -89,7 +89,19 @@ fn the_round_starts() -> Result<(), DriveError> {
 }
 ```
 
-`headless` keeps the game's own window size, so shots have the window's resolution.
+`headless` keeps the game's own window size, so shots have the window's resolution. A
+test picks another size, and the scale factor of the screen to emulate, on the driver:
+
+```rust
+let mut bw = Driver::builder(my_game::app(headless(DefaultPlugins.build(), default())))
+    .window(640, 360)   // logical pixels, which the game's `Window` reads
+    .scale_factor(2.0)  // a HiDPI screen: UI and text lay out as on it
+    .build()?;          // shots are 1280x720
+```
+
+Shots are the window's physical pixels, its logical size times the scale factor. A
+`scale_factor_override` the game sets on its window wins over the emulated screen's, as it
+does on a real screen.
 
 `meadow` is a small example game that uses every part of the crate, and its tests in
 `crates/meadow/tests` show the API in use. Run it in a window with `cargo run -p meadow --features dev`,
@@ -259,7 +271,8 @@ bw.point_at(Select::name("Robin"))?;   // hover, and aim, without a click
 ```
 
 Every pointer action takes a selector, an `Entity`, or a position in pixels of a shot, from
-its top left. A click takes three steps: move, press, and release. A drag takes seven steps, a scroll
+its top left. These are physical pixels whatever the scale factor, so a position read off a
+shot is the one to click. A click takes three steps: move, press, and release. A drag takes seven steps, a scroll
 two, and `point_at` one.
 
 Every pointer move also sets the window's cursor position and sends Bevy's `CursorMoved`,
@@ -602,6 +615,7 @@ bevy_birdwatch, since the two speak one protocol version. Then:
 
 ```text
 birdwatch start -- cargo run -p my_game   # returns once the game serves
+birdwatch start --window 640x360@2 -- cargo run -p my_game   # or in a window of its own
 birdwatch probes                          # every probe's value
 birdwatch wait screen=Menu                # steps until a probe reads a value
 birdwatch wait drawn                      # steps until a frame drew with every pipeline
@@ -610,10 +624,16 @@ birdwatch shot menu                       # prints the PNG's path, or fails on a
 birdwatch stop                            # returns once the game wrote its report
 ```
 
+`start --window WIDTHxHEIGHT` emulates a window of that size in logical pixels, and
+`@SCALE` after it a screen with that scale factor, as `DriverBuilder::window` and
+`DriverBuilder::scale_factor` do. `start` passes it to the game in `BIRDWATCH_WINDOW`,
+which `serve` reads. Without it, the game's own window holds.
+
 ### Act on the game
 
-`ui` prints the visible UI as a tree of test ids, names, and text, each with where it
-shows. An agent reads the screen as text before it clicks:
+`ui` prints the visible UI as a tree of test ids, names, and text, each with its centre
+and size in pixels of a shot, the pixels `click X,Y` takes at any scale factor. An agent
+reads the screen as text before it clicks:
 
 ```text
 birdwatch ui                                 # id:play @ 640,335 220x56 / text:"PLAY" ...
@@ -690,6 +710,7 @@ shot round
 
 ```text
 birdwatch run menu.bw -- cargo run -p my_game
+birdwatch run menu.bw --window 640x360@2 -- cargo run -p my_game
 ```
 
 ### Sessions and exit codes

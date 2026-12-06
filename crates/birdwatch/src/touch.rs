@@ -127,7 +127,7 @@ impl Driver {
                 self.app.world_mut().spawn((pointer, PointerLocation::new(location)));
                 PointerAction::Press(PointerButton::Primary)
             }
-            TouchPhase::Moved => PointerAction::Move { delta: self.fingers.get(&id).map_or(Vec2::ZERO, |from| position - *from) },
+            TouchPhase::Moved => PointerAction::Move { delta: self.fingers.get(&id).map_or(Vec2::ZERO, |from| (position - *from) / self.offscreen_scale_factor()) },
             TouchPhase::Ended => PointerAction::Release(PointerButton::Primary),
             TouchPhase::Canceled => PointerAction::Cancel,
         };

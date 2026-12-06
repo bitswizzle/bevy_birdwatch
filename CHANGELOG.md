@@ -15,6 +15,16 @@ or an exit code raises the minor version.
   (#99).
 - `birdwatch --version`, which prints the command line's release, so a game's docs can
   check it matches the game's bevy_birdwatch.
+- `DriverBuilder::window` and `birdwatch start --window WIDTHxHEIGHT`, which set the size
+  a driven run renders at without a setting of the game's (#97).
+- `DriverBuilder::scale_factor` and `--window WIDTHxHEIGHT@SCALE`, which emulate a screen
+  with another scale factor. Pointer positions and `birdwatch ui` rects stay in pixels of
+  a shot (#98).
+
+### Changed
+
+- The offscreen image takes the window's scale factor instead of 1, so a game that sets
+  `scale_factor_override` now draws its UI and text at that factor, as in its window (#98).
 
 ### Fixed
 

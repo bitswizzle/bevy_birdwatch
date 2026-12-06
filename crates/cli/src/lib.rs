@@ -15,7 +15,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use birdwatch_protocol::{By, Crop, MouseButton, Request, Response, Selector, Session, Target, PROTOCOL, SESSION_DIR_VAR, SESSION_FILE};
+use birdwatch_protocol::{By, Crop, MouseButton, Request, Response, Selector, Session, Target, WindowSize, PROTOCOL, SESSION_DIR_VAR, SESSION_FILE, WINDOW_VAR};
 use clap::{Parser, Subcommand};
 
 /// The exit code of a command that did what it asked.
@@ -54,6 +54,11 @@ enum Commands {
         /// How many seconds to wait for the game to serve.
         #[arg(long, default_value_t = 900)]
         timeout: u64,
+        /// The window to emulate, WIDTHxHEIGHT in logical pixels with an optional @SCALE
+        /// for the screen's scale factor, such as 1920x1080 or 640x360@2. Shots are the
+        /// size times the scale factor. Without it, the game's own window holds.
+        #[arg(long)]
+        window: Option<WindowSize>,
         /// The command that runs the game, after `--`.
         #[arg(last = true, required = true)]
         command: Vec<String>,
@@ -172,7 +177,9 @@ enum Commands {
         #[arg(long)]
         up: bool,
     },
-    /// Print the visible UI as a tree of test ids, names, and text, with where each shows.
+    /// Print the visible UI as a tree of test ids, names, and text, with where each shows:
+    /// its centre and size in pixels of a shot, which `click X,Y` takes, whatever the
+    /// window's scale factor.
     Ui,
     /// Take COUNT shots EVERY frames apart and tile them into NAME.png, each cropped and
     /// enlarged as `shot` does, such as `burst open 5 6 --crop 310,495,100x170 --scale 3`.
@@ -239,6 +246,9 @@ enum Commands {
         /// How many seconds to wait for a started game to serve.
         #[arg(long, default_value_t = 900)]
         timeout: u64,
+        /// The window to emulate for a started game, as `start --window` takes it.
+        #[arg(long, requires = "command")]
+        window: Option<WindowSize>,
         /// The command that runs the game, after `--`.
         #[arg(last = true)]
         command: Vec<String>,
@@ -315,11 +325,11 @@ fn execute(cli: Cli, p: &mut Printer) -> u8 {
         _ => Duration::ZERO,
     };
     let request = match cli.command {
-        Commands::Start { timeout, command } => return start(&dir, &command, Duration::from_secs(timeout), p),
+        Commands::Start { timeout, window, command } => return start(&dir, &command, window, Duration::from_secs(timeout), p),
         Commands::Diff { a, b, tolerance, out } => return diff(&dir, &a, &b, tolerance, out.as_deref(), p),
         Commands::Pixel { shot, at } => return pixel(&dir, &shot, &at, p),
         Commands::Measure { shot, crop } => return measure(&dir, &shot, crop.as_deref(), p),
-        Commands::Run { script, timeout, command } => return run_script(&cli.sessions, &cli.session, &dir, &script, &command, Duration::from_secs(timeout), p),
+        Commands::Run { script, timeout, window, command } => return run_script(&cli.sessions, &cli.session, &dir, &script, &command, window, Duration::from_secs(timeout), p),
         Commands::Stop { .. } => Request::Stop,
         Commands::Step { frames } => Request::Step { frames },
         Commands::Wait { condition, max } if condition == "drawn" => Request::WaitDrawn { max_frames: max },
@@ -409,10 +419,11 @@ fn execute(cli: Cli, p: &mut Printer) -> u8 {
 }
 
 /// Runs the script at `path` against the session `session` in `sessions`, whose folder is
-/// `dir`, starting the game with `command` first and stopping it after when `command` is
-/// not empty. Each line prints as `> LINE` before its output, or as `{"line": N,
+/// `dir`, starting the game with `command` in `window` first and stopping it after when
+/// `command` is not empty. Each line prints as `> LINE` before its output, or as `{"line": N,
 /// "command": LINE}` under `--json`.
-fn run_script(sessions: &Path, session: &str, dir: &Path, path: &Path, command: &[String], timeout: Duration, p: &mut Printer) -> u8 {
+#[allow(clippy::too_many_arguments)]
+fn run_script(sessions: &Path, session: &str, dir: &Path, path: &Path, command: &[String], window: Option<WindowSize>, timeout: Duration, p: &mut Printer) -> u8 {
     let json = p.json;
     let script = match std::fs::read_to_string(path) {
         Ok(script) => script,
@@ -425,7 +436,7 @@ fn run_script(sessions: &Path, session: &str, dir: &Path, path: &Path, command: 
     };
     let started = !command.is_empty();
     if started {
-        let code = start(dir, command, timeout, p);
+        let code = start(dir, command, window, timeout, p);
         if code != OK { return code; }
     }
     let mut code = OK;
@@ -737,8 +748,8 @@ fn measure(dir: &Path, name: &str, crop: Option<&str>, p: &mut Printer) -> u8 {
 }
 
 /// Starts `command` as the game of the session in `dir`, its output in `app.log` there,
-/// and waits up to `timeout` for it to announce itself.
-fn start(dir: &Path, command: &[String], timeout: Duration, p: &mut Printer) -> u8 {
+/// emulating `window` if given, and waits up to `timeout` for it to announce itself.
+fn start(dir: &Path, command: &[String], window: Option<WindowSize>, timeout: Duration, p: &mut Printer) -> u8 {
     if let Ok(session) = read_session(dir)
         && TcpStream::connect(&session.address).is_ok()
     {
@@ -755,6 +766,12 @@ fn start(dir: &Path, command: &[String], timeout: Duration, p: &mut Printer) -> 
     let Ok(log_too) = log.try_clone() else { return p.fail(FAILED, "cannot share the log between stdout and stderr") };
     let mut game = Command::new(&command[0]);
     game.args(&command[1..]).env(SESSION_DIR_VAR, dir).stdin(Stdio::null()).stdout(log).stderr(log_too);
+    // A window inherited from this command's environment, such as from a served game that
+    // runs birdwatch, would apply to a start that asked for none.
+    match window {
+        Some(window) => game.env(WINDOW_VAR, window.to_string()),
+        None => game.env_remove(WINDOW_VAR),
+    };
     // The game outlives this command, so a Ctrl-C in the terminal that started it does not
     // reach the game through the terminal's process group. Its own group also holds every
     // process it starts, which `kill_tree` relies on.

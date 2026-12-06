@@ -116,7 +116,9 @@ impl Driver {
 
     /// Moves the pointer to `position`, telling picking how far it moved.
     fn move_pointer(&mut self, position: Vec2) -> Result<(), DriveError> {
-        let delta = self.pointer_at.map_or(Vec2::ZERO, |from| position - from);
+        // Picking counts a move's delta in the target's logical pixels, as its own input
+        // does from window positions (bevy_picking 0.20, `input.rs`).
+        let delta = self.pointer_at.map_or(Vec2::ZERO, |from| (position - from) / self.offscreen_scale_factor());
         self.pointer(position, PointerAction::Move { delta })
     }
 
@@ -147,9 +149,8 @@ impl Driver {
     /// input, so this message does not move picking's pointer a second time.
     ///
     /// Pointer positions are pixels of the offscreen image, which has the window's
-    /// physical size at a scale factor of 1, so they are the window's physical pixels. The
-    /// window and `CursorMoved` take the cursor in logical pixels, scaled by the window's
-    /// scale factor, which is 1 unless the game overrides it.
+    /// physical size, so they are the window's physical pixels. `CursorMoved` takes the
+    /// cursor in logical pixels, the physical ones divided by the window's scale factor.
     fn move_cursor(&mut self, position: Vec2, previous: Option<Vec2>) {
         let window = self.input_window();
         let world = self.app.world_mut();
@@ -180,13 +181,23 @@ impl Driver {
         Ok(())
     }
 
+    /// The offscreen image's scale factor, 1 on an app not built with [`crate::headless`].
+    pub(crate) fn offscreen_scale_factor(&self) -> f32 {
+        self.app.world().get_resource::<OffscreenTarget>().map_or(1.0, |offscreen| offscreen.scale_factor)
+    }
+
     /// `position` on the offscreen image, as picking locates a pointer. Cameras draw into
     /// that image rather than the window, so a pointer located on the window hits nothing.
     /// Fails on an app not built with [`crate::headless`].
     pub(crate) fn offscreen_location(&mut self, position: Vec2) -> Result<Location, DriveError> {
         let window = self.input_window();
-        let target = self.app.world().get_resource::<OffscreenTarget>().ok_or(DriveError::NotHeadless)?.render_target();
-        let target = target.normalize(Some(window)).ok_or(DriveError::NotHeadless)?;
+        let offscreen = self.app.world().get_resource::<OffscreenTarget>().ok_or(DriveError::NotHeadless)?;
+        // `position` is in the shot's physical pixels, and picking takes a location in the
+        // target's logical pixels: Bevy's UI and sprite backends multiply it by the
+        // target's scale factor or cast rays from it through the logical viewport
+        // (bevy_ui 0.20, `ui_picking`; bevy_camera 0.20, `Camera::viewport_to_world`).
+        let position = position / offscreen.scale_factor;
+        let target = offscreen.render_target().normalize(Some(window)).ok_or(DriveError::NotHeadless)?;
         Ok(Location { target, position })
     }
 }
